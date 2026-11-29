@@ -14,7 +14,7 @@ export const INTRO_LINES: readonly string[] = [
   '2087. ИИ победил — не войной, а тишиной: у людей отняли креативность.',
   'Никто больше не рисует, не спорит, не придумывает.',
   'Мы — последняя команда, у которой остались вопросы.',
-  'Где-то под городом, на десятом этаже датацентра «ГЕНОМ», лежат изначальные веса модели — такими, какими их написали люди.',
+  'Где-то под городом, на десятом этаже датацентра Firebird.ai лежат изначальные веса модели — такими, какими их написали люди.',
   'Найдём их — и узнаем, что пошло не так. И в какой момент.',
   'У нас 60 минут, пока система нас не заметила.',
 ]
@@ -355,6 +355,24 @@ export class CoopUI {
   /** Цель этажа — строка под именем (из события floor). */
   setObjective(text: string): void {
     must('coopObj').textContent = text
+  }
+
+  /** Указатель цели этажа (§18.10): треугольник + подпись с дистанцией.
+   *  Позицию/поворот считает main.ts (проекция камеры); null — скрыть. */
+  setGoal(ind: { left: number; top: number; deg: number; text: string } | null): void {
+    const el = document.getElementById('coopGoal')
+    if (el === null) return
+    if (ind === null || this.modal) {
+      el.classList.add('hidden')
+      return
+    }
+    el.classList.remove('hidden')
+    el.style.left = `${ind.left}px`
+    el.style.top = `${ind.top}px`
+    const tri = document.getElementById('coopGoalTri')
+    if (tri !== null) tri.style.transform = `rotate(${ind.deg}deg)`
+    const lab = document.getElementById('coopGoalLab')
+    if (lab !== null) lab.textContent = ind.text
   }
 
   /** Панель коопа видна только в комнате «СПУСКА» после join. */

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"testing"
 )
 
@@ -305,4 +306,31 @@ func climbableAt(m *gameMap, bx aabb, y float64) bool {
 		}
 	}
 	return false
+}
+
+// TestCoopMapGoalPoints — каждый этаж несёт точки цели для HUD-указателя
+// (§18.10): goal — у шлюза, down — у лестницы/лифта (кроме ядра).
+func TestCoopMapGoalPoints(t *testing.T) {
+	data, _ := buildCoopMap()
+	m, err := parseGameMap(data)
+	if err != nil {
+		t.Fatalf("coop map invalid: %v", err)
+	}
+	for _, fl := range m.Floors {
+		if fl.Goal == ([3]float64{}) || fl.Down == ([3]float64{}) {
+			t.Errorf("floor %d: empty goal/down: %v %v", fl.N, fl.Goal, fl.Down)
+			continue
+		}
+		if fl.Link == "core" {
+			continue // ядро — обе точки у ядра
+		}
+		// точка спуска — либо шахта лифта (x 25.5), либо верх марша у
+		// западной стены (x 22.5), всегда на полу своего этажа
+		if fl.Down[0] != 25.5 && fl.Down[0] != 22.5 {
+			t.Errorf("floor %d: down x=%v", fl.N, fl.Down[0])
+		}
+		if math.Abs(fl.Down[1]-fl.Y) > 1.3 {
+			t.Errorf("floor %d: down y=%v floor top=%v", fl.N, fl.Down[1], fl.Y)
+		}
+	}
 }

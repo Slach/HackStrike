@@ -468,3 +468,19 @@ func TestCoopPitAndEnd(t *testing.T) {
 		t.Fatalf("timeout reason = %q", end)
 	}
 }
+
+// TestCoopStairsDescentWalk — спуск по маршу «ногами»: игрок с середины
+// лестницы идёт вниз и достигает пола нижнего этажа (e2e застревал на y
+// 49.5 и не доходил до −1).
+func TestCoopStairsDescentWalk(t *testing.T) {
+	w, _, _ := coopTestWorld(t)
+	pl := &player{id: 42, team: 0, cls: "assault", hp: 100, alive: true, pos: vec3{22.5, 49.5, 37.5}}
+	pl.yaw = 0 // вниз марша: к подножию (z растёт)
+	for i := 0; i < 300 && pl.pos[1] > 46.6; i++ { // до 10 с
+		pl.keys.w = true
+		w.m.movePlayerBlocked(pl, 1.0/30.0, w.doorBlocker(pl))
+	}
+	if pl.pos[1] > 46.6 {
+		t.Fatalf("stuck on stairs: pos=%v after descent", pl.pos)
+	}
+}

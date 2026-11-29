@@ -11,6 +11,7 @@ import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh'
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder'
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode'
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial'
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture'
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color'
 import { Vector3 } from '@babylonjs/core/Maths/math.vector'
 import type { Scene } from '@babylonjs/core/scene'
@@ -55,9 +56,14 @@ export interface MapProp {
   pitch: number
   /** liftbtn (ГДД §18.2, кооп): кнопка стоит на платформе лифта и едет с ней. */
   onPlatform: boolean
+  /** sign (§18.2): надпись на панели («Firebird.ai», «СПУСК −N»), пусто — без текста. */
+  text: string
 }
 
-const PROP_KINDS: readonly PropKind[] = ['terminal', 'radio', 'switch', 'door', 'camera', 'cable', 'gas', 'fire', 'valve', 'srv', 'keypad', 'safe', 'physafe', 'lift', 'liftbtn', 'emp', 'relay', 'bridge', 'pit', 'droidport', 'archive', 'core']
+const PROP_KINDS: readonly PropKind[] = ['terminal', 'radio', 'switch', 'door', 'camera', 'cable', 'gas', 'fire', 'valve', 'srv', 'keypad', 'safe', 'physafe', 'lift', 'liftbtn', 'emp', 'relay', 'bridge', 'pit', 'droidport', 'archive', 'core',
+  // улица-подъезд (§18.2): вывеска/таблички, рамка-сканер, фонари, машины,
+  // контейнеры, разметка — декор с коллайдерами на сервере
+  'sign', 'arch', 'lamp', 'car', 'crate', 'stripe']
 
 function tuple3(v: unknown): [number, number, number] | null {
   if (!Array.isArray(v) || v.length !== 3) return null
@@ -91,6 +97,7 @@ function parseMapProps(raw: readonly unknown[]): MapProp[] {
       yaw: typeof r.yaw === 'number' && Number.isFinite(r.yaw) ? r.yaw : 0,
       pitch: typeof r.pitch === 'number' && Number.isFinite(r.pitch) ? r.pitch : 0,
       onPlatform: r.onPlatform === true,
+      text: typeof r.text === 'string' ? r.text : '',
       points: Array.isArray(r.points)
         ? r.points.flatMap((p): [number, number, number][] => {
             const t = tuple3(p)
@@ -315,7 +322,7 @@ export class PropsView {
           break
         case 'lift':
           // Кооп (§18.2): многоразовые лифты стоят не на 2F арены —
-          // строятся одной платформой, без крышки и рельс «ГЕНОМ» не нужно.
+          // строятся одной платформой, без крышки и рельс «Firebird.ai» не нужно.
           if (prop.pos[1] !== 8) view.buildCoopLift(prop.id, prop.pos, prop.size)
           else view.buildLift(prop.id, prop.pos, prop.size ?? [2.7, 0.85, 2.7])
           break
@@ -359,6 +366,14 @@ export class PropsView {
         case 'archive':
         case 'core':
           view.buildCoop(prop.id, prop.kind, prop.pos, prop.size)
+          break
+        case 'sign':
+        case 'arch':
+        case 'lamp':
+        case 'car':
+        case 'crate':
+        case 'stripe':
+          view.buildStreet(prop.id, prop.kind, prop.pos, prop.size, prop.text)
           break
       }
     }
@@ -423,7 +438,7 @@ export class PropsView {
     this.coopInfo.set(id, { kind: 'emp', label: 'ЭМИ-ИЗЛУЧАТЕЛЬ', pos: [pos[0], pos[1], pos[2]], size: [1.0, 3.4, 0.8] })
   }
 
-  /** Кооп §18.2: лифт «ГЕНОМА» — платформа с янтарным кантом; cap —
+  /** Кооп §18.2: лифт «Firebird.ai» — платформа с янтарным кантом; cap —
    *  невидимая заглушка под структуру лифтов арены. */
   private buildCoopLift(id: string, pos: readonly [number, number, number], size: readonly [number, number, number]): void {
     const half = size[0] / 2
@@ -502,6 +517,64 @@ export class PropsView {
     }
     this.coopParts.set(id, parts)
     this.coopInfo.set(id, { kind, label, pos: [pos[0], pos[1], pos[2]], size: ext })
+  }
+
+  /** Улица-подъезд (§18.2, ревью владельца «улица пустая, вход не
+   *  читается»): декоративные пропсы с текстом из данных карты. Чистый
+   *  визуал — коллайдеры стоят на сервере; состояние в снапшот не несёт. */
+  private buildStreet(id: string, kind: PropKind, pos: readonly [number, number, number], size: readonly [number, number, number], text: string): void {
+    const box = (name: string, w: number, h: number, d: number, y: number, mat: StandardMaterial, dx = 0, dz = 0): Mesh => {
+      const m = MeshBuilder.CreateBox(`prop.${id}.${name}`, { width: w, height: h, depth: d }, this.scene)
+      m.position.set(pos[0] + dx, y, pos[2] + dz)
+      m.material = mat
+      m.isPickable = false
+      return m
+    }
+    switch (kind) {
+      case 'sign': {
+        // панель + светящийся текст (DynamicTexture) с обеих сторон
+        const panel = box('panel', size[0], size[1], size[2], pos[1], this.mats.body)
+        const plane = MeshBuilder.CreatePlane(
+          `prop.${id}.text`,
+          { width: size[0] * 0.92, height: size[1] * 0.8, sideOrientation: Mesh.DOUBLESIDE },
+          this.scene,
+        )
+        plane.position.set(pos[0], pos[1], pos[2])
+        const tex = new DynamicTexture(`prop.${id}.tex`, { width: 512, height: 96 }, this.scene, false)
+        tex.drawText(text, 8, 72, 'bold 64px monospace', '#37ff9b', '#04120b', true, true)
+        const mat = new StandardMaterial(`prop.${id}.texmat`, this.scene)
+        mat.diffuseTexture = tex
+        mat.emissiveTexture = tex
+        mat.disableLighting = true
+        plane.material = mat
+        panel.isPickable = false
+        plane.isPickable = false
+        break
+      }
+      case 'arch':
+        // рамка-сканер: пилоны + светящаяся перекладина над головой
+        box('pl', 0.5, 3.6, 0.5, pos[1] + 1.8, this.mats.body, -2.1, 0)
+        box('pr', 0.5, 3.6, 0.5, pos[1] + 1.8, this.mats.body, 2.1, 0)
+        box('beam', 4.7, 0.35, 0.55, pos[1] + 3.75, this.mats.coopAmber)
+        break
+      case 'lamp':
+        box('pole', 0.3, 4.2, 0.3, pos[1] + 2.1, this.mats.body)
+        box('head', 1.1, 0.22, 0.5, pos[1] + 4.3, this.mats.coopAmber, 0, 0.45)
+        break
+      case 'car':
+        box('body', size[0], 0.9, size[2], pos[1] + 0.45, this.mats.body)
+        box('cabin', size[0] * 0.55, 0.75, size[2] * 0.8, pos[1] + 1.2, this.mats.body, -size[0] * 0.1, 0)
+        box('tail', 0.06, 0.14, size[2] * 0.75, pos[1] + 0.75, this.mats.coopRed, size[0] / 2 - 0.02, 0)
+        break
+      case 'crate':
+        box('body', size[0], 1.5, size[2], pos[1] + 0.75, this.mats.body)
+        box('mark', size[0] + 0.05, 0.12, size[2] + 0.05, pos[1] + 1.1, this.mats.coopAmber)
+        break
+      default:
+        // stripe — плоская полоса разметки на полу, без коллизий
+        box('line', size[0], 0.04, size[2], pos[1] + 0.02, this.mats.coopAmber)
+        break
+    }
   }
 
   private buildTerminal(id: string, pos: readonly [number, number, number]): void {
@@ -887,8 +960,12 @@ export class PropsView {
     fillMat.emissiveColor = GAS_FILL_IDLE
     fillMat.alpha = 0.06
     fillMat.specularColor = Color3.Black()
-    const fill = MeshBuilder.CreateBox(`prop.${id}`, { width: w, height: h, depth: d }, this.scene)
-    fill.position.set(pos[0], pos[1], pos[2])
+    // Объём газа — ПРОНИЦАЕМОЕ облако, не стена (ревью владельца: «прошёл
+    // сквозь стену у G2»): низкий бокс заполняет нижнюю треть зоны, а не всю
+    // высоту до глаз, чтобы игрок видел, что это туман, а не препятствие.
+    const floorY = pos[1] - h / 2
+    const fill = MeshBuilder.CreateBox(`prop.${id}`, { width: w, height: h * 0.38, depth: d }, this.scene)
+    fill.position.set(pos[0], floorY + h * 0.19, pos[2])
     fill.material = fillMat
     fill.isPickable = false
     // каркас — 12 рёбер коробки; линии рисуем явно, enableEdgesRendering на
@@ -922,19 +999,21 @@ export class PropsView {
   private paintGas(g: GasView, now: number): void {
     const telegraph = g.open && g.armedAt > 0 && now - g.armedAt < GAS_TELEGRAPH_S * 1000
     if (!g.open) {
+      // закрытый клапан: зона видна ТОЛЬКО каркасом — тонкий контур
+      // «здесь будет газ», без заливки, которая читалась стеной
       g.fillMat.emissiveColor = GAS_FILL_IDLE
-      g.fillMat.alpha = 0.06
+      g.fillMat.alpha = 0
       g.frame.color = GAS_FRAME_IDLE
       g.frame.alpha = 0.35
     } else if (telegraph) {
       // жёлтое мигание каркаса; fill пока остаётся тусклым — «газ ещё не пошёл»
       g.fillMat.emissiveColor = GAS_FILL_IDLE
-      g.fillMat.alpha = 0.06
+      g.fillMat.alpha = 0
       g.frame.color = GAS_FRAME_TELEGRAPH
       g.frame.alpha = Math.floor(now / 125) % 2 === 0 ? 0.95 : 0.15 // ~4 Гц
     } else {
       g.fillMat.emissiveColor = GAS_FILL_ACTIVE
-      g.fillMat.alpha = 0.25 + 0.06 * Math.sin(now / 260) // лёгкая пульсация плотности
+      g.fillMat.alpha = 0.22 + 0.06 * Math.sin(now / 260) // лёгкая пульсация плотности
       g.frame.color = GAS_FRAME_ACTIVE
       g.frame.alpha = 0.85
     }

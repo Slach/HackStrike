@@ -13,7 +13,7 @@ export type GameMode = 'arena' | 'coop'
 
 export const GAME_MODE: GameMode = new URLSearchParams(location.search).get('mode') === 'coop' ? 'coop' : 'arena'
 
-/** Адрес карты текущего режима (коопу сервер отдаёт «ГЕНОМ»). */
+/** Адрес карты текущего режима (коопу сервер отдаёт «Firebird.ai»). */
 export function mapUrl(mode: GameMode): string {
   return mode === 'coop' ? '/api/map?mode=coop' : '/api/map'
 }
@@ -56,11 +56,11 @@ export type ClientMessage =
 // 'valve' — водяной клапан: сетевой кибер-контроллер огня (по образцу газа).
 // Кооп (ГДД §18): emp — сетевой ЭМИ-излучатель; relay (реле-ловушка),
 // bridge (мост), pit (бездна), droidport, archive, core — физика/декор.
-export type PropKind = 'terminal' | 'radio' | 'switch' | 'door' | 'camera' | 'cable' | 'gas' | 'fire' | 'valve' | 'srv' | 'keypad' | 'safe' | 'physafe' | 'lift' | 'liftbtn' | 'emp' | 'relay' | 'bridge' | 'pit' | 'droidport' | 'archive' | 'core'
+export type PropKind = 'terminal' | 'radio' | 'switch' | 'door' | 'camera' | 'cable' | 'gas' | 'fire' | 'valve' | 'srv' | 'keypad' | 'safe' | 'physafe' | 'lift' | 'liftbtn' | 'emp' | 'relay' | 'bridge' | 'pit' | 'droidport' | 'archive' | 'core' | 'sign' | 'arch' | 'lamp' | 'car' | 'crate' | 'stripe'
 
 /** Сетевые устройства — всё, что бывает в scan/деке. Fire вычтен по построению:
  *  он не сканируется и не взламывается (§14.6.1) — управляют огнём через valve. */
-export type CyberKind = Exclude<PropKind, 'fire' | 'physafe' | 'lift' | 'liftbtn' | 'relay' | 'bridge' | 'pit' | 'droidport' | 'archive' | 'core'> // fire/physafe/lift и объекты коопа — не сетевые устройства
+export type CyberKind = Exclude<PropKind, 'fire' | 'physafe' | 'lift' | 'liftbtn' | 'relay' | 'bridge' | 'pit' | 'droidport' | 'archive' | 'core' | 'sign' | 'arch' | 'lamp' | 'car' | 'crate' | 'stripe'> // fire/physafe/lift и объекты коопа — не сетевые устройства
 
 /** Live prop state from snap.props (GDD §12.5); fields are only present when
  *  the server sent them, so an absent "open" means "keep the last
@@ -398,7 +398,7 @@ function parseDevice(v: unknown): ScanDevice | null {
   // Fire не сканируется (§14.6.1): урон-ландшафт отсечён и типом, и здесь —
   // scan-протокол его никогда не несёт; valve — обычное устройство.
   const pk = PROP_KINDS.includes(p.kind as PropKind) ? (p.kind as PropKind) : null
-  const kind = pk !== null && pk !== 'fire' && pk !== 'physafe' && pk !== 'lift' && pk !== 'liftbtn' && pk !== 'relay' && pk !== 'bridge' && pk !== 'pit' && pk !== 'droidport' && pk !== 'archive' && pk !== 'core' ? pk : null // fire/physafe/lift и объекты коопа — не сетевые
+  const kind = pk !== null && pk !== 'fire' && pk !== 'physafe' && pk !== 'lift' && pk !== 'liftbtn' && pk !== 'relay' && pk !== 'bridge' && pk !== 'pit' && pk !== 'droidport' && pk !== 'archive' && pk !== 'core' && pk !== 'sign' && pk !== 'arch' && pk !== 'lamp' && pk !== 'car' && pk !== 'crate' && pk !== 'stripe' ? pk : null // fire/physafe/lift и объекты коопа — не сетевые
   if (id === null || kind === null) return null
   const dev: ScanDevice = {
     id,

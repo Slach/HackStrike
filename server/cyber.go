@@ -804,7 +804,7 @@ func (w *world) nearestLiftButton(pl *player) string {
 		}
 		bp := w.liftBtnPos(b)
 		dp := vec3{bp[0] - pl.pos[0], 0, bp[2] - pl.pos[2]}
-		// Кнопка слушается только со своего этажа (в «ГЕНОМЕ» кнопки разных
+		// Кнопка слушается только со своего этажа (в «Firebird.ai» кнопки разных
 		// этажей стоят в одном XZ); поведение арены не меняется.
 		if d := dp.length(); d < bestD && (!w.coop || math.Abs(bp[1]-pl.pos[1]) < 2) {
 			best, bestD = b.ID, d

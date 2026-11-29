@@ -8,7 +8,7 @@ import (
 )
 
 // /api/map отдаёт ровно встроенную карту (bytes-в--bytes), /healthz — ok;
-// ?mode=coop — карту «ГЕНОМ» (§18.2), тоже проходящую валидатор.
+// ?mode=coop — карту «Firebird.ai» (§18.2), тоже проходящую валидатор.
 func TestHTTPMapAndHealthz(t *testing.T) {
 	r := newRoom(mustParseEmbeddedMap(t))
 	coopMap, coopGrids := mustBuildCoopMap()

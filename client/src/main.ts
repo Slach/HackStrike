@@ -10,7 +10,7 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector'
 import type { FreeCamera } from '@babylonjs/core/Cameras/freeCamera'
 
 import { GAME_MODE, GameSocket } from './net'
-import type { Cls, GameMode, ServerMessage, SnapPlayer } from './net'
+import type { Cls, CoopSnap, GameMode, ServerMessage, SnapPlayer } from './net'
 import { startUpdateWatch } from './updatewatch'
 import { createScene } from './scene'
 import { fetchMap, MapWorld } from './map'
@@ -315,6 +315,7 @@ let lastMyHp = -1
 const envKillAt = new Map<number, number>()
 
 let myWasAlive = false // кооп: момент (ре)спауна — повернуть лицом к цели
+let latestCoop: CoopSnap | null = null // кооп: последний срез режима (§18.10) — цель HUD-указателя
 
 function resetSession(): void {
   closeCodePad() // обрыв сокета (не F5-перезагрузка): пад не должен выжить
@@ -326,6 +327,7 @@ function resetSession(): void {
   buffer.clear()
   views.clear()
   latestMeta = new Map()
+  latestCoop = null
   scanDevs = new Map()
   prevAlive.clear()
   lastHits.clear()
@@ -418,6 +420,7 @@ function handleSnap(snap: SnapMsg): void {
     hud.setWeapon(myCls === 'hacker' ? 'ПИСТОЛЕТ' : null)
   }
   if (snap.coop !== undefined) {
+    latestCoop = snap.coop
     // Кооп (§18.10): HUD этажа; канал извлечения весов у ядра (§18.8)
     const fname = world?.floors?.find((f) => f.n === snap.coop?.floor)?.name ?? ''
     coopUI.setSnap(snap.coop, fname)
@@ -1465,6 +1468,9 @@ engine.runRenderLoop(() => {
       const margin = 30
       const cand: { t: (typeof targets)[number]; r: number; u: number; d2: number }[] = []
       for (const t of targets) {
+        // Кооп (§18.2, ревью «мешанина из стрелок»): устройства других
+        // этажей — шум (EMP10 с улицы); цели — только текущего этажа
+        if (GAME_MODE === 'coop' && latestCoop !== null && Math.abs(t.y - camera.position.y) > 5.5) continue
         const dx = t.x - camera.position.x
         const dy = t.y - camera.position.y
         const dz = t.z - camera.position.z
@@ -1501,6 +1507,69 @@ engine.runRenderLoop(() => {
       }
     }
     hud.setNav(items)
+  }
+
+  // Указатель цели этажа коопа (§18.10, ревью владельца «надо понимать,
+  // что делать на уровне»): шлюз не вскрыт → на входе — терминал-архив
+  // (копия №7), дальше — шлюз; вскрыт → точка спуска. Цель в поле зрения —
+  // маркер над точкой; вне поля — на краю экрана, как edge-индикаторы.
+  {
+    let goal: { x: number; y: number; z: number; label: string } | null = null
+    const coop = latestCoop
+    if (GAME_MODE === 'coop' && playing && alive && !hackview.active && !camView.active && coop !== null && world?.floors) {
+      const fl = world.floors.find((x) => x.n === coop.floor)
+      if (!coop.exit && coop.floor === 1) {
+        const a = propsView?.navTargets().find((t) => t.kind === 'archive')
+        if (a !== undefined) goal = { x: a.x, y: a.y, z: a.z, label: 'КОПИЯ №7 — ДИАЛОГ' }
+      } else if (!coop.exit && fl?.goal !== undefined) {
+        goal = { x: fl.goal[0], y: fl.goal[1], z: fl.goal[2], label: 'ШЛЮЗ — ВСКРЫТЬ' }
+      } else if (fl?.down !== undefined) {
+        goal = { x: fl.down[0], y: fl.down[1], z: fl.down[2], label: 'СПУСК ВНИЗ' }
+      }
+    }
+    coopUI.setGoal(null)
+    if (goal !== null && camera !== null) {
+      const dx = goal.x - camera.position.x
+      const dy = goal.y - camera.position.y
+      const dz = goal.z - camera.position.z
+      const dist = Math.hypot(dx, dy, dz)
+      const text = `${goal.label} · ${Math.round(dist)} М`
+      const fwd = camera.getDirection(Vector3.Forward())
+      const right = camera.getDirection(Vector3.Right())
+      const up = camera.getDirection(Vector3.Up())
+      const f = dx * fwd.x + dy * fwd.y + dz * fwd.z
+      const r = dx * right.x + dy * right.y + dz * right.z
+      const u = dx * up.x + dy * up.y + dz * up.z
+      const tanHalf = Math.tan(camera.fov / 2)
+      const aspect = engine.getRenderWidth() / engine.getRenderHeight()
+      const W = engine.getRenderWidth()
+      const H = engine.getRenderHeight()
+      const margin = 36
+      const inView = f > 0.5 && Math.abs(r / f / (tanHalf * aspect)) < 0.98 && Math.abs(u / f / tanHalf) < 0.92
+      let left = 0
+      let top = 0
+      let deg = 180
+      if (inView) {
+        // над точкой: маркер по проекции, треугольник остриём вниз
+        left = W / 2 + (r / f / (tanHalf * aspect)) * (W / 2)
+        top = H / 2 - (u / f / tanHalf) * (H / 2) - 26
+        deg = 180
+      } else {
+        // край экрана в сторону цели (экранная Y вниз)
+        const nx = r
+        const ny = -u
+        const len = Math.hypot(nx, ny)
+        if (len > 1e-6) {
+          const dirX = nx / len
+          const dirY = ny / len
+          const t = Math.min((W / 2 - margin) / Math.max(Math.abs(dirX), 1e-6), (H / 2 - margin) / Math.max(Math.abs(dirY), 1e-6))
+          left = W / 2 + dirX * t
+          top = H / 2 + dirY * t
+          deg = (Math.atan2(dirX, -dirY) * 180) / Math.PI
+        }
+      }
+      coopUI.setGoal({ left, top, deg, text })
+    }
   }
 
   let hint: string | null = null
