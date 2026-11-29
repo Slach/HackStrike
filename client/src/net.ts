@@ -272,7 +272,7 @@ export type ServerMessage =
   | { t: 'slow'; dev: string; prog: string; mult: number; eta: number }
   // Кооп (ГДД §18.10): событие режима (floor/exit/wave/emp/secret/relay/pit/
   // subvert), узел диалога с копией ИИ и доска пятнашек.
-  | { t: 'coop'; ev: string; n?: number; name?: string; obj?: string; floor?: number; left?: number; hit?: number; text?: string; code?: string; id?: number }
+  | { t: 'coop'; ev: string; n?: number; label?: string; name?: string; obj?: string; story?: string; floor?: number; left?: number; hit?: number; text?: string; code?: string; id?: number }
   | { t: 'dlg'; node: string; who?: string; lines: string[]; options: { id: string; text: string }[]; next?: string }
   | { t: 'puzzle'; size: number; tiles: number[]; solved: boolean; moves: number }
 
