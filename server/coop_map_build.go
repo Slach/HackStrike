@@ -93,7 +93,7 @@ func buildCoopFloor(cols *[]collider, props *[]mapProp, floors *[]coopFloorInfo,
 		addWall([3]float64{27.35, top, 28.35}, [3]float64{27.85, top + 3.6, 28.85})
 		for i, lp := range [][2]float64{{12, 8}, {12, 16}, {12, 24}, {39, 8}, {39, 16}, {39, 24}} {
 			prop(mapProp{Kind: "lamp", ID: "lamp" + strconv.Itoa(i), Pos: [3]float64{lp[0], top, lp[1]}})
-			addWall([3]float64{lp[0] - 0.15, top, lp[1] - 0.15}, [3]float64{lp[0] + 0.15, top + 4.2, lp[1] + 0.15})
+			addWall([3]float64{lp[0] - 0.15, top, lp[1] - 0.15}, [3]float64{lp[0] + 0.15, top + 5.4, lp[1] + 0.15})
 		}
 		// машины/контейнеры — у краёв; клетки под корпусами закрыты для
 		// ботов и кабелей (иначе BFS ведёт их сквозь стену корпуса)
@@ -334,8 +334,15 @@ func buildCoopFloor(cols *[]collider, props *[]mapProp, floors *[]coopFloorInfo,
 	// слэб пола (он же потолок этажа ниже) с проёмами; над подъездом —
 	// открытое небо (этаж 0 на поверхности)
 	*cols = append(*cols, slabPieces(fy, fy+1, holes)...)
-	// стены-ячейки, слитые по строкам (меньше мешей и коллайдеров)
+	// стены-ячейки, слитые по строкам (меньше мешей и коллайдеров). На
+	// подъезде (этаж 0, улица перед фасадом — строки до линии двери) стены
+	// города ниже уровня глаз: парапет, а не коробка — иначе улица читается
+	// как помещение, «я внутри здания» (ревью владельца).
 	for cz := 0; cz < coopN; cz++ {
+		h := 4.0
+		if f == 0 && cz < lockLine {
+			h = 1.2
+		}
 		for cx := 0; cx < coopN; {
 			if !g.w[cx][cz] {
 				cx++
@@ -345,7 +352,7 @@ func buildCoopFloor(cols *[]collider, props *[]mapProp, floors *[]coopFloorInfo,
 			for cx < coopN && g.w[cx][cz] {
 				cx++
 			}
-			addWall([3]float64{coopX(cx0), top, coopZ(cz)}, [3]float64{coopX(cx), top + 4, coopZ(cz + 1)})
+			addWall([3]float64{coopX(cx0), top, coopZ(cz)}, [3]float64{coopX(cx), top + h, coopZ(cz + 1)})
 		}
 	}
 
