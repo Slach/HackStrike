@@ -1652,6 +1652,18 @@ export class PropsView {
     return this.miniCache
   }
 
+  /** Кооп (§18.5): AABB реле — цели «мясного» расстрела (клиент шлёт fire,
+   *  когда прицел на ящике; урон считает сервер). */
+  relayBoxes(): { min: [number, number, number]; max: [number, number, number] }[] {
+    const out: { min: [number, number, number]; max: [number, number, number] }[] = []
+    for (const c of this.coopInfo.values()) {
+      if (c.kind !== 'relay') continue
+      const [x, y, z] = c.pos
+      out.push({ min: [x - 0.35, y - 0.6, z - 0.25], max: [x + 0.35, y + 0.6, z + 0.25] })
+    }
+    return out
+  }
+
   /** Живой вид камеры (§13.7): позиция/владение/направление всех камер.
    *  Доступно всем — владелец камеры уже публичен в snap.props. */
   cameraViews(): readonly { id: string; x: number; y: number; z: number; yaw: number; pitch: number; patrol: boolean; owner: number | null }[] {

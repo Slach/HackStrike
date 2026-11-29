@@ -29,7 +29,7 @@ import type { MiniCyberDev, MiniMark } from './minimap'
 import { PropsView } from './props'
 import { CamView } from './camview'
 import { HackView } from './hackview'
-import { CoopUI } from './coop'
+import { CoopUI, relayRayT } from './coop'
 import { CLASS_BY_KEY } from './classes'
 import { IS_TOUCH, TouchOverlay, startKeyboardTracker, enterLandscapeFullscreen, exitLandscapeFullscreen, preventPageZoom } from './mobile'
 import { setDiag, maybeInstallFromUrl, setDiagSender } from './inputdiag'
@@ -358,6 +358,11 @@ function handleShot(msg: ShotMsg): void {
   } else {
     const shooter = latestMeta.get(msg.by)
     effects.tracer(new Vector3(...msg.from), to, shooter?.team ?? 0, false)
+  }
+  if (msg.relay !== undefined && msg.by === myId) {
+    // §18.5: попадание в реле — тот же фидбек, что по игроку
+    effects.flash(to, 0)
+    hud.hitmarker()
   }
   if (msg.hit > 0) {
     const victim = latestMeta.get(msg.hit)
@@ -1363,6 +1368,7 @@ let lastInputSentAt = 0
  *  Rising-edge: клавиши, удержанные ДО открытия вида (открыл КАМЕРЫ на ходу)
  *  не выбрасывают — выброс на следующем нажатии после нейтрали. */
 let camMoveWas = false
+let lastRelayFireAt = 0 // кооп: темп стрельбы по реле (§18.5)
 function sendInputNow(): void {
   if (!playing || hackview.active || coopUI.modal) return // кооп: модальный оверлей = тело стоит
   const mv = controls.keys.w + controls.keys.a + controls.keys.s + controls.keys.d > 0
@@ -1611,6 +1617,27 @@ engine.runRenderLoop(() => {
     const doorBlockers = propsView?.closedDoorBoxes().map((b) => ({ min: b.min, max: b.max })) ?? []
     fired = autofire.update(nowSec, myCls, camera.position, dir, enemies, world, doorBlockers)
     if (fired) sock.sendFire(controls.yaw, controls.pitch)
+    // Кооп §18.5 (ревью владельца «навожусь и нихрена не расстреливается»):
+    // автоогонь ловит только игроков — по реле бьём прицелом: прицел на
+    // ящике и LOS до него чист → fire с темпом оружия класса.
+    if (
+      !fired &&
+      GAME_MODE === 'coop' &&
+      propsView !== null &&
+      world !== null
+    ) {
+      const relT = relayRayT(camera.position.x, camera.position.y, camera.position.z, dir.x, dir.y, dir.z, propsView.relayBoxes(), 30)
+      if (relT !== null) {
+        const wallT = world.rayHit(camera.position.x, camera.position.y, camera.position.z, dir.x, dir.y, dir.z, relT + 0.05)
+        if (wallT === null) {
+          const iv = CLASS_BY_KEY[myCls].fireInterval
+          if (nowSec * 1000 - lastRelayFireAt >= iv) {
+            lastRelayFireAt = nowSec * 1000
+            sock.sendFire(controls.yaw, controls.pitch)
+          }
+        }
+      }
+    }
   } else {
     autofire.lockedOn = false
   }
