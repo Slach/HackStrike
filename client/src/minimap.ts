@@ -33,7 +33,7 @@ export interface MiniSelf {
   yaw: number
 }
 
-export type MiniPropKind = 'terminal' | 'radio' | 'switch' | 'door' | 'camera' | 'gas' | 'fire' | 'valve' | 'srv' | 'keypad' | 'safe' | 'physafe' | 'liftbtn'
+export type MiniPropKind = 'terminal' | 'radio' | 'switch' | 'door' | 'camera' | 'gas' | 'fire' | 'valve' | 'srv' | 'keypad' | 'safe' | 'physafe' | 'liftbtn' | 'emp' | 'relay' | 'bridge' | 'droidport' | 'archive' | 'core'
 
 export interface MiniProp {
   x: number
@@ -42,6 +42,7 @@ export interface MiniProp {
   open?: boolean // дверь / газ / водяной клапан (§14.6.1); для fire = «потушен»
   axis?: 'x' | 'z' // ориентация двери
   len?: number
+  y?: number // кооп: этаж пропса (фильтр по этажу игрока)
 }
 
 /** Раскрытое portscan'ом устройство для кибер-слоя (M3 §13.8). */
@@ -83,11 +84,13 @@ export class Minimap {
   private scale: number
   private offX: number
   private offY: number
+  private world: MapWorld
 
   constructor(canvas: HTMLCanvasElement, world: MapWorld) {
     const ctx = canvas.getContext('2d')
     if (ctx === null) throw new Error('minimap: no 2d context')
     this.ctx = ctx
+    this.world = world
     this.rects = world.wallRects
     this.w = canvas.width
     this.h = canvas.height
@@ -113,11 +116,15 @@ export class Minimap {
     // ушёл на второй»): слой карты выше STAIR_TOP (1 этаж < 8 < 2 этаж).
     const myY = me?.y ?? 0
     const floorLo = myY >= 7.5 ? 7.5 : -1
+    // Кооп (ГДД §18.2): десять этажей — показываем диапазон помещения
+    // текущего этажа (floorSpan); арена — прежний порог 7.5.
+    const span = this.world.floorSpan(myY)
     const ctx = this.ctx
     ctx.fillStyle = 'rgba(2,10,6,0.92)'
     ctx.fillRect(0, 0, this.w, this.h)
     ctx.lineWidth = 1
     for (const r of this.rects) {
+      if (!r.stair && span !== null && (r.y1 <= span.lo || r.y0 >= span.hi)) continue
       if (r.stair ? false : r.y0 >= 7.5 && floorLo < 7.5) continue
       if (r.stair ? false : r.y0 < 7.5 && floorLo >= 7.5) continue
       const x = this.px(r.x0)
@@ -136,7 +143,7 @@ export class Minimap {
     }
     if (cyber !== null) this.drawCyberVisionZones(cyber)
     if (cyber !== null) this.drawCyberLinks(cyber)
-    this.drawProps(props)
+    this.drawProps(props, span)
     if (cyber !== null) this.drawCyberStatus(cyber)
     // Союзники — заливка цветом команды + контрастная обводка (BlackHat —
     // чёрный дот с белой обводкой, иначе не виден на тёмной карте).
@@ -198,9 +205,11 @@ export class Minimap {
   }
 
   /** Глифы пропсов: T/R/S и дверь линией (цвет = open/closed). */
-  private drawProps(props: readonly MiniProp[]): void {
+  private drawProps(props: readonly MiniProp[], span: { lo: number; hi: number } | null): void {
     const ctx = this.ctx
     for (const p of props) {
+      // Кооп: пропсы только текущего этажа (десять этажей не накладываются)
+      if (span !== null && p.y !== undefined && (p.y < span.lo - 1.2 || p.y > span.hi + 1.2)) continue
       const x = this.px(p.x)
       const y = this.pz(p.z)
       if (p.kind === 'door') {
@@ -315,6 +324,34 @@ export class Minimap {
         ctx.strokeRect(x - 4, y - 4, 8, 8)
         ctx.fillStyle = 'rgba(255,200,55,0.95)'
         ctx.fillRect(x - 1.5, y - 1.5, 3, 3)
+      } else if (p.kind === 'core') {
+        // Кооп §18.8: ядро — красный ромб с заливкой (цель спуска)
+        ctx.strokeStyle = 'rgba(255,77,94,0.95)'
+        ctx.fillStyle = 'rgba(255,77,94,0.35)'
+        ctx.beginPath()
+        ctx.moveTo(x, y - 7)
+        ctx.lineTo(x + 7, y)
+        ctx.lineTo(x, y + 7)
+        ctx.lineTo(x - 7, y)
+        ctx.closePath()
+        ctx.fill()
+        ctx.stroke()
+      } else if (p.kind === 'archive') {
+        // Кооп §18.9: терминал-архив — янтарный квадрат с точкой
+        ctx.strokeStyle = 'rgba(255,170,60,0.95)'
+        ctx.strokeRect(x - 4, y - 4, 8, 8)
+        ctx.fillStyle = 'rgba(255,170,60,0.95)'
+        ctx.fillRect(x - 1.5, y - 1.5, 3, 3)
+      } else if (p.kind === 'emp') {
+        // Кооп §18.6: ЭМИ-излучатель — ромб в пурпуре
+        ctx.strokeStyle = 'rgba(255,120,220,0.95)'
+        ctx.beginPath()
+        ctx.moveTo(x, y - 5)
+        ctx.lineTo(x + 5, y)
+        ctx.lineTo(x, y + 5)
+        ctx.lineTo(x - 5, y)
+        ctx.closePath()
+        ctx.stroke()
       } else {
         // switch: ромб
         ctx.strokeStyle = 'rgba(255,210,55,0.9)'

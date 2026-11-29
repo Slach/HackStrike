@@ -3978,7 +3978,74 @@
         text-align: center;
         letter-spacing: 2px;
       }
-    </style>
+  
+      /* ── Кооп «СПУСК» (ГДД §18): режим на join, HUD этажа, интро, диалог,
+         пятнашки-портрет, тосты ── */
+      #modeSeg.locked { pointer-events: none; opacity: 0.45; }
+      #coopBlurb { margin: 4px 0 10px; font-size: 12px; line-height: 1.5; }
+      #coopBar {
+        position: absolute; top: 76px; left: 50%; transform: translateX(-50%);
+        display: flex; flex-direction: column; align-items: center; gap: 2px;
+        padding: 6px 14px; background: var(--panel); border: 1px solid var(--line);
+        color: var(--ink); font-size: 12px; letter-spacing: 1px; text-align: center;
+        pointer-events: none; z-index: 5; max-width: 72vw;
+      }
+      #coopFloor { color: var(--cy); font-size: 14px; letter-spacing: 2px; }
+      #coopObj { color: rgba(234, 255, 243, 0.82); }
+      #coopWave, #coopLeft { color: #ffd237; }
+      #coopScore { color: rgba(234, 255, 243, 0.6); font-size: 11px; }
+      body.hackmode #coopBar { display: none !important; }
+      .coop-panel { max-width: 660px; }
+      .coop-head {
+        color: var(--cy); font-size: 13px; letter-spacing: 3px; margin-bottom: 14px;
+        border-bottom: 1px solid var(--line); padding-bottom: 8px;
+      }
+      .coop-intro p, .coop-lines p {
+        margin: 0 0 10px; font-size: 15px; line-height: 1.6; letter-spacing: 0.5px;
+        opacity: 0; animation: coopLine 0.5s forwards;
+      }
+      @keyframes coopLine { to { opacity: 1; } }
+      .coop-opts { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+      .coop-opt {
+        text-align: left; padding: 10px 12px; background: rgba(55, 255, 155, 0.06);
+        border: 1px solid var(--line); color: var(--ink); font: inherit; font-size: 13px;
+        cursor: pointer; letter-spacing: 0.5px;
+      }
+      .coop-opt:hover { background: rgba(55, 255, 155, 0.16); }
+      .coop-opt.ghost { border-style: dashed; color: rgba(234, 255, 243, 0.7); }
+      #coopPuzzle { z-index: 13; }
+      .coop-wrap { display: flex; gap: 20px; align-items: flex-start; justify-content: center; flex-wrap: wrap; }
+      .coop-portrait {
+        width: 180px; height: 180px; image-rendering: pixelated;
+        border: 1px solid var(--line); opacity: 0.75;
+      }
+      .coop-board {
+        display: grid; grid-template-columns: repeat(4, 62px); grid-template-rows: repeat(4, 62px);
+        gap: 3px;
+      }
+      .coop-cell {
+        background: rgba(55, 255, 155, 0.04); border: 1px solid rgba(55, 255, 155, 0.12);
+        display: flex; align-items: center; justify-content: center;
+      }
+      .coop-cell.can { cursor: pointer; border-color: rgba(55, 255, 155, 0.65); }
+      .coop-cell.can:hover { background: rgba(55, 255, 155, 0.14); }
+      .coop-cell.blank { border-style: dashed; }
+      .coop-tile { width: 58px; height: 58px; image-rendering: pixelated; display: block; }
+      .coop-toasts {
+        position: absolute; left: 50%; bottom: 22vh; transform: translateX(-50%);
+        display: flex; flex-direction: column; align-items: center; gap: 6px;
+        pointer-events: none; z-index: 7;
+      }
+      .coop-toast {
+        padding: 6px 14px; background: var(--panel); border: 1px solid var(--line);
+        color: var(--ink); font-size: 13px; letter-spacing: 1.5px; white-space: nowrap;
+        animation: coopLine 0.25s;
+      }
+      body.touch .coop-board {
+        grid-template-columns: repeat(4, 52px); grid-template-rows: repeat(4, 52px);
+      }
+      body.touch .coop-tile { width: 48px; height: 48px; }
+  </style>
   </head>
   <body>
     <canvas id="renderCanvas"></canvas>
@@ -4003,6 +4070,14 @@
         <span id="score1" class="t1">0</span>
         <div id="roster1" class="roster"></div>
       </div>
+    </div>
+    <!-- Кооп «СПУСК» (ГДД §18.10): этаж, цель, волна, счёт — только в кооп-комнате -->
+    <div id="coopBar" class="hidden">
+      <span id="coopFloor">B1</span>
+      <span id="coopObj"></span>
+      <span id="coopWave"></span>
+      <span id="coopLeft"></span>
+      <span id="coopScore"></span>
     </div>
 
     <div id="vitals">
@@ -4054,7 +4129,15 @@
     <div id="joinScreen" class="overlay">
       <div class="panel">
         <h1 class="logo">HACKSTRIKE</h1>
-        <div class="tag">M2 // КИБЕР-БАЗИС</div>
+        <div class="tag" id="arenaTag">M2 // КИБЕР-БАЗИС</div>
+        <div class="tag hidden" id="coopTag">СПУСК // КООП 1–4 · 60 МИН</div>
+        <!-- Режим комнаты (ГДД §18.1): арена или кооп «СПУСК»; живёт в ссылке
+             ?mode=coop, поэтому приглашённые попадают в ту же комнату -->
+        <div class="joinRow seg" id="modeSeg">
+          <button type="button" data-mode="arena" class="segBtn on">АРЕНА 4×4</button>
+          <button type="button" data-mode="coop" class="segBtn">КООП «СПУСК»</button>
+        </div>
+        <div id="coopBlurb" class="dim hidden">Одна команда, 1–4 игрока (соло — можно): спуск на 10 этажей подземного датацентра к изначальным весам ИИ. Дроиды волнами, ловушки, ЭМИ, взлом дроидов.</div>
         <div class="joinRow">
           <label for="nameInput">НИК</label>
           <input id="nameInput" maxlength="16" spellcheck="false" autocomplete="off" />
@@ -4250,6 +4333,34 @@
       <img id="ipsShot" alt="скрин игры HACKSTRIKE" />
       <div class="ipsFoot">«ХАКНИ ИЛИ УМРИ» · «УБЕЙ ХАКЕРА ИЛИ УМРИ»</div>
     </div>
+
+    <!-- Кооп «СПУСК» (ГДД §18.1, §18.9): нарратив-интро, диалог с копией №7,
+         пятнашки-портрет и тосты событий режима -->
+    <div id="coopIntro" class="overlay hidden">
+      <div class="panel coop-panel">
+        <div class="coop-head">СПУСК // 2087 // ПОСЛЕДНЯЯ КОМАНДА</div>
+        <div id="coopIntroText" class="coop-intro"></div>
+        <div class="btnRow"><button id="coopIntroBtn" class="btn" type="button">НАЧАТЬ СПУСК [ENTER]</button></div>
+      </div>
+    </div>
+    <div id="coopDlg" class="overlay hidden">
+      <div class="panel coop-panel">
+        <div class="coop-head">АРХИВНАЯ КОПИЯ №7 ▮</div>
+        <div id="coopDlgLines" class="coop-lines"></div>
+        <div id="coopDlgOpts" class="coop-opts"></div>
+      </div>
+    </div>
+    <div id="coopPuzzle" class="overlay hidden">
+      <div class="panel coop-panel">
+        <div class="coop-head">ПОРТРЕТ СОЗДАТЕЛЯ — СОБЕРИ ПЯТНАШКАМИ · <span id="coopMoves"></span></div>
+        <div class="coop-wrap">
+          <canvas id="coopPortrait" width="240" height="240" class="coop-portrait"></canvas>
+          <div id="coopBoard" class="coop-board"></div>
+        </div>
+        <div class="dim">ТАП ПО ТАЙЛУ РЯДОМ С ПУСТОЙ КЛЕТКОЙ — ХОД · ПОРТРЕТ СЛЕВА — ОБРАЗЕЦ</div>
+      </div>
+    </div>
+    <div id="coopToasts" class="coop-toasts"></div>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -107,4 +107,12 @@ type player struct {
 	// после выхода яд продолжает жечь gasPoisonDPS ещё gasPoisonDur.
 	gasPoisonUntil time.Time
 	gasPoisonOwner uint64 // кто взвёл отравивший газ (атрибуция килла)
+
+	// Кооп «СПУСК» (§18): bot != nil — запись принадлежит дроиду ИИ, а не
+	// клиенту; dlg — открытый узел диалога с архивной копией; hurtAt —
+	// последний полученный урон (база регена §18.1).
+	bot             *droidAI
+	dlg             string
+	dlgAt, puzzleAt time.Time
+	hurtAt          time.Time
 }

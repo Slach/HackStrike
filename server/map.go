@@ -27,12 +27,16 @@ type gameMap struct {
 	// dynamic — коллайдеры, двигающиеся каждый тик (платформы лифтов,
 	// §16.12): applyPhysics приземляет игроков на них, как на пол.
 	// Пишет liftTick до движения игроков.
-	dynamic []collider
-	Name        string                  `json:"name"`
-	Bounds      [3]float64              `json:"bounds"`
-	Colliders   []collider              `json:"colliders"`
-	Spawns      map[string][][3]float64 `json:"spawns"` // "0"/"1" → точки спавна (у ног)
-	Props       []any                   `json:"props"`  // сырые M2-пропсы (§12.3)
+	dynamic   []collider
+	Name      string                  `json:"name"`
+	Bounds    [3]float64              `json:"bounds"`
+	Colliders []collider              `json:"colliders"`
+	Spawns    map[string][][3]float64 `json:"spawns"` // "0"/"1" → точки спавна (у ног)
+	Props     []any                   `json:"props"`  // сырые M2-пропсы (§12.3)
+	// Mode/Floors — кооп-карта «ГЕНОМ» (§18.2): арена поля не несёт (пустая
+	// строка = арена). Floors — верх пола этажа, имя и цель (HUD клиента).
+	Mode   string          `json:"mode"`
+	Floors []coopFloorInfo `json:"floors"`
 
 	// props — типизированные пропсы (заполняет parseProps до validate,
 	// чтобы validate проверял связи door.to / cable.from-to).
@@ -63,6 +67,20 @@ type mapProp struct {
 	// достраивает клиент (карта — данные, направление — наблюдаемо).
 	Yaw   float64 `json:"yaw"`
 	Pitch float64 `json:"pitch"`
+	// Code — door (кооп §18.4): код ЭТОЙ двери на её клавиатуре (арена
+	// кодов в пропсах не несёт — там глобальный door_key §16.5).
+	Code string `json:"code"`
+	// OnPlatform — liftbtn (§18.2, решение владельца 2026-11-29): кнопка
+	// стоит на самой платформе и ездит с ней; нажать может только тот, кто
+	// стоит на платформе. Корпус такой кнопки — не препятствие (платформа
+	// едет, статический бокс остался бы висеть в шахте).
+	OnPlatform bool `json:"onPlatform"`
+	// Reusable — lift (§18.2): многоразовый лифт между двумя этажами
+	// (ход вниз/вверх по кнопкам); без флага — «один спуск за матч» (§16.12).
+	Reusable bool `json:"reusable"`
+	// Disables — relay (§18.5): ловушки (gas/fire/valve/bridge), которые
+	// навсегда отключает уничтожение этого реле.
+	Disables []string `json:"disables"`
 }
 
 // parseGameMap — парсинг + валидация: карта встроенная, ошибка означает
@@ -94,7 +112,10 @@ func (m *gameMap) parseProps() error {
 			return fmt.Errorf("map: prop %d: %w", i, err)
 		}
 		switch p.Kind {
-		case "terminal", "radio", "switch", "door", "gas", "fire", "valve", "camera", "cable", "srv", "keypad", "safe", "physafe", "lift", "liftbtn":
+		case "terminal", "radio", "switch", "door", "gas", "fire", "valve", "camera", "cable", "srv", "keypad", "safe", "physafe", "lift", "liftbtn",
+			// кооп «СПУСК» (§18): ЭМИ-излучатель (сеть), реле-ловушка, мост,
+			// бездна, дроид-порт, терминал-архив, ядро (последние — физика/декор)
+			"emp", "relay", "bridge", "pit", "droidport", "archive", "core":
 		default:
 			return fmt.Errorf("map: prop %d: unknown kind %q", i, p.Kind)
 		}
@@ -162,10 +183,23 @@ func (m *gameMap) validateProps() error {
 	}
 	for _, p := range m.props {
 		switch p.Kind {
-		case "terminal", "radio", "switch", "camera": // §13.7: камера — точечное устройство в bounds
+		case "terminal", "radio", "switch", "camera", // §13.7: камера — точечное устройство в bounds
+			"emp", "relay", "droidport", "archive", "core": // кооп §18: точечные объекты в bounds
 			for ax := 0; ax < 3; ax++ {
 				if math.IsNaN(p.Pos[ax]) || p.Pos[ax] < 0 || p.Pos[ax] > m.Bounds[ax] {
 					return fmt.Errorf("map: prop %s pos out of bounds: %v", p.ID, p.Pos)
+				}
+			}
+		case "pit": // §18.2: бездна — объём сброса, size обязателен
+			for ax := 0; ax < 3; ax++ {
+				if !(p.Size[ax] > 0) || math.IsNaN(p.Size[ax]) {
+					return fmt.Errorf("map: pit %s bad size %v", p.ID, p.Size)
+				}
+			}
+		case "bridge": // §18.2: мост — платформа size [w, thick, d]
+			for ax := 0; ax < 3; ax++ {
+				if !(p.Size[ax] > 0) || math.IsNaN(p.Size[ax]) {
+					return fmt.Errorf("map: bridge %s bad size %v", p.ID, p.Size)
 				}
 			}
 		case "door":

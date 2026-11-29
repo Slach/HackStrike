@@ -30,23 +30,32 @@ type taggedMessage struct {
 // AGENTS.md): join/leave/inputs приходят по каналам, вся мутация мира —
 // здесь; world только накапливает исходящие сообщения.
 type room struct {
-	world   *world
-	clients map[uint64]*client
-	join    chan *client
-	leave   chan *client
+	world    *world
+	clients  map[uint64]*client
+	join     chan *client
+	leave    chan *client
 	inputs   chan taggedMessage
-	diag     chan diagToggle    // §15.40: переключатель диагностики по нику
-	diagDump chan diagDumpReq   // §15.40: выгрузка накопленных записей
+	diag     chan diagToggle  // §15.40: переключатель диагностики по нику
+	diagDump chan diagDumpReq // §15.40: выгрузка накопленных записей
 }
 
 func newRoom(m *gameMap) *room {
+	return newRoomWithWorld(newWorld(m))
+}
+
+// newCoopRoom — комната коопа «СПУСК» (§18.1): отдельная горутина и мир.
+func newCoopRoom(m *gameMap, grids []*coopGrid) *room {
+	return newRoomWithWorld(newCoopWorld(m, grids))
+}
+
+func newRoomWithWorld(w *world) *room {
 	return &room{
-		world:   newWorld(m),
-		clients: make(map[uint64]*client),
-		join:    make(chan *client),
-		leave:   make(chan *client),
-		inputs:  make(chan taggedMessage, 128),
-		diag:    make(chan diagToggle),
+		world:    w,
+		clients:  make(map[uint64]*client),
+		join:     make(chan *client),
+		leave:    make(chan *client),
+		inputs:   make(chan taggedMessage, 128),
+		diag:     make(chan diagToggle),
 		diagDump: make(chan diagDumpReq),
 	}
 }

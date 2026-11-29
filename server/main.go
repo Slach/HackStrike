@@ -30,36 +30,49 @@ func main() {
 		log.Fatalf("map: embedded h2dm1.json is broken: %v", err)
 	}
 
-	r := newRoom(m)
+	// Две комнаты-горутины (ГДД §18): арена и кооп «СПУСК» — у каждой своя
+	// карта и мир; клиент выбирает комнату запросом ?mode=coop.
+	coopMap, coopGrids := mustBuildCoopMap()
+	arena, coop := newRoom(m), newCoopRoom(coopMap, coopGrids)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go r.run(ctx)
+	go arena.run(ctx)
+	go coop.run(ctx)
 
-	log.Fatal(http.ListenAndServe(*addr, newHTTPMux(r)))
-
-	log.Printf("HackStrike server listening on %s (tick %d Hz, map %s: %d colliders)",
-		*addr, tickRate, m.Name, len(m.Colliders))
-	log.Fatal(http.ListenAndServe(*addr, nil))
+	log.Printf("HackStrike server listening on %s (tick %d Hz, map %s: %d colliders; coop map %s: %d colliders)",
+		*addr, tickRate, m.Name, len(m.Colliders), coopMap.Name, len(coopMap.Colliders))
+	log.Fatal(http.ListenAndServe(*addr, newHTTPMux(arena, coop)))
 }
 
 // newHTTPMux — HTTP-роуты: healthz, карта (единый источник геометрии),
-// WebSocket игры.
-func newHTTPMux(r *room) *http.ServeMux {
+// WebSocket игры. ?mode=coop — карта и комната коопа.
+func newHTTPMux(arena, coop *room) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
-	mux.HandleFunc("/api/map", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/api/map", func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if req.URL.Query().Get("mode") == "coop" {
+			_, _ = w.Write(coopMapJSON())
+			return
+		}
 		_, _ = w.Write(h2dm1JSON)
 	})
-	mux.HandleFunc("/ws", r.handleWS)
+	mux.HandleFunc("/ws", func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Query().Get("mode") == "coop" {
+			coop.handleWS(w, req)
+			return
+		}
+		arena.handleWS(w, req)
+	})
 	// §15.40: диагностика ввода по нику: держатель стенда включает тестеру
 	// счётчики («побегай, я сам вытащу») и забирает накопленный дамп (nginx
 	// проксирует /api префиксом).
-	mux.HandleFunc("/api/diag", r.handleDiagGET)
-	mux.HandleFunc("/api/diagdump", r.handleDiagDumpGET)
+	// Диагностика ввода — только арены (в кооп-комнате держатель стенда не тестирует).
+	mux.HandleFunc("/api/diag", arena.handleDiagGET)
+	mux.HandleFunc("/api/diagdump", arena.handleDiagDumpGET)
 	return mux
 }
 

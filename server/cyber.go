@@ -54,7 +54,7 @@ const (
 	liftSpeed              = 2.8
 	liftFloor2Y            = 8.0
 	liftFloor1Y            = 1.0
-	liftBtnRadius          = 3.5  // плейтест: 2 м — «какой-то маленький радиус»
+	liftBtnRadius          = 3.5 // плейтест: 2 м — «какой-то маленький радиус»
 	physafeBaseRadius      = 6.0
 	physafeChannelWork     = 3.0
 	physafeBaseChannelWork = 12.0 // §16.6 rev 2026-11-21 (владелец: «время экстракта на спавне увеличить x2 — они ж его физически ломают»)
@@ -141,6 +141,7 @@ var deviceStats = map[string]struct {
 	"srv":      {cpu: 1.0, npu: 1.0, net: 100, ram: 4}, // §16.5: сервер — CPU+NPU станция
 	"keypad":   {cpu: 0.1, npu: 0, net: 10, ram: 1},    // §16.7: клавиатура замка — контроллер
 	"safe":     {cpu: 0.2, npu: 0, net: 100, ram: 1},   // §16.6: NETSAFE — хранилище без NPU (decrypt-станции — SRV/дека)
+	"emp":      {cpu: 0.3, npu: 0, net: 100, ram: 1},   // §18.6: ЭМИ-излучатель — контроллер, как клапан
 }
 
 // deviceHalfExtents — корпус устройства для коллизии: [halfW, height,
@@ -162,6 +163,8 @@ func deviceHalfExtents(kind string) vec3 {
 		return vec3{0.5, 1.1, 0.5} // §16.6: NETSAFE-тумба — непроходима, как терминал
 	case "liftbtn":
 		return vec3{0.17, 1.1, 0.17} // §16.12: пьедестал кнопки лифта — сплошной
+	case "emp":
+		return vec3{0.5, 1.6, 0.4} // §18.6: шкаф-излучатель — непроходим
 	default:
 		return vec3{}
 	}
@@ -220,6 +223,13 @@ type device struct {
 	ram     int
 	netMbps float64
 	box     aabb // дверь/газ: AABB объёма пропа
+
+	// Кооп «СПУСК» (§18): code — код этой двери на её клавиатуре (пусто =
+	// глобальный door_key арены); disabled — ловушка обезврежена реле
+	// навсегда; empReadyAt — ЭМИ-излучатель готов после этого момента.
+	code       string
+	disabled   bool
+	empReadyAt time.Time
 
 	// mem/items — MEM-хранилище данных (§16.1): ёмкость по типу + лежащие
 	// items. memFree считается динамически (items + активные резервации
@@ -322,8 +332,9 @@ type physafeState struct {
 }
 
 // liftState — платформа лифта (§16.12): физика, не сеть. top — Y верхней
-// поверхности (8 = 2 этаж, 1 = 1 этаж). Один спуск за матч: кнопка на 2F,
-// наверх платформа не возвращается до рестарта.
+// поверхности. Арена: yHi=2F, yLo=1F, один спуск за матч. Кооп (§18.2,
+// reusable): ходит между этажами туда-обратно по кнопкам, target — этаж,
+// к которому едет.
 type liftState struct {
 	id     string
 	x, z   float64
@@ -331,6 +342,9 @@ type liftState struct {
 	thick  float64
 	top    float64
 	moving bool
+
+	yHi, yLo, target float64
+	reusable         bool
 }
 
 // firePool — полоса огня (§14.6.1): НЕ сетевое устройство — ни owner/vuln,
@@ -364,8 +378,8 @@ func buildCyber(m *gameMap) *cyberState {
 	// проходить сквозь сервера, терминалы, камеры и свитчи»).
 	for _, p := range m.props {
 		half := deviceHalfExtents(p.Kind)
-		if half == (vec3{}) {
-			continue
+		if half == (vec3{}) || p.OnPlatform {
+			continue // кнопка на платформе едет с лифтом — статического бокса нет (§18.2)
 		}
 		m.deviceBoxes = append(m.deviceBoxes, aabb{
 			min: vec3{p.Pos[0] - half[0], p.Pos[1], p.Pos[2] - half[2]},
@@ -385,6 +399,12 @@ func buildCyber(m *gameMap) *cyberState {
 			// §16.12 (плейтест «тащить сейф по лестнице — самоубийство»):
 			// лифты и их кнопки — физика, НЕ сеть (взломать нельзя по
 			// определению — устройства нет). Состояние на world.
+			continue
+		}
+		if p.Kind == "relay" || p.Kind == "bridge" || p.Kind == "pit" || p.Kind == "droidport" || p.Kind == "archive" || p.Kind == "core" {
+			// Кооп §18: реле (HP, стреляют), мост (платформа), бездна
+			// (объём), дроид-порт, терминал-архив и ядро — физика/декор,
+			// состояние на world.cp; в графе их нет.
 			continue
 		}
 		if p.Kind == "fire" {
@@ -426,6 +446,7 @@ func buildCyber(m *gameMap) *cyberState {
 		if d.kind == "door" {
 			d.locked = p.Locked
 			d.lockedDefault = p.Locked
+			d.code = p.Code // §18.4: код этой двери (кооп); пусто = глобальный door_key
 			d.box = aabb{
 				min: vec3{p.Pos[0] - p.Size[0]/2, p.Pos[1], p.Pos[2] - p.Size[2]/2},
 				max: vec3{p.Pos[0] + p.Size[0]/2, p.Pos[1] + p.Size[1], p.Pos[2] + p.Size[2]/2},
@@ -760,6 +781,19 @@ func (w *world) jackTargetScored(pl *player) (*device, float64) {
 	return nil, math.Inf(-1)
 }
 
+// liftBtnPos — где кнопка сейчас: кнопка на платформе едет вместе с
+// лифтом (§18.2), её высота — верх платформы.
+func (w *world) liftBtnPos(b *mapProp) vec3 {
+	if b.OnPlatform {
+		for i := range w.lifts {
+			if w.lifts[i].id == b.To {
+				return vec3{b.Pos[0], w.lifts[i].top, b.Pos[2]}
+			}
+		}
+	}
+	return vec3(b.Pos)
+}
+
 // nearestLiftButton — ближайшая кнопка лифта в радиусе (§16.12), "" = нет.
 func (w *world) nearestLiftButton(pl *player) string {
 	best, bestD := "", liftBtnRadius
@@ -768,8 +802,11 @@ func (w *world) nearestLiftButton(pl *player) string {
 		if b.Kind != "liftbtn" {
 			continue
 		}
-		dp := vec3{b.Pos[0] - pl.pos[0], 0, b.Pos[2] - pl.pos[2]}
-		if d := dp.length(); d < bestD {
+		bp := w.liftBtnPos(b)
+		dp := vec3{bp[0] - pl.pos[0], 0, bp[2] - pl.pos[2]}
+		// Кнопка слушается только со своего этажа (в «ГЕНОМЕ» кнопки разных
+		// этажей стоят в одном XZ); поведение арены не меняется.
+		if d := dp.length(); d < bestD && (!w.coop || math.Abs(bp[1]-pl.pos[1]) < 2) {
 			best, bestD = b.ID, d
 		}
 	}
@@ -869,6 +906,8 @@ func progWork(name string) float64 {
 		return firewallWork
 	case "antivirus":
 		return antivirusWork
+	case "subvert":
+		return subvertWork // §18.7: только кооп (в арене цель-дроида не существует)
 	}
 	return 0
 }
@@ -881,8 +920,12 @@ func progWork(name string) float64 {
 func (w *world) interactTick(pl *player) {
 	pressed := pl.keys.interact && !pl.prevInteract
 	pl.prevInteract = pl.keys.interact
-	if !pressed || !pl.alive || pl.jacked {
-		return // мёртвые и джекнутые ничего не берут
+	if !pressed || !pl.alive || pl.jacked || pl.bot != nil {
+		return // мёртвые, джекнутые и дроиды ничего не берут
+	}
+	// Кооп §18.9: терминал-архив — диалог с копией ИИ (любой класс)
+	if w.coop && w.coopInteract(pl) {
+		return
 	}
 	// §16.6 (итерация 7) + плейтест «конфликт по space с netsafe и physafe
 	// и s3»: у центра комнаты сейф, switch и NETSAFE в 1 м друг от друга —
@@ -1550,6 +1593,8 @@ func (w *world) resetCyberMatchState() {
 		}
 		d.gasArmAt = time.Time{}
 		d.gasArmCount = 0
+		d.disabled = false // §18.5
+		d.empReadyAt = time.Time{}
 		d.vulnedBy = make(map[uint64]bool)
 		d.watcherBy = make(map[uint64]bool)
 		d.firewalled = 0
@@ -1639,6 +1684,14 @@ func (w *world) handleRun(pl *player, msg message) {
 	}
 	if prog == "decrypt" {
 		w.handleDecrypt(pl, str(msg, "dev"), str(msg, "data"))
+		return
+	}
+	if prog == "subvert" {
+		// §18.7: цель — дроид, а не устройство; подбирает сервер (ближайший
+		// оглушённый в радиусе от точки входа), поэтому ветка до device-lookup.
+		if w.coop {
+			w.coopSubvertStart(pl)
+		}
 		return
 	}
 	work := progWork(prog)
@@ -2198,15 +2251,57 @@ func (w *world) handleCtrl(pl *player, msg message) {
 		return
 	}
 	dev, ok := w.cyber.devices[str(msg, "dev")]
-	if !ok || (dev.kind != "door" && dev.kind != "gas" && dev.kind != "valve") || dev.owner != pl.id {
-		w.denied(pl, "not_owner", str(msg, "action"), str(msg, "dev"))
+	action := str(msg, "action")
+	// Кооп §18.2: мост — физика, не сеть; хакер переключает его ctrl'ом на
+	// switch моста (to моста), пока owns switch.
+	if w.coop && ok && dev.kind == "switch" && action == "toggle" {
+		if dev.owner != pl.id {
+			w.denied(pl, "not_owner", action, dev.id)
+			return
+		}
+		if !w.reachableFor(pl.jackHost.id, pl)[dev.id] {
+			w.denied(pl, "too_far", action, dev.id)
+			return
+		}
+		if !w.coopBridgeToggle(dev.id) {
+			w.denied(pl, "bad_target", action, dev.id)
+			return
+		}
+		return
+	}
+	ctrl := dev.kind == "door" || dev.kind == "gas" || dev.kind == "valve"
+	owner := dev.owner == pl.id
+	if w.coop && ok && dev.kind == "emp" {
+		// §18.6: ЭМИ доступен и союзникам владельца — режим командный
+		ctrl = true
+		if !owner && dev.owner != 0 {
+			if o, oq := w.players[dev.owner]; oq && o.team == pl.team {
+				owner = true
+			}
+		}
+	}
+	if !ok || !ctrl || !owner {
+		w.denied(pl, "not_owner", action, str(msg, "dev"))
 		return
 	}
 	if !w.reachableFor(pl.jackHost.id, pl)[dev.id] {
-		w.denied(pl, "too_far", str(msg, "action"), dev.id)
+		w.denied(pl, "too_far", action, dev.id)
 		return
 	}
-	if str(msg, "action") != "toggle" {
+	if action != "toggle" {
+		return
+	}
+	// §18.5: ловушка, обезвреженная реле, больше не слушается сети
+	if dev.disabled {
+		w.denied(pl, "disabled", action, dev.id)
+		return
+	}
+	if dev.kind == "emp" {
+		if w.coopEMP(dev) < 0 {
+			w.denied(pl, "cooldown", action, dev.id)
+			return
+		}
+		log.Printf("room: player %d fired emp %s", pl.id, dev.id)
 		return
 	}
 	if dev.kind == "door" && dev.locked {
@@ -2280,7 +2375,13 @@ func (w *world) handleEnter(pl *player, msg message) {
 		pl.enterAt = now
 	}
 	code := str(msg, "code")
-	if w.doorKeyValid(pl, code) {
+	// Кооп §18.9: шлюз B2 держит архивная копия — ни код, ни перебор не
+	// работают, пока не пройден её тест (панель так и говорит).
+	if w.coop && dev.id == "exit1" && w.cp != nil && !w.cp.dlg.passed {
+		w.sendTo(pl.id, message{"t": "code", "dev": devID, "ok": false, "held": 1})
+		return
+	}
+	if w.doorCodeOK(dev, code) {
 		dev.locked = false
 		dev.open = !dev.open
 		if !dev.open {
@@ -2299,18 +2400,30 @@ func (w *world) handleEnter(pl *player, msg message) {
 	}
 	// подсказка N/4: цифра верна И на своей позиции; секрет — поколение,
 	// с которым код согласуется лучше (грейс держит два).
-	secret := w.doorKeyCode
-	if w.doorKeyPrevCode != "" {
-		mc := hintMatch(w.doorKeyCode, code)
-		mp := hintMatch(w.doorKeyPrevCode, code)
-		if mp > mc {
-			secret = w.doorKeyPrevCode
+	secret := dev.code
+	if secret == "" {
+		secret = w.doorKeyCode
+		if w.doorKeyPrevCode != "" {
+			mc := hintMatch(w.doorKeyCode, code)
+			mp := hintMatch(w.doorKeyPrevCode, code)
+			if mp > mc {
+				secret = w.doorKeyPrevCode
+			}
 		}
 	}
 	match := hintMatch(secret, code)
 	w.sendTo(pl.id, message{"t": "code", "dev": devID, "ok": false, "match": match})
 	log.Printf("room: player %d wrong code on %s (N/4=%d)", pl.id, devID, match)
 	w.fireWatchers(dev, pl, "code", "")
+}
+
+// doorCodeOK — верный ли код для двери: в коопе у каждой двери шлюза свой
+// код (§18.4), на арене — общий door_key (§16.5).
+func (w *world) doorCodeOK(dev *device, code string) bool {
+	if dev.code != "" {
+		return code == dev.code
+	}
+	return w.doorKeyValid(nil, code)
 }
 
 // hintMatch — сколько цифр верны И стоят на своих местах (§16.7).
@@ -2470,6 +2583,11 @@ func (w *world) cyberTick(pl *player, dt float64) {
 
 func (w *world) completeProgram(pl *player, p *program) {
 	switch p.prog {
+	case "subvert":
+		// §18.7: дроид перепрошит, команда узнаёт код шлюза этажа
+		if w.coop {
+			w.coopSubvertDone(pl, p)
+		}
 	case "portscan":
 		// Прогрессивное открытие (решение владельца): один portscan добавляет
 		// ровно один хоп от уже известных устройств, а не всю сеть сразу.
@@ -2999,7 +3117,7 @@ func (w *world) camFeedTick() {
 				ang := math.Atan2(dx, dz)
 				d := math.Abs(ang - cam.yaw)
 				for d > math.Pi {
-					d = 2 * math.Pi - d
+					d = 2*math.Pi - d
 				}
 				if d > camConeHalf {
 					continue
@@ -3090,7 +3208,7 @@ func (w *world) gasTick(dt float64) {
 	}
 	now := w.now()
 	for _, g := range w.cyber.gases {
-		if !g.open {
+		if !g.open || g.disabled { // §18.5: реле выключило клапан навсегда
 			continue
 		}
 		if g.gasArmAt.IsZero() || now.Sub(g.gasArmAt) < gasTelegraph {
@@ -3143,7 +3261,7 @@ func (w *world) gasTick(dt float64) {
 // inArmedGas — игрок внутри хотя бы одного ОТКРЫТОГО газа за телеграфом.
 func (w *world) inArmedGas(p vec3, now time.Time) bool {
 	for _, g := range w.cyber.gases {
-		if !g.open || g.gasArmAt.IsZero() || now.Sub(g.gasArmAt) < gasTelegraph {
+		if !g.open || g.disabled || g.gasArmAt.IsZero() || now.Sub(g.gasArmAt) < gasTelegraph {
 			continue
 		}
 		if boxesOverlap(playerBoxAt(p), g.box) {
@@ -3201,6 +3319,14 @@ func (cs *cyberState) snapProps(now time.Time) []any {
 		switch d.kind {
 		case "door", "gas", "valve": // §14.2/§14.6.1: клапаны несут open, как дверь
 			m["open"] = d.open
+			if d.disabled {
+				m["disabled"] = true // §18.5: обезврежено реле
+			}
+		case "emp": // §18.6: остаток перезарядки, сек (0 = готов)
+			left := d.empReadyAt.Sub(now).Seconds()
+			if left > 0 {
+				m["cd"] = math.Ceil(left)
+			}
 		case "radio":
 			m["radius"] = d.radius
 		case "camera":
@@ -3404,7 +3530,23 @@ func (w *world) liftTick() {
 	}
 	for i := range w.lifts {
 		l := &w.lifts[i]
-		if l.moving && l.top > liftFloor1Y {
+		if !l.moving {
+			continue
+		}
+		if l.reusable {
+			// Кооп §18.2: многоразовый лифт едет к цели в любую сторону
+			if l.top < l.target {
+				l.top = math.Min(l.target, l.top+liftSpeed*tickDT)
+			} else {
+				l.top = math.Max(l.target, l.top-liftSpeed*tickDT)
+			}
+			if l.top == l.target {
+				l.moving = false
+				log.Printf("room: lift %s arrived at %.1f", l.id, l.top)
+			}
+			continue
+		}
+		if l.top > liftFloor1Y {
 			l.top -= liftSpeed * tickDT
 			if l.top <= liftFloor1Y {
 				l.top = liftFloor1Y
@@ -3442,7 +3584,7 @@ func (w *world) liftTick() {
 			Max:  [3]float64{l.x + l.half, l.top, l.z + l.half},
 			Kind: "floor",
 		})
-		if l.top <= liftFloor1Y+0.01 && !l.moving {
+		if !l.reusable && l.top <= liftFloor1Y+0.01 && !l.moving {
 			dyn = append(dyn, collider{
 				Min:  [3]float64{l.x - l.half, liftFloor2Y - l.thick, l.z - l.half},
 				Max:  [3]float64{l.x + l.half, liftFloor2Y, l.z + l.half},
@@ -3465,14 +3607,36 @@ func (w *world) pressLiftButton(pl *player, btnID string) {
 	if btn == nil {
 		return
 	}
-	dp := vec3{btn.Pos[0] - pl.pos[0], 0, btn.Pos[2] - pl.pos[2]}
+	bp := w.liftBtnPos(btn)
+	dp := vec3{bp[0] - pl.pos[0], 0, bp[2] - pl.pos[2]}
 	if dp.length() > liftBtnRadius {
 		w.dataDenied(pl, "too_far", "liftbtn", btnID)
 		return
 	}
 	for i := range w.lifts {
 		l := &w.lifts[i]
-		if l.id != btn.To || l.moving {
+		if l.id != btn.To {
+			continue
+		}
+		if btn.OnPlatform {
+			// Кооп §18.2 (решение владельца): кнопка стоит на платформе —
+			// нажимает стоящий на ней; лифт многоразовый и едет на другой
+			// этаж. Кто не на платформе — отказ «встаньте на лифт».
+			onPlatform := !l.moving && math.Abs(pl.pos[0]-l.x) <= l.half+playerHalf &&
+				math.Abs(pl.pos[2]-l.z) <= l.half+playerHalf && math.Abs(pl.pos[1]-l.top) < 0.5
+			if !onPlatform {
+				w.dataDenied(pl, "too_far", "liftbtn", btnID)
+				return
+			}
+			l.target = l.yLo
+			if l.top <= l.yLo+0.05 {
+				l.target = l.yHi
+			}
+			l.moving = true
+			log.Printf("room: player %d sent lift %s to %.1f", pl.id, l.id, l.target)
+			return
+		}
+		if l.moving {
 			continue
 		}
 		if l.top <= liftFloor1Y+0.01 {

@@ -3,6 +3,7 @@
 // Cyberpunk terminal look: monospace, dark panels, cyan/magenta accents.
 
 import { CLASSES } from './classes'
+import { GAME_MODE } from './net'
 import type { Cls, NetStats, SnapPlayer } from './net'
 import { IS_TOUCH, IS_IOS_PLATFORM, IS_MOBILE_PLATFORM, isStandalonePWA } from './mobile'
 import QRCode from 'qrcode'
@@ -924,6 +925,28 @@ export class Hud {
     this.el.teamSeg
       .querySelectorAll('.segBtn')
       .forEach((b) => b.classList.toggle('on', Number((b as HTMLButtonElement).dataset.team) === this.joinTeam))
+    // Режим комнаты (ГДД §18.1): арена или кооп «СПУСК». Режим живёт в
+    // ссылке — переключение перезагружает страницу (другая карта и комната;
+    // приглашённые по ссылке попадают сразу в нужную).
+    const modeSeg = document.getElementById('modeSeg')
+    if (modeSeg !== null) {
+      if (GAME_MODE === 'coop') {
+        this.el.teamSeg.classList.add('hidden') // одна команда
+        document.getElementById('coopBlurb')?.classList.remove('hidden')
+        document.getElementById('coopTag')?.classList.remove('hidden')
+        document.getElementById('arenaTag')?.classList.add('hidden')
+      }
+      modeSeg.querySelectorAll<HTMLButtonElement>('.segBtn').forEach((b) => {
+        b.classList.toggle('on', b.dataset.mode === GAME_MODE)
+        b.addEventListener('click', () => {
+          if (b.dataset.mode === GAME_MODE) return
+          const url = new URL(location.href)
+          if (b.dataset.mode === 'coop') url.searchParams.set('mode', 'coop')
+          else url.searchParams.delete('mode')
+          location.assign(url.toString())
+        })
+      })
+    }
     this.el.invertY.addEventListener('change', () => {
       localStorage.setItem('hs.invertY', this.el.invertY.checked ? '1' : '0')
     })
@@ -1052,6 +1075,7 @@ export class Hud {
     this.el.resume.classList.remove('hidden')
     this.joinCardsLocked = true
     this.el.joinCards.classList.add('locked')
+    document.getElementById('modeSeg')?.classList.add('locked') // в паузе комнату не меняют
   }
 
   hideMenu(): void {
@@ -1059,6 +1083,7 @@ export class Hud {
     this.el.resume.classList.add('hidden')
     this.joinCardsLocked = false
     this.el.joinCards.classList.remove('locked')
+    document.getElementById('modeSeg')?.classList.remove('locked')
     this.hideJoin()
   }
 
@@ -1275,7 +1300,9 @@ export class Hud {
 
   /** Team rosters under each score: t0/t1 класс на каждом имени (WhiteHat —
    *  белое, BlackHat — чёрное на белой плашке); свой ник — жирным. */
-  setRoster(players: readonly SnapPlayer[], myId: number | null): void {
+  setRoster(all: readonly SnapPlayer[], myId: number | null): void {
+    // Кооп (§18.3): дроиды — не участники ростера
+    const players = all.filter((p) => p.droid === undefined)
     // класс в сигнатуре: смена класса должна перерисовать ростер
     const sig = players.map((p) => `${p.team}:${p.name}:${p.cls}:${p.alive ? 1 : 0}`).join('|')
     if (sig === this.rosterSig) return
@@ -1413,8 +1440,15 @@ export class Hud {
     this.onEndDone = onDone
     this.endUntilMs = Date.now() + END_RESTART_MS
     // плейтест: «Результат: Победа <команда> \ ничья» — явно, словом
+    // Кооп (§18.8): одна команда — итог спуска, а не «победа WhiteHat»
     this.el.endTitle.textContent =
-      winner === 0 || winner === 1 ? `Результат: ПОБЕДА — ${TEAM_END_LABEL[winner]}` : 'Результат: НИЧЬЯ'
+      GAME_MODE === 'coop'
+        ? winner === 0
+          ? 'СПУСК ЗАВЕРШЁН: ВЕСА У НАС'
+          : 'СПУСК ПРОВАЛЕН: ВРЕМЯ ВЫШЛО'
+        : winner === 0 || winner === 1
+          ? `Результат: ПОБЕДА — ${TEAM_END_LABEL[winner]}`
+          : 'Результат: НИЧЬЯ'
     // ЧТО извлекли (extract) — лорная строка под счётом
     this.el.endReason.textContent = reason ?? ''
     this.el.endReason.classList.toggle('hidden', !reason)

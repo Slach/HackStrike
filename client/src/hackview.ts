@@ -12,6 +12,7 @@
 
 import { IS_TOUCH } from './mobile'
 import { osName } from './platform'
+import { GAME_MODE } from './net'
 import type {
   CamSeen,
   ClientMessage,
@@ -93,6 +94,11 @@ const DENIED_TEXT: Readonly<Record<string, string>> = {
   dup: 'УЖЕ СКОПИРОВАНО',
   decrypted: 'УЖЕ РАСШИФРОВАНО',
   in_progress: 'УЖЕ РАСШИФРОВЫВАЕТСЯ',
+  // Кооп (ГДД §18)
+  no_target: 'НЕТ ЦЕЛИ — НУЖЕН ОГЛУШЁННЫЙ ДРОИД РЯДОМ (ЭМИ)',
+  cooldown: 'ПЕРЕЗАРЯДКА',
+  disabled: 'ОБЕЗВРЕЖЕНО — РЕЛЕ УНИЧТОЖЕНО',
+  held: 'ЗАМОК ДЕРЖИТ АРХИВНАЯ КОПИЯ — ГОВОРИТЕ С НЕЙ',
 }
 
 // Только сетевые устройства: fire (M4 §14.6.1) — не девайс, в деку не попадает
@@ -110,6 +116,7 @@ const KIND_LABEL: Readonly<Record<CyberKind, string>> = {
   srv: 'СЕРВЕР',
   keypad: 'КЛАВИАТУРА',
   safe: 'NETSAFE',
+  emp: 'ЭМИ', // кооп §18.6
 }
 
 const PROG_LABEL: Readonly<Record<string, string>> = {
@@ -123,10 +130,11 @@ const PROG_LABEL: Readonly<Record<string, string>> = {
   mv: 'MV',
   rm: 'RM',
   decrypt: 'DECRYPT',
+  subvert: 'SUBVERT', // кооп §18.7
 }
 
 /** Скан-программы — у них живая карточка с % (deck.pct), не тост-«ЗАПУЩЕНО». */
-const SCAN_PROGS: ReadonlySet<string> = new Set(['portscan', 'vulnscan', 'trojan', 'watcher', 'firewall', 'antivirus'])
+const SCAN_PROGS: ReadonlySet<string> = new Set(['portscan', 'vulnscan', 'trojan', 'watcher', 'firewall', 'antivirus', 'subvert'])
 
 /** Проги дока деки/таба: на тапе без цифр-хоткеев (§15.27), desktop с ними.
  *  Общий для `buildDeckPane` и дока таба устройства (§15.31). */
@@ -147,16 +155,15 @@ const DOCK_PROGS: readonly (readonly [string, RunProg])[] = IS_TOUCH
       ['5 FIREWALL', 'firewall'],
       ['6 ANTIVIRUS', 'antivirus'],
     ]
+// Кооп (§18.7): subvert без цели в сообщении — сервер сам берёт ближайшего
+// оглушённого дроида; в арене программы нет.
+const DOCK_PROGS_COOP: readonly [string, RunProg] = IS_TOUCH ? ['SUBVERT', 'subvert'] : ['8 SUBVERT', 'subvert']
 
-/** Программы слэш-палитры (ГДД §13.3) — порядок = порядок ряда хоткеев 1..6. */
-const PALETTE_PROGS: readonly RunProg[] = [
-  'portscan',
-  'vulnscan',
-  'trojan',
-  'watcher',
-  'firewall',
-  'antivirus',
-]
+/** Программы слэш-палитры (ГДД §13.3) — порядок = порядок ряда хоткеев 1..6
+ *  (в коопе + 8 SUBVERT). */
+const PALETTE_PROGS: readonly RunProg[] = GAME_MODE === 'coop'
+  ? ['portscan', 'vulnscan', 'trojan', 'watcher', 'firewall', 'antivirus', 'subvert']
+  : ['portscan', 'vulnscan', 'trojan', 'watcher', 'firewall', 'antivirus']
 
 /** Шелл-команда данных (§16.2): `data [host] ls|cp|rm …` — клиентский
  *  парсер поверх wire-программ cp/rm; ls рендерится в палитре. */
@@ -448,7 +455,16 @@ export class HackView {
   private netmapBoxes: HTMLElement[] = []
   /** Табы управляемых устройств (двери + газ/вода клапаны): точечное обновление
    *  статуса/кнопки без перестройки DOM. kind нужен для подписи статуса. */
-  private doorRefs: { dev: string; kind: 'door' | 'gas' | 'valve'; status: HTMLElement; btn: HTMLButtonElement }[] = []
+  private doorRefs: { dev: string; kind: 'door' | 'gas' | 'valve' | 'emp' | 'bridge'; status: HTMLElement; btn: HTMLButtonElement; bridge?: { id: string; yIn: number } }[] = []
+  /** Кооп (§18.6/§18.2): перезарядка ЭМИ и высота мостов из snap.props;
+   *  bridges — какие switch управляют мостами (данные карты); levelNames —
+   *  подписи ярусов неткарты снизу вверх (B10…B1), step — шаг этажа. */
+  private readonly empCd = new Map<string, number>()
+  private readonly bridgeY = new Map<string, number>()
+  private bridges = new Map<string, { id: string; yIn: number }>()
+  private levelNames: string[] | null = null
+  private levelBase = 1
+  private levelStep = 7
   /** §13.7 (ревебр): стадия кадра — canvas + полоса статуса + слой тегов
    *  целей + плашка «СЕКТОР ЧИСТ»; теги проектируются в updateCamFeeds по
    *  позе camLive (pose) — hackview не знает про Babylon. */
@@ -771,10 +787,36 @@ export class HackView {
     this.schedule(() => this.updateRadar())
   }
 
+  /** Кооп (§18.2): мосты карты (switch → мост) и этажи для ярусов неткарты
+   *  (снизу вверх: B10…B1); floors === null — арена. */
+  setCoopMap(bridges: Map<string, { id: string; yIn: number }>, floors: readonly { y: number; name: string }[] | null): void {
+    this.bridges = bridges
+    if (floors !== null && floors.length > 1) {
+      this.levelBase = floors[0].y
+      this.levelStep = floors[1].y - floors[0].y
+      this.levelNames = [...floors].reverse().map((f) => f.name)
+    } else {
+      this.levelNames = null
+    }
+  }
+
   /** Состояние дверей/газовых клапанов из snap.props (без перестройки DOM). */
   updateProps(props: readonly SnapProp[]): void {
     let changed = false
     let camChanged = false
+    for (const p of props) {
+      // Кооп: ЭМИ-перезарядка и положение мостов (§18.6, §18.2)
+      if (p.kind === 'emp') {
+        const cd = p.cd ?? 0
+        if ((this.empCd.get(p.id) ?? 0) !== cd) {
+          this.empCd.set(p.id, cd)
+          changed = true
+        }
+      } else if (p.kind === 'bridge' && p.y !== undefined && Math.abs((this.bridgeY.get(p.id) ?? -999) - p.y) > 0.05) {
+        this.bridgeY.set(p.id, p.y)
+        changed = true
+      }
+    }
     for (const p of props) {
       // газ (M4 §14.2) и водяной клапан (§14.6.1) — то же поле open,
       // тот же механизм таб-панели, что у двери
@@ -963,6 +1005,9 @@ export class HackView {
     } else if (e.code === 'Digit6') {
       e.preventDefault()
       this.runProgAt('antivirus', tabDev)
+    } else if (e.code === 'Digit8' && GAME_MODE === 'coop') {
+      e.preventDefault()
+      this.runProgAt('subvert', tabDev)
     } else if (e.code === 'Digit7') {
       e.preventDefault()
       this.dataEntry()
@@ -1036,7 +1081,7 @@ export class HackView {
   /** Запуск программы; dev — до-поленная цель слэш-палитры (null = this.target).
    *  Гейты и протокол те же, что у кнопок/хоткеев деки (§13.3). */
   private runProgAt(prog: RunProg, dev: string | null): void {
-    const needDev = prog !== 'portscan'
+    const needDev = prog !== 'portscan' && prog !== 'subvert' // subvert цель выбирает сервер (§18.7)
     const target = dev ?? this.target
     if (needDev && target === null) {
       this.toast('ВЫБЕРИТЕ ЦЕЛЬ НА КАРТЕ СЕТИ')
@@ -2881,6 +2926,13 @@ export class HackView {
       b.addEventListener('click', () => (dev !== null ? this.runProgAt(prog, dev) : this.runProg(prog)))
       run.append(b)
     }
+    if (GAME_MODE === 'coop') {
+      // Кооп §18.7: цель подбирает сервер — суффикс цели не нужен
+      const b = el('button', 'hv-btn')
+      b.textContent = DOCK_PROGS_COOP[0]
+      b.addEventListener('click', () => (dev !== null ? this.runProgAt('subvert', dev) : this.runProg('subvert')))
+      run.append(b)
+    }
     // §16.2: одна кнопка данных — палитра с листингом активного таба
     const dataBtn = el('button', 'hv-btn')
     dataBtn.textContent = IS_TOUCH ? 'ДАННЫЕ' : '7 DATA'
@@ -2985,6 +3037,51 @@ export class HackView {
     // Газ (M4 §14.2) и водяной клапан (§14.6.1) — те же управляемые устройства,
     // что дверь: общий UX-панель (статус + TOGGLE + подсказка про trojan),
     // подпись статуса выбирается в updateDoorStates по kind.
+    // Кооп §18.6: ЭМИ-излучатель — кнопка импульса (доступна команде
+    // владельца: режим командный, сервер валидирует).
+    if (d.kind === 'emp') {
+      const wrap = el('div', 'door-ui')
+      const status = el('div', 'door-status')
+      wrap.append(status)
+      const empOwn = el('div', 'door-owner')
+      empOwn.append('ВЛАДЕЛЕЦ: ', this.ownerSpan(d.owner))
+      wrap.append(empOwn)
+      const btn = el('button', 'hv-btn door-toggle')
+      btn.textContent = 'ЭМИ-ИМПУЛЬС'
+      btn.addEventListener('click', () => this.deps.send({ t: 'ctrl', dev, action: 'toggle' }))
+      wrap.append(btn)
+      if (d.owner === 0) {
+        wrap.append(txt('div', 'hv-dim', 'НУЖЕН TROJAN: НА ДЕКЕ [2] VULNSCAN → [3] TROJAN'))
+      } else {
+        wrap.append(txt('div', 'hv-dim', 'ДРОИДЫ В РАДИУСЕ 16 М ОГЛУШЕНЫ НА 18 С · ПЕРЕЗАРЯДКА 45 С · ОГЛУШЁННЫЙ = SUBVERT [8]'))
+      }
+      body.append(wrap)
+      this.doorRefs.push({ dev, kind: 'emp', status, btn })
+      this.appendWatchPanel(body, dev, d)
+      if (IS_TOUCH) this.attachPaneDock(body, dev) // §15.31/§15.33
+      return
+    }
+    // Кооп §18.2: switch, управляющий выдвижным мостом (сама платформа —
+    // физика, не сеть), — кнопка «убрать/выдвинуть» у владельца switch.
+    const bridgeCtl = this.bridges.get(dev)
+    if (d.kind === 'switch' && bridgeCtl !== undefined) {
+      const wrap = el('div', 'door-ui')
+      const status = el('div', 'door-status')
+      wrap.append(status)
+      const btn = el('button', 'hv-btn door-toggle')
+      btn.textContent = 'МОСТ: УБРАТЬ / ВЫДВИНУТЬ'
+      btn.disabled = d.owner !== this.myId
+      btn.addEventListener('click', () => this.deps.send({ t: 'ctrl', dev, action: 'toggle' }))
+      wrap.append(btn)
+      if (d.owner !== this.myId) {
+        wrap.append(txt('div', 'hv-dim', 'НУЖЕН TROJAN НА ЭТОМ SWITCH · УБРАННЫЙ МОСТ — ЛОВУШКА ДЛЯ ДРОИДОВ'))
+      }
+      body.append(wrap)
+      this.doorRefs.push({ dev, kind: 'bridge', status, btn, bridge: bridgeCtl })
+      this.appendWatchPanel(body, dev, d)
+      if (IS_TOUCH) this.attachPaneDock(body, dev) // §15.31/§15.33
+      return
+    }
     if (d.kind === 'door' || d.kind === 'gas' || d.kind === 'valve') {
       const wrap = el('div', 'door-ui')
       const status = el('div', 'door-status')
@@ -3497,6 +3594,22 @@ export class HackView {
 
   private updateDoorStates(): void {
     for (const ref of this.doorRefs) {
+      if (ref.kind === 'emp') {
+        const cd = this.empCd.get(ref.dev) ?? 0
+        ref.status.textContent = cd > 0 ? `ПЕРЕЗАРЯДКА: ${cd} С` : 'ИЗЛУЧАТЕЛЬ ГОТОВ'
+        ref.status.classList.toggle('open', cd <= 0)
+        ref.status.classList.toggle('closed', cd > 0)
+        if (ref.btn !== null) ref.btn.disabled = cd > 0
+        continue
+      }
+      if (ref.kind === 'bridge' && ref.bridge !== undefined) {
+        const y = this.bridgeY.get(ref.bridge.id)
+        const out = y !== undefined && y > ref.bridge.yIn + 0.05
+        ref.status.textContent = out ? 'МОСТ УБРАН' : 'МОСТ ВЫДВИНУТ'
+        ref.status.classList.toggle('open', !out)
+        ref.status.classList.toggle('closed', out)
+        continue
+      }
       const open = this.valveOpen.get(ref.dev) ?? false
       // газ (M4 §14.2) / вода (§14.6.1): та же панель, свои подписи статуса
       ref.status.textContent =
@@ -4074,7 +4187,14 @@ export class HackView {
     // ДВА — порог один y<4 → Э1, остальное Э2. Прежний порог y<11 создавал
     // фантомный «Э3»: настенный клапан v3 (подвес y=14.1 под крышей отсека)
     // уезжал на несуществующий этаж. Одноэтажная сеть = одна полоса.
-    const levelOf = (y: number): number => (y < 4 ? 0 : 1)
+    // Кооп (§18.2): этажи «ГЕНОМА» идут шагом levelStep от levelBase — ярус
+    // = этаж; арена: прежние два яруса (порог y<4).
+    const levelOf = (y: number): number =>
+      this.levelNames !== null
+        ? Math.min(this.levelNames.length - 1, Math.max(0, Math.floor((y - this.levelBase) / this.levelStep)))
+        : y < 4
+          ? 0
+          : 1
     const levels = [...new Set(nodes.map((d) => levelOf(d.y)))].sort((a, b) => a - b)
     const shelfIdx = new Map<number, number>() // levelOf → индекс снизу (0=низ)
     levels.forEach((lv, i) => shelfIdx.set(lv, i))
@@ -4255,7 +4375,7 @@ export class HackView {
       t.setAttribute('y', String(f.bandTop + 12))
       t.setAttribute('fill', '#4fae8b')
       t.setAttribute('font-size', String(Math.round(9 * S)))
-      t.textContent = `Э${lv + 1}`
+      t.textContent = this.levelNames !== null ? (this.levelNames[lv] ?? `B${lv + 1}`) : `Э${lv + 1}`
       svg.append(t)
     }
 

@@ -47,14 +47,14 @@ import (
 )
 
 var (
-	simGames   = flag.Int("sim.games", 0, "сколько матчей прогнать (0 = пропустить)")
-	simWorkers = flag.Int("sim.workers", runtime.NumCPU(), "параллельные воркеры")
-	simSeed    = flag.Int64("sim.seed", 20261120, "базовый сид")
-	simTag     = flag.String("sim.tag", "run", "суффикс файлов результата")
-	simOut     = flag.String("sim.out", "/tmp/gamesim", "каталог результатов")
-	simTeams   = flag.String("sim.teams", "", "фикс. стратегии хакеров: \"план0,план1\"")
-	simComps   = flag.String("sim.comps", "", "фикс. составы: \"comp0,comp1\"")
-	simPassive = flag.Int("sim.passive", 0, "команда-жертва (1|2): держит базу, к целям не идёт")
+	simGames    = flag.Int("sim.games", 0, "сколько матчей прогнать (0 = пропустить)")
+	simWorkers  = flag.Int("sim.workers", runtime.NumCPU(), "параллельные воркеры")
+	simSeed     = flag.Int64("sim.seed", 20261120, "базовый сид")
+	simTag      = flag.String("sim.tag", "run", "суффикс файлов результата")
+	simOut      = flag.String("sim.out", "/tmp/gamesim", "каталог результатов")
+	simTeams    = flag.String("sim.teams", "", "фикс. стратегии хакеров: \"план0,план1\"")
+	simComps    = flag.String("sim.comps", "", "фикс. составы: \"comp0,comp1\"")
+	simPassive  = flag.Int("sim.passive", 0, "команда-жертва (1|2): держит базу, к целям не идёт")
 	simFixVault = flag.Bool("sim.fixvault", false, "абляция: d5/d6 размер [0.3,3,4] (закрыть обход хранилища)")
 	simSquads   = flag.String("sim.squads", "", "фикс. планы мяса: \"squad0,squad1\"")
 	simBaseWork = flag.Float64("sim.basework", 0, "абляция: длительность base-канала physafe, с (0 = константа ГДД)")
@@ -625,10 +625,10 @@ type simBot struct {
 	cls  string
 	name string
 
-	skill    float64
-	reactS   float64
-	prefMin  float64
-	prefMax  float64
+	skill   float64
+	reactS  float64
+	prefMin float64
+	prefMax float64
 
 	visTarget  *player
 	visDist    float64
@@ -638,9 +638,9 @@ type simBot struct {
 	strafe     float64
 	strafeAt   time.Time
 
-	threatAt  time.Time
-	threat    bool
-	threatD   float64
+	threatAt time.Time
+	threat   bool
+	threatD  float64
 
 	goal      vec3
 	goalSet   bool
@@ -1181,13 +1181,13 @@ func (g *simGame) drain() {
 			if b := g.botByID(om.to); b != nil {
 				g.ev.RadarMsgs[b.team]++
 				b.inbox = append(b.inbox, msg)
-					if who, ok := msg["who"].([]radarWho); ok {
-						for _, r := range who {
-							if p, ok2 := g.w.players[r.ID]; ok2 {
-								b.addIntel(g, p.pos, true, r.ID)
-							}
+				if who, ok := msg["who"].([]radarWho); ok {
+					for _, r := range who {
+						if p, ok2 := g.w.players[r.ID]; ok2 {
+							b.addIntel(g, p.pos, true, r.ID)
 						}
 					}
+				}
 			}
 		case "cam":
 			if b := g.botByID(om.to); b != nil {
@@ -3275,12 +3275,12 @@ func computeSummary(results []gameResult, wall time.Duration) map[string]any {
 		"byComp":      table(byComp),
 		"byPlan":      table(byPlan),
 		"objectives": map[string]any{
-			"doorCodeAvgS": []float64{avg(doorSum[0], doorCnt[0]), avg(doorSum[1], doorCnt[1])},
-			"doorCodeIn":   []int{doorCnt[0], doorCnt[1]},
-			"safeCodeAvgS": []float64{avg(safeSum[0], safeCnt[0]), avg(safeSum[1], safeCnt[1])},
-			"safeCodeIn":   []int{safeCnt[0], safeCnt[1]},
-			"vaultOpenAvgS": avg(vaultSum, vaultCnt),
-			"vaultOpenIn":   vaultCnt,
+			"doorCodeAvgS":     []float64{avg(doorSum[0], doorCnt[0]), avg(doorSum[1], doorCnt[1])},
+			"doorCodeIn":       []int{doorCnt[0], doorCnt[1]},
+			"safeCodeAvgS":     []float64{avg(safeSum[0], safeCnt[0]), avg(safeSum[1], safeCnt[1])},
+			"safeCodeIn":       []int{safeCnt[0], safeCnt[1]},
+			"vaultOpenAvgS":    avg(vaultSum, vaultCnt),
+			"vaultOpenIn":      vaultCnt,
 			"firstChannelAvgS": avg(chanSum, chanCnt),
 			"extractAttempts":  obj.ExtractAttempts,
 			"safeTaken":        obj.SafeTaken,
@@ -3300,7 +3300,7 @@ func computeSummary(results []gameResult, wall time.Duration) map[string]any {
 			"brute": map[string]any{
 				"games": bruteGames, "hintTries": obj.BruteTries,
 				"doorOpened": []int{bruteDoorOK[0], bruteDoorOK[1]},
-					"safeOpened": []int{bruteSafeOK[0], bruteSafeOK[1]},
+				"safeOpened": []int{bruteSafeOK[0], bruteSafeOK[1]},
 			},
 		},
 		"combat": map[string]any{

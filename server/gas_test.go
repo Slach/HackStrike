@@ -482,7 +482,7 @@ func TestCarrierKillBonusEnv(t *testing.T) {
 	carrier.carry = true
 	g := w.cyber.devices["g1"]
 	armGas(w, g, *clock)
-	g.owner = foe.id // trojan-владелец газа — враг
+	g.owner = foe.id       // trojan-владелец газа — враг
 	advance(w, clock, 950) // ~31.7 с: телеграф + 8 HP/s добирают 200 HP heavy
 	if carrier.alive {
 		t.Fatalf("carrier must die in the gas")
