@@ -314,6 +314,8 @@ let lastMyHp = -1
  *  молча подавляется (иначе дубль/`???`). */
 const envKillAt = new Map<number, number>()
 
+let myWasAlive = false // кооп: момент (ре)спауна — повернуть лицом к цели
+
 function resetSession(): void {
   closeCodePad() // обрыв сокета (не F5-перезагрузка): пад не должен выжить
   coopUI.closeAll() // кооп: интро/диалог/пятнашки не переживают обрыв
@@ -328,6 +330,7 @@ function resetSession(): void {
   prevAlive.clear()
   lastHits.clear()
   matchOver = false
+  myWasAlive = false
   hud.setWeapon(null)
   autofire.reset()
   scope.reset()
@@ -421,6 +424,13 @@ function handleSnap(snap: SnapMsg): void {
       hud.hideChannel()
     }
   }
+  // Кооп (§18.2): на спауне — лицом в сторону цели. Карман прибытия —
+  // тупик у стены; взгляд по умолчанию (юг) упирался в неё на южных карманах.
+  if (GAME_MODE === 'coop' && me !== undefined && me.alive && !myWasAlive) {
+    const floorIdx = 9 - Math.round((me.y - 1) / 5)
+    controls.yaw = floorIdx % 2 === 1 ? Math.PI : 0 // южный карман → на север
+  }
+  myWasAlive = me !== undefined && me.alive
   hud.setCarry(me?.safe === true) // §16.6: ноша PHYSAFE — постоянная плашка
   hud.setVitals(me !== undefined ? me.hp : 0, CLASS_BY_KEY[myCls].hp, CLASS_BY_KEY[myCls].label)
   hud.setScores(snap.scores, snap.timeLeft / 1000) // hud expects seconds, wire has ms

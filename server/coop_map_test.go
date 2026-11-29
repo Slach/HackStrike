@@ -102,7 +102,7 @@ func TestCoopStairsClimbable(t *testing.T) {
 			continue
 		}
 		top := coopFloorTop(f)
-		x := 25.5
+		x := 22.5 // марш — у западной стены тамбура
 		prev := coopFloorTop(f + 1)
 		z := 43.5
 		if f%2 != 0 {

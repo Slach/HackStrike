@@ -105,20 +105,20 @@ ws.send(JSON.stringify({ t: 'enter', dev: 'pad0', code: map.props.find((p) => p.
 check('код шлюза B1 принят, створка открыта', await until(() => state.msgs.some((m) => m.t === 'code' && m.dev === 'pad0' && m.ok === true && m.open === true), 3000))
 check('событие exit и snap.coop.exit', await until(() => state.snap?.coop?.exit === true, 3000) && state.msgs.some((m) => m.t === 'coop' && m.ev === 'exit'))
 
-// спуск: тамбур → проём → лестница → пол B2
+// спуск: за дверью лестница у западной стены тамбура — сойти на неё и вниз
 check('спуск по лестнице на B2 (y 46 → 41)', await (async () => {
-  const ok = await walkTo(43.5, +1, 12000)
+  const inside = await walkTo(34.4, +1, 5000, 25.5) // через дверь в тамбур
+  const toStairs = inside && (await walkTo(34.8, +1, 4000, 22.5)) // шаг влево на верхнюю ступень
+  const down = toStairs && (await walkTo(43.5, +1, 9000, 22.5))
   await sleep(600)
-  return ok && Math.abs(me().y - 41) < 0.6
+  return down && Math.abs(me().y - 41.5) < 0.6
 })(), `z=${me().z.toFixed(1)} y=${me().y.toFixed(1)}`)
 check('чекпойнт команды сместился на этаж 2', await until(() => state.snap?.coop?.floor === 2, 3000) && state.msgs.some((m) => m.t === 'coop' && m.ev === 'floor' && m.n === 2))
 check('волна дроидов на B2', await until(() => droids().some((p) => p.alive && Math.abs(p.y - 41) < 2), 9000), `дроидов=${droids().length}`)
 
-// внизу лестницы — сойти на боковую дорожку тамбура (x 21–24 / 27–30),
-// обойти марш и выйти через центральный проход (8,10) в зал; архив — в
-// клетке (7,7) левее коридора
-check('обход лестницы в тамбуре B2', (await walkTo(43.2, -1, 6000, 22.5)) && (await walkTo(34.4, -1, 8000, 22.5)) && (await walkTo(34.4, -1, 6000, 25.5)), `z=${me().z.toFixed(1)} y=${me().y.toFixed(1)}`)
-check('проход B2 до терминала-архива', await walkTo(22.6, -1, 12000), `z=${me().z.toFixed(1)} y=${me().y.toFixed(1)}`)
+// внизу — шаг в широкий коридор тамбура и по нему прямо через проход в зал
+// к терминалу-архиву (архив в клетке (7,7) левее коридора)
+check('коридор тамбура и зал B2 до терминала-архива', await walkTo(22.6, -1, 15000, 25.5), `z=${me().z.toFixed(1)} y=${me().y.toFixed(1)}`)
 // архив стоит в соседней клетке левее коридора (x 22.5): подойти боком.
 // strafe считается от взгляда: при yaw=π клавиша «a» ведёт вправо.
 yaw = 0

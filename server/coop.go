@@ -168,9 +168,9 @@ func (w *world) coopSpawnPos() vec3 {
 	// лестничного марша/шахты этажа выше (тест TestCoopPitAndEnd ловил
 	// респаун внутри верхней ступени)
 	if f%2 == 0 { // шлюз на юге → прибытие на севере
-		return vec3{25.5, coopFloorTop(f), 4.5}
+		return vec3{28.5, coopFloorTop(f), 4.5} // восточный коридор кармана: запад занят лестницей
 	}
-	return vec3{25.5, coopFloorTop(f), 46.5}
+	return vec3{28.5, coopFloorTop(f), 46.5}
 }
 
 // coopArrivalCell — клетка прибытия этажа (начало BFS связности).
