@@ -107,7 +107,7 @@ func TestDiagRecAccumulateAndDump(t *testing.T) {
 	// серверные данные той секунды: движение + wish (wire — числа 0|1, §9.2)
 	r.handleInput(taggedMessage{from: c, msg: message{"t": "input", "seq": 1.0,
 		"keys": map[string]any{"w": 1.0, "a": 0.0, "s": 0.0, "d": 1.0, "interact": 0.0},
-		"yaw": 0.5, "pitch": 0.0}})
+		"yaw":  0.5, "pitch": 0.0}})
 	r.handleInput(taggedMessage{from: c, msg: rec(3)})
 
 	// выгрузка

@@ -61,7 +61,7 @@ type world struct {
 	// GET /api/diag; новый join под таким именем получает welcome.diag=1.
 	// diagBufs — накопленные секундные записями diagrec по канону ника
 	// (кольцевые, diagMaxRecs); переживают выход/ресезсию, слетают на рестарте.
-	diag    map[string]bool
+	diag     map[string]bool
 	diagBufs map[string][]diagRec
 
 	// §16.6: safe_key на NETSAFE — код сейфа (итерация 5): фиксирован на
@@ -120,6 +120,11 @@ type world struct {
 	// честные очереди на линках). Пересчитывается в начале simulateTick по
 	// всем игрокам сразу — конкуренция за bw межигроковая.
 	netF map[*program]float64
+
+	// Кооп «СПУСК» (§18): coop — это комната коопа (вторая рядом с
+	// ареной), cp — состояние режима (этажи, дроиды, диалог, весы).
+	coop bool
+	cp   *coopState
 }
 
 // gasDebtKey — ключ накопленного долга: gasArmCount растёт на каждое
@@ -158,15 +163,15 @@ type session struct {
 
 func newWorld(m *gameMap) *world {
 	w := &world{
-		m:         m,
-		players:   make(map[uint64]*player),
-		sessions:  make(map[string]*session),
-		diag:      make(map[string]bool),
-		diagBufs:  make(map[string][]diagRec),
-		cyber:     buildCyber(m),
-		fragLimit: fragLimit,
-		matchLen:  matchDuration,
-		now:       time.Now,
+		m:                m,
+		players:          make(map[uint64]*player),
+		sessions:         make(map[string]*session),
+		diag:             make(map[string]bool),
+		diagBufs:         make(map[string][]diagRec),
+		cyber:            buildCyber(m),
+		fragLimit:        fragLimit,
+		matchLen:         matchDuration,
+		now:              time.Now,
 		gasDebt:          make(map[gasDebtKey]float64),
 		fireDebt:         make(map[fireDebtKey]float64),
 		gasPoisonDebt:    make(map[uint64]float64),
@@ -180,16 +185,45 @@ func newWorld(m *gameMap) *world {
 			w.physafePresent = true
 		}
 		if p.Kind == "lift" {
-			w.lifts = append(w.lifts, liftState{
+			l := liftState{
 				id: p.ID, x: p.Pos[0], z: p.Pos[2],
 				half: p.Size[0] / 2, thick: p.Size[1],
 				top: liftFloor2Y, // старт: платформа на 2 этаже
-			})
+				yHi: liftFloor2Y, yLo: liftFloor1Y, target: liftFloor2Y,
+			}
+			if p.Reusable {
+				// §18.2: многоразовый лифт ходит между этажом пропса и
+				// этажом ниже (шаг «ГЕНОМА»), стартует вверху
+				l.top, l.yHi, l.target = p.Pos[1], p.Pos[1], p.Pos[1]
+				l.yLo = p.Pos[1] - coopFloorH
+				l.reusable = true
+			}
+			w.lifts = append(w.lifts, l)
 		}
 	}
 	w.physafe.pos = w.physafeHome
 	w.seedData() // §16.1: стартовые данные матча (итерация 2: door_key на t1)
 	return w
+}
+
+// newCoopWorld — мир коопа «СПУСК» (§18): та же симуляция и кибер-слой,
+// что у арены, плюс состояние режима; матч 60 минут.
+func newCoopWorld(m *gameMap, grids []*coopGrid) *world {
+	w := newWorld(m)
+	w.coop = true
+	w.cp = newCoopState(grids, m)
+	w.cp.puzzle = newPuzzleState(w.cp.rnd)
+	w.cp.dlg = newDialogueState()
+	w.matchLen = coopMatchLen
+	return w
+}
+
+// respawnDelayFor — задержка респауна: арена 5 с (§3.3), кооп 8 с (§18.1).
+func (w *world) respawnDelayFor() time.Duration {
+	if w.coop {
+		return coopRespawnDelay
+	}
+	return respawnDelay
 }
 
 func (w *world) sendTo(id uint64, msg message) { w.out = append(w.out, outMsg{id, msg}) }
@@ -198,6 +232,9 @@ func (w *world) takeOut() []outMsg             { o := w.out; w.out = nil; return
 
 // pickTeam — балансировка по численности: в меньшую команду, при равенстве в 0.
 func (w *world) pickTeam() int {
+	if w.coop {
+		return 0 // §18.1: одна команда
+	}
 	counts := [2]int{}
 	for _, p := range w.players {
 		counts[p.team]++
@@ -214,7 +251,9 @@ func (w *world) spawnPlayer(pl *player, cls string) {
 	cls, st := classOr(cls)
 	pl.cls = cls
 	pos := vec3{0, 1, 0} // fallback для карт без спавнов (тестовые мини-арены)
-	if spawns := w.m.teamSpawns(pl.team); len(spawns) > 0 {
+	if w.coop {
+		pos = w.coopSpawnPos() // §18.1: чекпойнт последнего достигнутого этажа
+	} else if spawns := w.m.teamSpawns(pl.team); len(spawns) > 0 {
 		s := spawns[rand.Intn(len(spawns))]
 		pos = vec3{s[0], s[1], s[2]}
 	}
@@ -231,7 +270,7 @@ func (w *world) startMatchIfNeeded() {
 	// §16.6 (плейтест «непонятно что произошло, где анимация про победу»):
 	// следующий матч стартует не мгновенно — end-оверлей с таблицей фрагов
 	// должен пожить свои 10 с (клиент END_RESTART_MS=10000).
-	if !w.matchActive && len(w.players) > 0 && (w.matchRestartAt.IsZero() || !w.now().Before(w.matchRestartAt)) {
+	if !w.matchActive && w.coopHumans() > 0 && (w.matchRestartAt.IsZero() || !w.now().Before(w.matchRestartAt)) {
 		w.matchActive = true
 		w.matchEndsAt = w.now().Add(w.matchLen)
 		// §16.5: новый раунд — новое поколение door_key, старые поколения
@@ -253,8 +292,13 @@ func (w *world) startMatchIfNeeded() {
 		}
 		// §16.12: лифты наверх — один спуск за матч
 		for i := range w.lifts {
-			w.lifts[i].top = liftFloor2Y
+			w.lifts[i].top = w.lifts[i].yHi
+			w.lifts[i].target = w.lifts[i].yHi
 			w.lifts[i].moving = false
+		}
+		// §18: новый спуск — дроиды, этажи, реле, мосты и диалог с нуля
+		if w.coop {
+			w.coopResetMatch()
 		}
 	}
 }
@@ -286,7 +330,7 @@ func (w *world) uniqueName(want string) string {
 // балансира); -1 = обычный баланс по численности.
 func (w *world) addPlayer(id uint64, name, cls string, wantTeam int) *player {
 	team := w.pickTeam()
-	if wantTeam == 0 || wantTeam == 1 {
+	if (wantTeam == 0 || wantTeam == 1) && !w.coop {
 		counts := [2]int{}
 		for _, p := range w.players {
 			counts[p.team]++
@@ -357,6 +401,9 @@ func (w *world) addPlayer(id uint64, name, cls string, wantTeam int) *player {
 	w.players[id] = pl
 	w.startMatchIfNeeded()
 	wl := message{"t": "welcome", "id": id, "team": pl.team, "tick": w.tick}
+	if w.coop {
+		wl["mode"] = "coop" // §18.10: клиент включает кооп-оверлеи
+	}
 	if pl.diag {
 		wl["diag"] = 1 // §15.40: клиент сам поднимет оверлей ?inputdiag
 	}
@@ -372,6 +419,12 @@ func (w *world) addPlayer(id uint64, name, cls string, wantTeam int) *player {
 	// прощён выше — оверлей сразу даёт кнопку.
 	if !pl.alive {
 		w.sendTo(id, message{"t": "death", "by": int64(-1), "respawnAt": pl.respawnAt.UnixMilli()})
+	}
+	if w.coop {
+		// §18.10: вошедшему позже — текущий этаж команды (чекпойнт, цель)
+		f := w.cp.cur
+		w.sendTo(id, message{"t": "coop", "ev": "floor", "n": f + 1, "name": coopFloorSpec[f].name, "obj": coopFloorSpec[f].obj})
+		w.sendTo(id, w.puzzleMsg())
 	}
 	return pl
 }
@@ -408,6 +461,9 @@ func (w *world) removePlayer(id uint64) {
 // меньшую: респаун на новой базе + уведомление {"t":"team"}. Вызывается
 // каждый тик — состояние самоизлечивается из любой ситуации.
 func (w *world) rebalanceTeams() {
+	if w.coop {
+		return // §18.1: команда одна
+	}
 	for {
 		counts := [2]int{}
 		for _, p := range w.players {
@@ -463,6 +519,10 @@ func (w *world) handleMessage(pl *player, msg message) {
 		w.handleEnter(pl, msg)
 	case "diagrec": // секундная запись диагностики ввода (§15.40)
 		w.handleDiagRec(pl, msg)
+	case "dlg": // реплика в диалоге с копией ИИ (§18.9)
+		w.handleDlg(pl, msg)
+	case "puzzle": // ход в пятнашках-портрете (§18.9)
+		w.handlePuzzle(pl, msg)
 	}
 }
 
@@ -510,6 +570,17 @@ func (w *world) simulateTick() {
 	w.tick++
 	w.netF = w.computeNetFactors() // §16.3: конкуренция за bw — до очередей CPU
 	for _, pl := range w.players {
+		if pl.bot != nil {
+			// Кооп: дроид движется своим ИИ в coopTick; история позиций —
+			// для lag compensation по нему как по игроку
+			if pl.alive {
+				pl.posHist = append(pl.posHist, pl.pos)
+				if len(pl.posHist) > posHistoryLen {
+					pl.posHist = pl.posHist[len(pl.posHist)-posHistoryLen:]
+				}
+			}
+			continue
+		}
 		if pl.alive {
 			w.movePlayer(pl, tickDT)
 			pl.posHist = append(pl.posHist, pl.pos)
@@ -521,7 +592,10 @@ func (w *world) simulateTick() {
 		w.interactTick(pl)
 		w.jackChannelTick(pl, tickDT) // §12.1 «дорогой вход»: канал не-точки входа
 	}
-	w.liftTick()          // §16.12: платформы лифтов (до движения игроков — райдеры едут)
+	w.liftTick() // §16.12: платформы лифтов (до движения игроков — райдеры едут)
+	if w.coop {
+		w.coopTick() // §18: этажи, волны, дроиды, мосты (дописывают dynamic), бездна, весы
+	}
 	w.shieldRegenTick()   // §16.5: щит SRV +1/30 с (общий таймер от последнего отбоя)
 	w.doorKeyTick()       // §16.5: ротация door_key на SRV1 (T=120 с)
 	w.safeKeyTick()       // §16.2: регенерация safe_key после rm (150 с отсутствия)
@@ -542,6 +616,14 @@ func (w *world) simulateTick() {
 func (w *world) matchCheck() {
 	if !w.matchActive {
 		w.startMatchIfNeeded()
+		return
+	}
+	if w.coop {
+		// §18.1: конец только по времени (победа «weights» — в coopExtractTick)
+		if !w.now().Before(w.matchEndsAt) {
+			w.cp.over = true
+			w.endMatch(-1, "time")
+		}
 		return
 	}
 	now := w.now()
@@ -579,6 +661,9 @@ func (w *world) endMatch(winner int, reason string) {
 	}
 	rows := make([]row, 0, len(w.players))
 	for _, p := range w.players {
+		if p.bot != nil {
+			continue // дроиды — не участники таблицы
+		}
 		rows = append(rows, row{N: p.name, T: p.team, F: p.frags})
 	}
 	sort.Slice(rows, func(i, j int) bool {
@@ -629,6 +714,11 @@ type snapPlayer struct {
 	// использует флаг для самоисцеления десинка «сервер джекнут, дека не
 	// показана» — иначе ESC мёртв и игрок застревает (плейтест M2-2).
 	Jacked bool `json:"jacked,omitempty"`
+	// Droid — кооп §18.3: тип дроида (scout|guard|tank); пусто у людей.
+	Droid string `json:"droid,omitempty"`
+	// Stun — дроид оглушён ЭМИ (стоит); Ally — перепрошит (team 0).
+	Stun bool `json:"stun,omitempty"`
+	Ally bool `json:"ally,omitempty"`
 }
 
 // snapProps — снап пропсов (§12.5) + PHYSAFE (§16.6): позиция дублирует
@@ -663,6 +753,9 @@ func (w *world) snapProps() []any {
 			"z":    round3(l.z),
 		})
 	}
+	if w.coop {
+		props = append(props, w.coopPropsSnap()...) // §18.10: мосты и реле
+	}
 	return props
 }
 
@@ -676,16 +769,21 @@ func (w *world) broadcastSnap() {
 	for _, id := range ids {
 		p := w.players[id]
 		pos := p.pos.round2()
-		players = append(players, snapPlayer{
+		sp := snapPlayer{
 			ID: p.id, Name: p.name, Team: p.team, Cls: p.cls,
 			X: pos[0], Y: pos[1], Z: pos[2],
 			Yaw: round3(p.yaw), Pitch: round3(p.pitch),
 			HP: p.hp, Alive: p.alive, Safe: p.carry, Jacked: p.jacked,
-		})
+		}
+		if p.bot != nil {
+			sp.Droid, sp.Ally = p.bot.kind, p.bot.ally
+			sp.Stun = p.alive && w.now().Before(p.bot.stunUntil)
+		}
+		players = append(players, sp)
 	}
 	// timeLeft — миллисекунды (клиент M1 читает это поле); timeLeftMs —
 	// дубль с тем же значением.
-	w.broadcast(message{
+	snap := message{
 		"t":          "snap",
 		"tick":       w.tick,
 		"now":        w.now().UnixMilli(),
@@ -697,5 +795,28 @@ func (w *world) broadcastSnap() {
 		// таймер «до смены кода осталось» в паде d3. −1: вне матча.
 		"keyLeft": w.doorKeyLeftMs(),
 		"props":   w.snapProps(), // M2: двери/кабели/точки входа (§12.5) + PHYSAFE (§16.6)
-	})
+	}
+	if w.coop {
+		snap["coop"] = w.coopSnap() // §18.10: этаж, волна, шлюз, весы
+	}
+	w.broadcast(snap)
+}
+
+// coopPropsSnap — динамические пропсы коопа (§18.10): мосты и реле.
+func (w *world) coopPropsSnap() []any {
+	out := make([]any, 0, len(w.cp.bridges)+len(w.cp.relays))
+	for i := range w.cp.bridges {
+		b := &w.cp.bridges[i]
+		out = append(out, message{"id": b.id, "kind": "bridge", "x": round3(b.x), "y": round3(b.top), "z": round3(b.z)})
+	}
+	ids := make([]string, 0, len(w.cp.relays))
+	for id := range w.cp.relays {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		r := w.cp.relays[id]
+		out = append(out, message{"id": r.id, "kind": "relay", "hp": r.hp, "dead": r.dead})
+	}
+	return out
 }

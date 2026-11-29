@@ -23,14 +23,14 @@ import (
 )
 
 const (
-	diagMaxRecs = 900            // 15 мин при 1 Гц на ник
+	diagMaxRecs = 900                    // 15 мин при 1 Гц на ник
 	diagMinGap  = 500 * time.Millisecond // анти-спам: чаще полгерца не копим
 )
 
 // diagRec — одна секунда наблюдения: клиентские первичные счётчики +
 // серверная правда этой же секунды. Ключи JSON — короткие, дамп читается.
 type diagRec struct {
-	T     int64   `json:"t"`     // unix ms серверных часов
+	T     int64   `json:"t"` // unix ms серверных часов
 	Tick  uint64  `json:"tick"`
 	Name  string  `json:"name"`
 	KD    float64 `json:"kd"` // keydown кумулятивно у клиента
@@ -48,16 +48,16 @@ type diagRec struct {
 	UA    string  `json:"ua"`
 	// серверная часть — чем и отличается «не дошло» от «сервер принял, но
 	// отдача картинки дёргается»
-	W  int `json:"w"` // последний wish-ввод сервера (0|1)
-	A  int `json:"a"`
-	S  int `json:"s"`
-	D  int `json:"d"`
-	X  float64 `json:"x"`
-	Z  float64 `json:"z"`
-	Y  float64 `json:"y"`
-	Yaw float64 `json:"yaw"`
-	HP  int     `json:"hp"`
-	Jacked bool `json:"jacked,omitempty"`
+	W      int     `json:"w"` // последний wish-ввод сервера (0|1)
+	A      int     `json:"a"`
+	S      int     `json:"s"`
+	D      int     `json:"d"`
+	X      float64 `json:"x"`
+	Z      float64 `json:"z"`
+	Y      float64 `json:"y"`
+	Yaw    float64 `json:"yaw"`
+	HP     int     `json:"hp"`
+	Jacked bool    `json:"jacked,omitempty"`
 }
 
 type diagToggle struct {

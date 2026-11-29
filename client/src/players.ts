@@ -11,6 +11,21 @@ import type { Scene } from '@babylonjs/core/scene'
 import { CLASS_BY_KEY } from './classes'
 import type { SnapPlayer, Snapshot } from './net'
 
+/** Дроиды ИИ коопа (ГДД §18.3): габариты и HP — из таблицы баланса, цвет —
+ *  «пластика ИИ»: чем тяжелее, тем темнее и крупнее. */
+export type DroidKind = NonNullable<SnapPlayer['droid']>
+
+export const DROID_SPEC: Readonly<Record<DroidKind, { hp: number; width: number; height: number; color: [number, number, number] }>> = {
+  scout: { hp: 60, width: 0.5, height: 1.3, color: [1.0, 0.45, 0.1] },
+  guard: { hp: 125, width: 0.8, height: 1.9, color: [0.95, 0.12, 0.2] },
+  tank: { hp: 320, width: 1.2, height: 2.3, color: [0.55, 0.04, 0.32] },
+}
+
+/** true, если запись снапшота — дроид (в ростер и таблицу не попадает). */
+export function isDroid(p: { droid?: DroidKind }): boolean {
+  return p.droid !== undefined
+}
+
 export const EYE_HEIGHT = 1.6
 export const PLAYER_HALF_WIDTH = 0.35 // client-side aim gate, slightly forgiving
 export const PLAYER_HEIGHT = 1.8
@@ -127,11 +142,17 @@ interface PlayerView {
   lastName: string
   lastTeam: number
   lastHp: number
+  droid: DroidKind | null
+  lastStun: boolean
 }
 
 export class PlayerViews {
   private views = new Map<number, PlayerView>()
   private bodyMats: readonly [StandardMaterial, StandardMaterial]
+  /** Кооп: материалы дроидов — по типу, союзный (перепрошит) и оглушённый. */
+  private droidMats = new Map<DroidKind, StandardMaterial>()
+  private allyMat: StandardMaterial
+  private stunMat: StandardMaterial
 
   constructor(private scene: Scene) {
     const make = (name: string, color: Color3): StandardMaterial => {
@@ -142,6 +163,11 @@ export class PlayerViews {
       return m
     }
     this.bodyMats = [make('mat.team0', teamColor3(0)), make('mat.team1', teamColor3(1))]
+    for (const k of ['scout', 'guard', 'tank'] as const) {
+      this.droidMats.set(k, make(`mat.droid.${k}`, new Color3(...DROID_SPEC[k].color)))
+    }
+    this.allyMat = make('mat.droid.ally', new Color3(0.2, 1.0, 0.55))
+    this.stunMat = make('mat.droid.stun', new Color3(1.0, 0.82, 0.2))
   }
 
   clear(): void {
@@ -160,7 +186,12 @@ export class PlayerViews {
       v.body.rotation.y = p.yaw
       v.body.setEnabled(p.meta.alive)
       v.plate.setEnabled(p.meta.alive)
-      v.body.material = this.bodyMats[p.meta.team === 1 ? 1 : 0]
+      if (v.droid !== null) {
+        // дроид: оглушён — жёлтый, перепрошит — зелёный, иначе свой тип
+        v.body.material = p.meta.stun === true ? this.stunMat : p.meta.ally === true ? this.allyMat : (this.droidMats.get(v.droid) ?? this.allyMat)
+      } else {
+        v.body.material = this.bodyMats[p.meta.team === 1 ? 1 : 0]
+      }
       if (v.lastName !== p.meta.name || v.lastTeam !== p.meta.team || v.lastHp !== p.meta.hp) {
         this.drawPlate(v, p.meta)
       }
@@ -173,12 +204,19 @@ export class PlayerViews {
     v.lastName = meta.name
     v.lastTeam = meta.team
     v.lastHp = meta.hp
-    const maxHp = CLASS_BY_KEY[meta.cls].hp
+    const maxHp = v.droid !== null ? DROID_SPEC[v.droid].hp : CLASS_BY_KEY[meta.cls].hp
     const ctx = v.plateTex.getContext() as unknown as CanvasRenderingContext2D
     ctx.clearRect(0, 0, 256, 64)
     // Плашка неймплейта — инверсная по команде: WhiteHat — белая с чёрным
     // именем, BlackHat — чёрная с белым именем и белой обводкой.
-    if (meta.team === 1) {
+    if (v.droid !== null) {
+      // дроид: красная плашка ИИ, у союзного — зелёная кайма «наш»
+      ctx.fillStyle = meta.ally === true ? 'rgba(2,30,14,0.9)' : 'rgba(36,4,8,0.9)'
+      ctx.fillRect(0, 0, 256, 64)
+      ctx.strokeStyle = meta.ally === true ? 'rgba(55,255,155,0.95)' : 'rgba(255,77,94,0.95)'
+      ctx.lineWidth = 2
+      ctx.strokeRect(1, 1, 254, 62)
+    } else if (meta.team === 1) {
       ctx.fillStyle = 'rgba(6,6,6,0.88)'
       ctx.fillRect(0, 0, 256, 64)
       ctx.strokeStyle = 'rgba(255,255,255,0.9)'
@@ -193,8 +231,8 @@ export class PlayerViews {
     }
     ctx.font = 'bold 30px monospace'
     ctx.textAlign = 'center'
-    ctx.fillStyle = meta.team === 1 ? '#ffffff' : '#000000'
-    ctx.fillText(meta.name, 128, 32)
+    ctx.fillStyle = v.droid !== null ? (meta.ally === true ? '#bfffd9' : '#ffd9dd') : meta.team === 1 ? '#ffffff' : '#000000'
+    ctx.fillText(v.droid !== null && meta.stun === true ? `${meta.name} ⚡` : meta.name, 128, 32)
     const frac = Math.max(0, Math.min(1, meta.hp / maxHp))
     ctx.fillStyle = 'rgba(0,0,0,0.6)'
     ctx.fillRect(38, 44, 180, 12)
@@ -206,9 +244,13 @@ export class PlayerViews {
   }
 
   private create(id: number, meta: SnapPlayer): PlayerView {
+    const droid = meta.droid ?? null
+    const spec = droid !== null ? DROID_SPEC[droid] : null
     const body = MeshBuilder.CreateBox(
       `p${id}`,
-      { width: PLAYER_HALF_WIDTH * 2, height: PLAYER_HEIGHT, depth: PLAYER_HALF_WIDTH * 2 },
+      spec !== null
+        ? { width: spec.width, height: spec.height, depth: spec.width }
+        : { width: PLAYER_HALF_WIDTH * 2, height: PLAYER_HEIGHT, depth: PLAYER_HALF_WIDTH * 2 },
       this.scene,
     )
     body.material = this.bodyMats[meta.team === 1 ? 1 : 0]
@@ -217,7 +259,7 @@ export class PlayerViews {
     body.enableEdgesRendering()
     body.edgesWidth = 3
     body.edgesColor =
-      meta.team === 1 ? new Color4(1, 1, 1, 1) : new Color4(0, 0, 0, 1)
+      droid !== null ? new Color4(1, 1, 1, 0.9) : meta.team === 1 ? new Color4(1, 1, 1, 1) : new Color4(0, 0, 0, 1)
     body.isPickable = false
 
     const plate = MeshBuilder.CreatePlane(`p${id}.plate`, { width: 1.8, height: 0.45 }, this.scene)
@@ -234,7 +276,7 @@ export class PlayerViews {
     plateMat.useAlphaFromDiffuseTexture = true
     plate.material = plateMat
 
-    const view: PlayerView = { body, plate, plateMat, plateTex, lastName: '', lastTeam: -1, lastHp: -1 }
+    const view: PlayerView = { body, plate, plateMat, plateTex, lastName: '', lastTeam: -1, lastHp: -1, droid, lastStun: false }
     this.views.set(id, view)
     return view
   }

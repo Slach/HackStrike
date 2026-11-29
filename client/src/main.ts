@@ -9,7 +9,7 @@ import { Engine } from '@babylonjs/core/Engines/engine'
 import { Vector3 } from '@babylonjs/core/Maths/math.vector'
 import type { FreeCamera } from '@babylonjs/core/Cameras/freeCamera'
 
-import { GameSocket } from './net'
+import { GAME_MODE, GameSocket } from './net'
 import type { Cls, ServerMessage, SnapPlayer } from './net'
 import { startUpdateWatch } from './updatewatch'
 import { createScene } from './scene'
@@ -29,6 +29,7 @@ import type { MiniCyberDev, MiniMark } from './minimap'
 import { PropsView } from './props'
 import { CamView } from './camview'
 import { HackView } from './hackview'
+import { CoopUI } from './coop'
 import { CLASS_BY_KEY } from './classes'
 import { IS_TOUCH, TouchOverlay, startKeyboardTracker, enterLandscapeFullscreen, exitLandscapeFullscreen, preventPageZoom } from './mobile'
 import { setDiag, maybeInstallFromUrl, setDiagSender } from './inputdiag'
@@ -315,6 +316,7 @@ const envKillAt = new Map<number, number>()
 
 function resetSession(): void {
   closeCodePad() // обрыв сокета (не F5-перезагрузка): пад не должен выжить
+  coopUI.closeAll() // кооп: интро/диалог/пятнашки не переживают обрыв
   playing = false
   myId = null
   envKillAt.clear()
@@ -407,6 +409,18 @@ function handleSnap(snap: SnapMsg): void {
     if (me.cls !== myCls) myCls = me.cls // сервер скорректировал класс
     hud.setWeapon(myCls === 'hacker' ? 'ПИСТОЛЕТ' : null)
   }
+  if (snap.coop !== undefined) {
+    // Кооп (§18.10): HUD этажа; канал извлечения весов у ядра (§18.8)
+    const fname = world?.floors?.find((f) => f.n === snap.coop?.floor)?.name ?? ''
+    coopUI.setSnap(snap.coop, fname)
+    if (snap.coop.extract > 0) {
+      coopChannelOn = true
+      hud.setChannel(true, `ИЗВЛЕЧЕНИЕ ВЕСОВ · ${Math.round(snap.coop.extract * 100)}%`, snap.coop.extract)
+    } else if (coopChannelOn) {
+      coopChannelOn = false
+      hud.hideChannel()
+    }
+  }
   hud.setCarry(me?.safe === true) // §16.6: ноша PHYSAFE — постоянная плашка
   hud.setVitals(me !== undefined ? me.hp : 0, CLASS_BY_KEY[myCls].hp, CLASS_BY_KEY[myCls].label)
   hud.setScores(snap.scores, snap.timeLeft / 1000) // hud expects seconds, wire has ms
@@ -472,6 +486,7 @@ function handleDeath(msg: DeathMsg): void {
   }
   autofire.reset()
   closeCodePad() // мёртвый код не вводит
+  coopUI.closeAll() // кооп: мёртвый не говорит с копией ИИ
   hackviewOff(false) // сервер джек-аутит сам; оверлей гасим сразу (ГДД §12.1)
   touch?.reset() // мёртвое тело не должно «бежать» через удержанную крестину (§15.1)
 }
@@ -537,6 +552,7 @@ function handleEnd(msg: EndMsg): void {
   matchOver = true
   hud.onCrtOff = playCrtRestart // конец отсчёта → CRT-выключение → бац
   closeCodePad()
+  coopUI.closeAll()
   hackviewOff(false)
   hud.setNav([])
   hud.hideChannel()
@@ -544,7 +560,9 @@ function handleEnd(msg: EndMsg): void {
   // (плейтест: конец по таймеру посреди decrypt выглядел «выбросило из
   // коннекта»; напомнить, что матч-специфичный лут стёрт)
   let reason: string | null = null
-  if (msg.reason === 'extract') reason = EXTRACT_LORE
+  if (msg.reason === 'weights') reason = `ВЕСА ИЗВЛЕЧЕНЫ · ДРОИДОВ УНИЧТОЖЕНО: ${msg.scores[0]} · ПОТЕРИ: ${msg.scores[1]}`
+  else if (msg.reason === 'time' && GAME_MODE === 'coop') reason = `ВЕСА ОСТАЛИСЬ В ГЛУБИНЕ · ДРОИДОВ УНИЧТОЖЕНО: ${msg.scores[0]} · ПОТЕРИ: ${msg.scores[1]}`
+  else if (msg.reason === 'extract') reason = EXTRACT_LORE
   else if (msg.reason === 'time') reason = 'ВРЕМЯ МАТЧА ВЫШЛО · МАТЧ-СПЕЦИФИЧНЫЙ ЛУТ (КЛЮЧИ) СТЁРТ'
   else if (msg.reason === 'frags') reason = 'ЛИМИТ ФРАГОВ · МАТЧ-СПЕЦИФИЧНЫЙ ЛУТ (КЛЮЧИ) СТЁРТ'
   hud.showEnd(msg.winner, msg.scores, () => {
@@ -554,6 +572,22 @@ function handleEnd(msg: EndMsg): void {
   // extract-победа: печать протокола «что мы вынесли» поверх end-панели —
   // даём панели раскрыться (таблица фрагов со stagger), потом телетайп
   if (msg.reason === 'extract') window.setTimeout(() => hud.showCrawl(), 1800)
+}
+
+// Кооп «СПУСК» (ГДД §18): оверлеи режима. Модальность — центральный гейт:
+// открыты интро/диалог/пятнашки → тело стоит (нулевой input), автоогонь и
+// pointer-lock выключены; закрыты → курсор возвращается в игру.
+const coopUI = new CoopUI({ send: (m) => sock.send(m) })
+let coopChannelOn = false
+coopUI.onChangeModal = () => {
+  if (coopUI.modal) {
+    controls.resetKeys()
+    touch?.reset()
+    if (document.pointerLockElement !== null) document.exitPointerLock()
+    if (playing) sock.sendInput(controls.keys, controls.yaw, controls.pitch) // отпустить удержанные клавиши на сервере
+  } else if (playing && !menuOpen && !hackview.active) {
+    controls.requestLock()
+  }
 }
 
 const sock = new GameSocket({
@@ -570,6 +604,23 @@ const sock = new GameSocket({
         hackview.setMyId(msg.id)
         hud.setTeam(msg.team)
         hud.hideJoin()
+        if (msg.mode === 'coop') {
+          // Кооп (§18.1): панель этажа; нарратив — один раз за сессию
+          coopUI.setVisible(true)
+          if (sessionStorage.getItem('hs.coopIntro') !== '1') {
+            sessionStorage.setItem('hs.coopIntro', '1')
+            coopUI.showIntro()
+          }
+        }
+        break
+      case 'coop': // §18.10: событие режима
+        coopUI.handleEvent(msg)
+        break
+      case 'dlg': // §18.9: узел диалога с копией ИИ
+        coopUI.onDialog(msg)
+        break
+      case 'puzzle': // §18.9: доска пятнашек
+        coopUI.onPuzzle(msg)
         break
       case 'diag': // §15.40: держатель стенда щёлкнул диагностикой по моему нику
         setDiag(msg.on === 1)
@@ -680,6 +731,12 @@ const sock = new GameSocket({
       case 'code': {
         // §16.7: итог ввода кода на клавиатуре d3; match=-1 — анти-флуд.
         if (codePad !== null && (msg.dev === codePad.kp || msg.dev === codePad.dev)) {
+          if (msg.held === true) {
+            // Кооп §18.9: шлюз B2 держит архивная копия — панель говорит, куда идти
+            codePad.status.textContent = 'ЗАМОК ДЕРЖИТ АРХИВНАЯ КОПИЯ — ГОВОРИТЕ С НЕЙ (ТЕРМИНАЛ-АРХИВ)'
+            codePad.status.className = 'codepad-status bad'
+            break
+          }
           if (msg.match === -1) {
             codePad.status.textContent = 'СЛИШКОМ ЧАСТО — ПОДОЖДИ 2 С'
             codePad.status.className = 'codepad-status bad'
@@ -824,6 +881,7 @@ function hackviewOn(msg: JackinMsg): void {
   // §16.7 (плейтест: конфликт PIN-пада и деки): пад держит window-capture
   // keydown и глотает цифры/Enter/Esc деки — при джек-ине закрываем его.
   closeCodePad()
+  coopUI.closeAll() // кооп: диалог у архива закрывается джек-ином
   camView.close() // §13.7: вид камер — meatview-режим, дека его вытесняет
   hackview.activate(msg, propsView?.hostKind(msg.host) ?? null)
   document.body.classList.add('hackmode') // прячет FPS-HUD (CSS)
@@ -1102,6 +1160,7 @@ const tryRelock = (e: Event) => {
   // Меню паузы открыто — курсор нужен для выбора команды/класса; никакой
   // перекламки указателя (иначе любой keydown в меню возвращает mlook).
   if (menuOpen) return
+  if (coopUI.modal) return // кооп: интро/диалог/пятнашки — курсор свободен
   if (isUiTarget(e)) return
   // В hacker view курсор нужен для кликов по WM — не захватываем его обратно.
   if (playing && !hackview.active && !controls.locked) controls.requestLock()
@@ -1246,6 +1305,16 @@ void fetchMap((attempt) => hud.setMapStatus(`КАРТА НЕДОСТУПНА (П
     }
     window.__hs = window.__hs ?? undefined // noop-guard
     if (window.__hs) window.__hs.propsView = propsView
+    // Кооп (§18.2): мосты карты (switch → мост) и этажи для ярусов неткарты
+    const bridges = new Map<string, { id: string; yIn: number }>()
+    for (const raw of map.props) {
+      if (typeof raw !== 'object' || raw === null) continue
+      const r = raw as Record<string, unknown>
+      if (r.kind === 'bridge' && typeof r.id === 'string' && typeof r.to === 'string' && Array.isArray(r.pos)) {
+        bridges.set(r.to, { id: r.id, yIn: Number(r.pos[1]) })
+      }
+    }
+    hackview.setCoopMap(bridges, world.floors ?? null)
     minimap = new Minimap(document.getElementById('minimap') as HTMLCanvasElement, world)
     hud.setMapStatus(null)
     hud.hideLoading() // мир собран — гасим экран загрузки, join готов под ним
@@ -1271,7 +1340,7 @@ let lastInputSentAt = 0
  *  не выбрасывают — выброс на следующем нажатии после нейтрали. */
 let camMoveWas = false
 function sendInputNow(): void {
-  if (!playing || hackview.active) return
+  if (!playing || hackview.active || coopUI.modal) return // кооп: модальный оверлей = тело стоит
   const mv = controls.keys.w + controls.keys.a + controls.keys.s + controls.keys.d > 0
   if (camView.active && mv && !camMoveWas) camView.close()
   camMoveWas = mv
@@ -1499,6 +1568,7 @@ engine.runRenderLoop(() => {
     alive &&
     !matchOver &&
     !hackview.active &&
+    !coopUI.modal && // кооп: модальный оверлей — автоогонь выключен
     !camView.active && // §13.7: из камеры не стреляем — тело стреляет из своего места
     (controls.locked || touch?.aiming === true) && // touch-гейт вместо pointer lock (§15.1)
     world !== null &&

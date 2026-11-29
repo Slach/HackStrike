@@ -11,6 +11,7 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial'
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color'
 import { Vector3 } from '@babylonjs/core/Maths/math.vector'
 import type { Scene } from '@babylonjs/core/scene'
+import { mapUrl } from './net'
 
 export type ColliderKind = 'floor' | 'wall' | 'stair'
 
@@ -20,12 +21,25 @@ export interface Collider {
   kind: ColliderKind
 }
 
+/** Этаж карты коопа «ГЕНОМ» (ГДД §18.2): n — номер, y — верх пола, name —
+ *  подпись (B1…B10 в name клиента подставляетmain), obj — цель этажа. */
+export interface MapFloor {
+  n: number
+  y: number
+  name: string
+  obj: string
+  link?: string
+}
+
 export interface GameMap {
   name: string
   bounds: [number, number, number]
   colliders: Collider[]
   spawns: Record<string, [number, number, number][]>
   props: unknown[]
+  /** Кооп: mode="coop" и этажи; у арены поля нет. */
+  mode?: string
+  floors?: MapFloor[]
 }
 
 // Top-down rectangle of a collider for the minimap.
@@ -37,6 +51,8 @@ export interface WallRect {
   stair: boolean
   /** Нижняя граница по y — миникарта фильтрует по этажу игрока (§13.8). */
   y0: number
+  /** Верхняя граница по y (кооп: этажей десять — фильтр по диапазону). */
+  y1: number
 }
 
 function tuple3(v: unknown): [number, number, number] | null {
@@ -73,12 +89,25 @@ function validateMap(data: unknown): GameMap {
       })
     }
   }
+  // Кооп (§18.2): этажи — только с корректным номером/высотой, по возрастанию y
+  const floors: MapFloor[] = []
+  if (Array.isArray(m.floors)) {
+    for (const f of m.floors) {
+      if (typeof f !== 'object' || f === null) continue
+      const r = f as Record<string, unknown>
+      if (typeof r.n !== 'number' || typeof r.y !== 'number' || typeof r.name !== 'string') continue
+      floors.push({ n: r.n, y: r.y, name: r.name, obj: typeof r.obj === 'string' ? r.obj : '' })
+    }
+    floors.sort((a, b) => a.y - b.y)
+  }
   return {
     name: typeof m.name === 'string' && m.name.length > 0 ? m.name : 'unknown',
     bounds: tuple3(m.bounds) ?? [64, 16, 64],
     colliders,
     spawns,
     props: Array.isArray(m.props) ? m.props : [],
+    ...(typeof m.mode === 'string' ? { mode: m.mode } : {}),
+    ...(floors.length > 0 ? { floors } : {}),
   }
 }
 
@@ -86,7 +115,7 @@ async function fetchOnce(): Promise<GameMap> {
   const ctrl = new AbortController()
   const timer = window.setTimeout(() => ctrl.abort(), 5000)
   try {
-    const res = await fetch('/api/map', { signal: ctrl.signal })
+    const res = await fetch(mapUrl(), { signal: ctrl.signal })
     if (!res.ok) throw new Error(`map: HTTP ${res.status}`)
     return validateMap(await res.json())
   } finally {
@@ -114,17 +143,34 @@ export class MapWorld {
   /** Центры зон сдачи (§16.6): средняя точка спавнов команды — цель
    *  целеуказателя у несущего PHYSAFE. */
   readonly bases: readonly { x: number; z: number }[]
+  /** Этажи по возрастанию высоты (кооп); null — арена. */
+  readonly floors: readonly MapFloor[] | null
 
   private constructor(
     bounds: [number, number, number],
     colliders: readonly Collider[],
     wallRects: readonly WallRect[],
     bases: readonly { x: number; z: number }[],
+    floors: readonly MapFloor[] | null,
   ) {
     this.bounds = bounds
     this.colliders = colliders
     this.wallRects = wallRects
     this.bases = bases
+    this.floors = floors
+  }
+
+  /** Помещение этажа, в котором находится высота y (ноги): [низ, верх) —
+   *  миникарта показывает только объекты этого диапазона. null — арена. */
+  floorSpan(y: number): { lo: number; hi: number; name: string } | null {
+    const fl = this.floors
+    if (fl === null) return null
+    let cur = fl[0]
+    for (const f of fl) {
+      if (f.y <= y + 0.3) cur = f
+    }
+    const step = fl.length > 1 ? fl[1].y - fl[0].y : 5
+    return { lo: cur.y - 0.2, hi: cur.y + step - 1.5, name: cur.name }
   }
 
   /** Зона сдачи команды (0/1) — центр спавнов; null — спавнов нет. */
@@ -221,6 +267,7 @@ export class MapWorld {
         z1: c.max[2],
         stair: c.kind === 'stair',
         y0: c.min[1],
+        y1: c.max[1],
       })
     }
     const bases: { x: number; z: number }[] = []
@@ -238,7 +285,7 @@ export class MapWorld {
       }
       bases.push({ x: bx / pts.length, z: bz / pts.length })
     }
-    return new MapWorld(map.bounds, map.colliders, wallRects, bases)
+    return new MapWorld(map.bounds, map.colliders, wallRects, bases, map.floors ?? null)
   }
 
   /** Nearest collider hit along the ray, or null if nothing within maxDist. */

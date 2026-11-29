@@ -133,6 +133,11 @@ func (w *world) fire(pl *player, yaw, pitch float64) {
 	}
 	if hit != nil {
 		shot["hit"] = hit.id
+	} else if w.coop {
+		// §18.5: реле-ловушка — луч игрока попал в ящик раньше геометрии
+		if rid := w.coopRelayHit(origin, dir, to, classStatsOf(pl.cls).weapon.damage, pl); rid != "" {
+			shot["relay"] = rid
+		}
 	}
 	w.broadcast(shot)
 	w.reportBearing(pl)
@@ -183,23 +188,35 @@ func (w *world) damage(shooter, victim *player, dmg int) bool {
 		w.cancelSafeChannel()
 	}
 	victim.hp -= dmg
+	victim.hurtAt = w.now() // база регена коопа (§18.1)
 	if victim.hp > 0 {
 		return false
 	}
 	victim.hp = 0
 	victim.alive = false
-	victim.respawnAt = w.now().Add(respawnDelay)
+	if victim.bot != nil {
+		// Кооп §18.3: дроид уничтожен — труп лежит coopBotCleanup, счёт в coopBotDied
+		victim.bot.deadAt = w.now()
+		w.coopBotDied(victim, shooter)
+		return true
+	}
+	victim.respawnAt = w.now().Add(w.respawnDelayFor())
 	if victim.carry {
 		w.dropSafe() // §16.6: смерть носителя — сейф падает на месте
 	}
-	w.jackout(victim) // смерть хакера = авто-джек-аут (§12.1)
+	w.jackout(victim)  // смерть хакера = авто-джек-аут (§12.1)
 	victim.items = nil // §16.1: MEM деки умирает с хакером
-	w.scores[shooter.team]++
-	shooter.frags++ // личный счёт для таблицы конца матча
-	// §16.6 rev 2026-11-21: носитель PHYSAFE — цель №1, убийство = +5 команде
-	// (только врагу; FF по своему носителю очков не даёт)
-	if victim.carry && shooter.team != victim.team {
-		w.scores[shooter.team] += carrierKillBonus
+	if w.coop {
+		// Кооп: счёт — [дроидов уничтожено, потерь команды] (§18.3)
+		w.cp.losses++
+	} else {
+		w.scores[shooter.team]++
+		shooter.frags++ // личный счёт для таблицы конца матча
+		// §16.6 rev 2026-11-21: носитель PHYSAFE — цель №1, убийство = +5 команде
+		// (только врагу; FF по своему носителю очков не даёт)
+		if victim.carry && shooter.team != victim.team {
+			w.scores[shooter.team] += carrierKillBonus
+		}
 	}
 	// Смерти в логе не было: «непонятный» jackout у джекнутого хакера не
 	// отличить от ручного CTRL/CMD+ALT+DEL (баг-репорт владельца 2026-11-16).
@@ -224,12 +241,25 @@ func (w *world) envDamage(victim *player, dmg int, owner uint64) bool {
 		w.cancelSafeChannel()
 	}
 	victim.hp -= dmg
+	victim.hurtAt = w.now() // база регена коопа (§18.1)
 	if victim.hp > 0 {
 		return false
 	}
 	victim.hp = 0
 	victim.alive = false
-	victim.respawnAt = w.now().Add(respawnDelay)
+	if victim.bot != nil {
+		// Кооп: дроид сгорел в ловушке/упал в бездну — заслуга владельца
+		// ловушки, если он есть
+		victim.bot.deadAt = w.now()
+		var killer *player
+		if owner != 0 {
+			killer = w.players[owner]
+		}
+		w.coopBotDied(victim, killer)
+		w.broadcast(message{"t": "envkill", "victim": victim.id, "owner": owner})
+		return true
+	}
+	victim.respawnAt = w.now().Add(w.respawnDelayFor())
 	if victim.carry {
 		w.dropSafe() // §16.6: смерть носителя в лаве — сейф падает на месте
 	}
@@ -237,13 +267,18 @@ func (w *world) envDamage(victim *player, dmg int, owner uint64) bool {
 	victim.items = nil // §16.1: MEM деки умирает с хакером
 	if owner != 0 && owner != victim.id {
 		if op, ok := w.players[owner]; ok {
-			w.scores[op.team]++
+			if !w.coop {
+				w.scores[op.team]++
+			}
 			op.frags++ // ловушка убила — фраг владельцу (таблица §3.3)
 			// §16.6 rev 2026-11-21: ловушка убила носителя — тот же бонус +5
-			if victim.carry && op.team != victim.team {
+			if victim.carry && op.team != victim.team && !w.coop {
 				w.scores[op.team] += carrierKillBonus
 			}
 		}
+	}
+	if w.coop {
+		w.cp.losses++ // газ/огонь/бездна убили человека — потеря команды
 	}
 	w.sendTo(victim.id, message{"t": "death", "by": uint64(0), "respawnAt": victim.respawnAt.UnixMilli()})
 	w.broadcast(message{"t": "envkill", "victim": victim.id, "owner": owner})

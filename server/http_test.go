@@ -7,10 +7,12 @@ import (
 	"testing"
 )
 
-// /api/map отдаёт ровно встроенную карту (bytes-в--bytes), /healthz — ok.
+// /api/map отдаёт ровно встроенную карту (bytes-в--bytes), /healthz — ok;
+// ?mode=coop — карту «ГЕНОМ» (§18.2), тоже проходящую валидатор.
 func TestHTTPMapAndHealthz(t *testing.T) {
 	r := newRoom(mustParseEmbeddedMap(t))
-	srv := httptest.NewServer(newHTTPMux(r))
+	coopMap, coopGrids := mustBuildCoopMap()
+	srv := httptest.NewServer(newHTTPMux(r, newCoopRoom(coopMap, coopGrids)))
 	defer srv.Close()
 	client := srv.Client()
 
@@ -31,6 +33,23 @@ func TestHTTPMapAndHealthz(t *testing.T) {
 	}
 	if _, err := parseGameMap(body); err != nil {
 		t.Fatalf("served map must parse: %v", err)
+	}
+
+	coopResp, err := client.Get(srv.URL + "/api/map?mode=coop")
+	if err != nil {
+		t.Fatalf("GET /api/map?mode=coop: %v", err)
+	}
+	defer coopResp.Body.Close()
+	coopBody, err := io.ReadAll(coopResp.Body)
+	if err != nil {
+		t.Fatalf("read coop body: %v", err)
+	}
+	cm, err := parseGameMap(coopBody)
+	if err != nil {
+		t.Fatalf("served coop map must parse: %v", err)
+	}
+	if cm.Mode != "coop" || len(cm.Floors) != coopFloors {
+		t.Fatalf("coop map mode=%q floors=%d", cm.Mode, len(cm.Floors))
 	}
 
 	hc, err := client.Get(srv.URL + "/healthz")
