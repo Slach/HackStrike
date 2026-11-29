@@ -193,7 +193,7 @@ func newWorld(m *gameMap) *world {
 			}
 			if p.Reusable {
 				// §18.2: многоразовый лифт ходит между этажом пропса и
-				// этажом ниже (шаг «ГЕНОМА»), стартует вверху
+				// этажом ниже (шаг «Firebird.ai»), стартует вверху
 				l.top, l.yHi, l.target = p.Pos[1], p.Pos[1], p.Pos[1]
 				l.yLo = p.Pos[1] - coopFloorH
 				l.reusable = true

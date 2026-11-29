@@ -43,6 +43,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 // --- 1. HTTP: карта коопа ---
 const map = await (await fetch(`${BASE}/api/map?mode=coop`)).json()
 check('GET /api/map?mode=coop → mode=coop, 11 уровней', map.mode === 'coop' && Array.isArray(map.floors) && map.floors.length === 11, `colliders=${map.colliders.length}`)
+check('этажи несут goal/down для HUD-указателя (§18.10)', map.floors.every((f) => Array.isArray(f.goal) && f.goal.length === 3 && Array.isArray(f.down) && f.down.length === 3))
 check('карта коопа несёт цели этажей и устройства', map.floors.every((f) => typeof f.obj === 'string' && f.obj.length > 0) && map.props.some((p) => p.kind === 'emp') && map.props.some((p) => p.kind === 'archive'))
 const arena = await (await fetch(`${BASE}/api/map`)).json()
 check('GET /api/map без режима — по-прежнему арена', arena.mode === undefined && arena.name !== map.name)
@@ -149,11 +150,32 @@ const goto = async (cell, ms = 25000) => {
       keys = { w: 0, a: 0, s: 0, d: 0, interact: 0 }
       return true
     }
+    // На марше (y не кратен шагу этажа, у западной стены) BFS строит сетку
+    // по floorTopOf(y) нижнего этажа и уводит в сторону — идём напрямую к
+    // цели, пока не сойдём на пол.
+    const onStairs = Math.abs(((p.y - 1) / 5) % 1) > 0.02 && p.x > 20 && p.x < 25
+    if (onStairs) {
+      const [tx, tz] = center(...cell)
+      yaw = Math.atan2(tx - p.x, tz - p.z)
+      keys = { w: 1, a: 0, s: 0, d: 0, interact: 0 }
+      if (Date.now() - t0 > ms) return false
+      await sleep(60)
+      continue
+    }
     const path = bfsPath(cell)
     if (process.env.E2E_NAV) console.log('nav: me', [p.x, p.y, p.z].map((v) => +v.toFixed(1)), '->', cell, 'path', JSON.stringify(path))
     if (path === null || path.length === 0) {
+      // уже в целевой клетке (но не в центре) — доводим напрямую; совсем
+      // нет пути — не давим в стену вслепую
+      if (path !== null) {
+        const [tx, tz] = center(...cell)
+        yaw = Math.atan2(tx - p.x, tz - p.z)
+        keys = { w: 1, a: 0, s: 0, d: 0, interact: 0 }
+      } else {
+        keys = { w: 0, a: 0, s: 0, d: 0, interact: 0 }
+      }
       if (Date.now() - t0 > ms) return false // до клетки не дойти (проверка достижимости)
-      await sleep(300)
+      await sleep(120)
       continue
     }
     const [nx, nz] = center(...path[0])

@@ -998,6 +998,32 @@
       body.touch .nav-label {
         font-size: 8px;
       }
+      /* Указатель цели этажа (§18.10, ревью «надо понимать, что делать»):
+       * один постоянный маркер к текущей цели — стиль nav-ind, но янтарный. */
+      #coopGoal {
+        position: absolute;
+        transform: translate(-50%, -50%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 1px;
+        filter: drop-shadow(0 0 8px rgba(255, 210, 55, 0.45));
+        pointer-events: none;
+        z-index: 5;
+      }
+      #coopGoal.hidden { display: none; }
+      #coopGoalTri {
+        width: 0; height: 0;
+        border-left: 10px solid transparent;
+        border-right: 10px solid transparent;
+        border-bottom: 15px solid #ffd237;
+        transition: transform 0.12s linear;
+      }
+      #coopGoalLab {
+        font-size: 10px; letter-spacing: 1px; color: #ffe9a8; white-space: nowrap;
+        text-shadow: 0 0 6px rgba(0, 0, 0, 0.9), 0 0 10px rgba(255, 210, 55, 0.4);
+      }
+      body.touch #coopGoalLab { font-size: 9px; }
       /* несёшь PHYSAFE (§16.6, плейтест «ничего не отображает что я взял»):
          янтарная плашка вместо строки кодов — постоянная, пока несёшь */
       #hudCarry {
@@ -4078,6 +4104,11 @@
       <span id="coopWave"></span>
       <span id="coopLeft"></span>
       <span id="coopScore"></span>
+    </div>
+    <!-- Указатель цели этажа (§18.10): куда идти — шлюз/спуск/копия №7 -->
+    <div id="coopGoal" class="hidden">
+      <div id="coopGoalTri"></div>
+      <div id="coopGoalLab"></div>
     </div>
 
     <div id="vitals">

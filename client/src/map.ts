@@ -22,7 +22,7 @@ export interface Collider {
   kind: ColliderKind
 }
 
-/** Этаж карты коопа «ГЕНОМ» (ГДД §18.2): n — номер, y — верх пола, name —
+/** Этаж карты коопа «Firebird.ai» (ГДД §18.2): n — номер, y — верх пола, name —
  *  подпись (B1…B10 в name клиента подставляетmain), obj — цель этажа. */
 export interface MapFloor {
   n: number
@@ -30,6 +30,9 @@ export interface MapFloor {
   name: string
   obj: string
   link?: string
+  /** Цель HUD-указателя (§18.10): goal — шлюз, down — точка спуска. */
+  goal?: [number, number, number]
+  down?: [number, number, number]
 }
 
 export interface GameMap {
@@ -97,7 +100,12 @@ function validateMap(data: unknown): GameMap {
       if (typeof f !== 'object' || f === null) continue
       const r = f as Record<string, unknown>
       if (typeof r.n !== 'number' || typeof r.y !== 'number' || typeof r.name !== 'string') continue
-      floors.push({ n: r.n, y: r.y, name: r.name, obj: typeof r.obj === 'string' ? r.obj : '' })
+      const floor: MapFloor = { n: r.n, y: r.y, name: r.name, obj: typeof r.obj === 'string' ? r.obj : '' }
+      const goal = tuple3(r.goal)
+      const down = tuple3(r.down)
+      if (goal !== null) floor.goal = goal
+      if (down !== null) floor.down = down
+      floors.push(floor)
     }
     floors.sort((a, b) => a.y - b.y)
   }

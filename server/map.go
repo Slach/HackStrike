@@ -33,7 +33,7 @@ type gameMap struct {
 	Colliders []collider              `json:"colliders"`
 	Spawns    map[string][][3]float64 `json:"spawns"` // "0"/"1" → точки спавна (у ног)
 	Props     []any                   `json:"props"`  // сырые M2-пропсы (§12.3)
-	// Mode/Floors — кооп-карта «ГЕНОМ» (§18.2): арена поля не несёт (пустая
+	// Mode/Floors — кооп-карта «Firebird.ai» (§18.2): арена поля не несёт (пустая
 	// строка = арена). Floors — верх пола этажа, имя и цель (HUD клиента).
 	Mode   string          `json:"mode"`
 	Floors []coopFloorInfo `json:"floors"`
@@ -70,6 +70,9 @@ type mapProp struct {
 	// Code — door (кооп §18.4): код ЭТОЙ двери на её клавиатуре (арена
 	// кодов в пропсах не несёт — там глобальный door_key §16.5).
 	Code string `json:"code"`
+	// Text — sign (кооп §18.2): надпись на панели (вывеска «Firebird.ai»,
+	// таблички «СПУСК −N» у проёмов). Клиент рисует DynamicTexture.
+	Text string `json:"text"`
 	// OnPlatform — liftbtn (§18.2, решение владельца 2026-11-29): кнопка
 	// стоит на самой платформе и ездит с ней; нажать может только тот, кто
 	// стоит на платформе. Корпус такой кнопки — не препятствие (платформа
@@ -115,7 +118,10 @@ func (m *gameMap) parseProps() error {
 		case "terminal", "radio", "switch", "door", "gas", "fire", "valve", "camera", "cable", "srv", "keypad", "safe", "physafe", "lift", "liftbtn",
 			// кооп «СПУСК» (§18): ЭМИ-излучатель (сеть), реле-ловушка, мост,
 			// бездна, дроид-порт, терминал-архив, ядро (последние — физика/декор)
-			"emp", "relay", "bridge", "pit", "droidport", "archive", "core":
+			"emp", "relay", "bridge", "pit", "droidport", "archive", "core",
+			// улица-подъезд (§18.2, ревью «улица пустая, вход не читается»):
+			// вывеска, рамка-сканер, фонари, машины/контейнеры, разметка
+			"sign", "arch", "lamp", "car", "crate", "stripe":
 		default:
 			return fmt.Errorf("map: prop %d: unknown kind %q", i, p.Kind)
 		}

@@ -6,7 +6,7 @@ import (
 	"strconv"
 )
 
-// buildCoopMap — карта «ГЕНОМ»: JSON в формате /api/map (§18.2) и сетки
+// buildCoopMap — карта «Firebird.ai»: JSON в формате /api/map (§18.2) и сетки
 // этажей (навигация дроидов, BFS кабелей, тесты связности).
 func buildCoopMap() ([]byte, []*coopGrid) {
 	grids := make([]*coopGrid, 0, coopFloors)
@@ -70,18 +70,56 @@ func buildCoopFloor(cols *[]collider, props *[]mapProp, floors *[]coopFloorInfo,
 		*cols = append(*cols, collider{Min: min, Max: max, Kind: "wall"})
 	}
 	prop := func(p mapProp) { *props = append(*props, p) }
-	*floors = append(*floors, coopFloorInfo{N: f + 1, Y: top, Name: spec.name, Obj: spec.obj, Link: spec.link})
 
 	g := layoutGrid(spec.layout, rnd)
 	carvePockets(g, f, spec.bridge)
 	if f == 0 {
 		// подъезд (ревью владельца: «сначала идём к зданию…»): улица без
-		// потолка, фасад «ГЕНОМА» на всю ширину с единственной дверью — её
+		// потолка, фасад датацентра на всю ширину с единственной дверью — её
 		// открывает копия №7 после разговора и пятнашек (§18.9)
 		for cx := 1; cx <= 15; cx++ {
 			if cx != 8 {
 				g.w[cx][10] = true
 			}
+		}
+		// улица (ревью владельца: «улица пустая», «вход не читается»,
+		// «где сука дверь то?»): вывеска и светящаяся рамка-сканер делают
+		// дверь заметной издалека, разметка ведёт от спавна к входу; детали
+		// — по краям улицы, центр и путь к двери свободны (навигация
+		// дроидов и e2e). Коллайдеры — только у корпусов.
+		prop(mapProp{Kind: "sign", ID: "signFirebird", Pos: [3]float64{25.5, top + 5.6, 29.7}, Size: [3]float64{10, 1.8, 0.3}, Text: "Firebird.ai"})
+		prop(mapProp{Kind: "arch", ID: "archIn", Pos: [3]float64{25.5, top, 28.6}})
+		addWall([3]float64{23.15, top, 28.35}, [3]float64{23.65, top + 3.6, 28.85})
+		addWall([3]float64{27.35, top, 28.35}, [3]float64{27.85, top + 3.6, 28.85})
+		for i, lp := range [][2]float64{{12, 8}, {12, 16}, {12, 24}, {39, 8}, {39, 16}, {39, 24}} {
+			prop(mapProp{Kind: "lamp", ID: "lamp" + strconv.Itoa(i), Pos: [3]float64{lp[0], top, lp[1]}})
+			addWall([3]float64{lp[0] - 0.15, top, lp[1] - 0.15}, [3]float64{lp[0] + 0.15, top + 4.2, lp[1] + 0.15})
+		}
+		// машины/контейнеры — у краёв; клетки под корпусами закрыты для
+		// ботов и кабелей (иначе BFS ведёт их сквозь стену корпуса)
+		block := func(bid, kind string, x, z, w, d float64) {
+			prop(mapProp{Kind: kind, ID: bid, Pos: [3]float64{x, top, z}, Size: [3]float64{w, 1.5, d}})
+			addWall([3]float64{x - w/2, top, z - d/2}, [3]float64{x + w/2, top + 1.5, z + d/2})
+			for cx := int((x - w/2) / coopCell); cx <= int((x+w/2)/coopCell); cx++ {
+				for cz := int((z - d/2) / coopCell); cz <= int((z+d/2)/coopCell); cz++ {
+					if cx >= 0 && cx < coopN && cz >= 0 && cz < coopN {
+						g.pit[cx][cz] = true
+					}
+				}
+			}
+		}
+		// краевые колонны cx1/cx15 свободны: порты дроидов в углах, колонна
+		// — их единственный маршрут вдоль края
+		block("car1", "car", 9.75, 10.5, 4.5, 2.2)
+		block("car2", "car", 41.25, 21, 4.5, 2.2)
+		// crate — не на строке z 8 (ряд 8): единственный бот-переход между
+		// западной колонной и воротами кармана идёт по ряду 8, pit-метки
+		// контейнера резали её и вешали ensureBotsConnected (island-цикл)
+		block("crate1", "crate", 7.5, 22, 3, 2.5)
+		block("crate2", "crate", 46.5, 12, 3, 3)
+		// разметка-полосы от спавна к входу (без коллайдеров)
+		for i := 0; i < 5; i++ {
+			prop(mapProp{Kind: "stripe", ID: "stripIn" + strconv.Itoa(i), Pos: [3]float64{25.5, top + 0.06, 10 + float64(i)*4}, Size: [3]float64{2.4, 0.05, 1.4}})
 		}
 	}
 	var holes []coopRect
@@ -393,5 +431,44 @@ func buildCoopFloor(cols *[]collider, props *[]mapProp, floors *[]coopFloorInfo,
 	if spec.bridge {
 		cable("c"+id+"b", "sw"+id, "br"+id, swC, exitCell, swPos, posOf("br"+id))
 	}
+
+	// цель этажа для HUD-указателя (§18.10, ревью владельца «надо понимать,
+	// что делать на уровне»): goal — шлюз (на ядре — само ядро), down —
+	// точка спуска. Координаты спуска повторяют константы case'ов выше —
+	// шахта/марш там же, где строится геометрия.
+	down := exitPos
+	if !last {
+		switch spec.link {
+		case "stairs":
+			down = [3]float64{22.5, top, 43.5} // верх марша у западной стены
+			if !south {
+				down = [3]float64{22.5, top, 7.5}
+			}
+		case "lift":
+			down = [3]float64{25.5, top, 40.5} // шахта лифта
+			if !south {
+				down = [3]float64{25.5, top, 10.5}
+			}
+		}
+	}
+	// табличка спуска над проёмом (ревью владельца: «спуск не читается»):
+	// над верхом марша / шахтой лифта — светящаяся панель с подписью
+	// следующего этажа; клиент рисует текст по данным карты
+	if !last {
+		if spec.link == "stairs" {
+			sz := 34.4
+			if !south {
+				sz = 16.6
+			}
+			prop(mapProp{Kind: "sign", ID: "sgn" + id, Pos: [3]float64{22.5, top + 3.4, sz}, Size: [3]float64{2.8, 1.0, 0.18}, Text: "СПУСК " + coopFloorLabel(f+1)})
+		} else if spec.link == "lift" {
+			lz := 38.4
+			if !south {
+				lz = 12.6
+			}
+			prop(mapProp{Kind: "sign", ID: "sgn" + id, Pos: [3]float64{25.5, top + 3.4, lz}, Size: [3]float64{2.8, 1.0, 0.18}, Text: "ЛИФТ " + coopFloorLabel(f+1)})
+		}
+	}
+	*floors = append(*floors, coopFloorInfo{N: f + 1, Y: top, Name: spec.name, Obj: spec.obj, Link: spec.link, Goal: exitPos, Down: down})
 	return g
 }
