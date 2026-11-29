@@ -239,6 +239,20 @@ function txt<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text: s
   return e
 }
 
+/** d-строка ортогональной трассы между двумя точками неткарты (ревью
+ *  владельца: связи «должны идти ортогонально»): совпал X или Y — прямая;
+ *  иначе стояк — вертикаль до средней высоты, поперёк, вертикаль к цели.
+ *  Все вершины целые: полпикселя на 1×/2× DPR размывает штрихи пунктира. */
+export function orthoPathD(pa: { x: number; y: number }, pb: { x: number; y: number }): string {
+  const ax = Math.round(pa.x)
+  const ay = Math.round(pa.y)
+  const bx = Math.round(pb.x)
+  const by = Math.round(pb.y)
+  if (ax === bx || ay === by) return `M ${ax} ${ay} L ${bx} ${by}`
+  const mid = Math.round((ay + by) / 2)
+  return `M ${ax} ${ay} L ${ax} ${mid} L ${bx} ${mid} L ${bx} ${by}`
+}
+
 function svgEl(name: string): SVGElement {
   return document.createElementNS('http://www.w3.org/2000/svg', name)
 }
@@ -3880,11 +3894,9 @@ export class HackView {
         const pa = pos.get(a.id)
         const pb = pos.get(b.id)
         if (pa === undefined || pb === undefined) continue
-        const l = svgEl('line')
-        l.setAttribute('x1', String(pa.x))
-        l.setAttribute('y1', String(pa.y))
-        l.setAttribute('x2', String(pb.x))
-        l.setAttribute('y2', String(pb.y))
+        const l = svgEl('path')
+        l.setAttribute('d', orthoPathD(pa, pb))
+        l.setAttribute('fill', 'none')
         l.setAttribute('class', 'svg-link svg-link-hi')
         l.style.strokeWidth = String(Math.round(this.netmapBwWidth(this.netmapMbps(a, b)) * 1.7 * 100) / 100)
         gEl.append(l)
@@ -4158,12 +4170,14 @@ export class HackView {
       t.textContent = text
       svg.append(t)
     }
-    const line = (x1: number, y1: number, x2: number, y2: number, cls: string, width?: number): void => {
-      const l = svgEl('line')
-      l.setAttribute('x1', String(x1))
-      l.setAttribute('y1', String(y1))
-      l.setAttribute('x2', String(x2))
-      l.setAttribute('y2', String(y2))
+    // Связи — ортогональные трассы (ревью владельца по коопу «кабели…
+    // должны сгибаться под прямым углом»; неткарта — та же aesthetics):
+    // диагоналей нет — стояк идёт вверх/вниз до средней высоты, поперёк,
+    // затем к цели; совпадающие X/Y — прямая.
+    const link = (pa: { x: number; y: number }, pb: { x: number; y: number }, cls: string, width?: number): void => {
+      const l = svgEl('path')
+      l.setAttribute('d', orthoPathD(pa, pb))
+      l.setAttribute('fill', 'none')
       // setAttribute, не classList.add: у SVG-элементов classList.add с
       // multi-token строкой ('a b') бросает InvalidCharacterError и рендер
       // карты умирает целиком.
@@ -4399,11 +4413,11 @@ export class HackView {
       if (pa === undefined || pb === undefined) return
       const w = bwWidth(linkMbps(a, b))
       if (levelOf(a.y) !== levelOf(b.y)) {
-        line(pa.x, pa.y, pb.x, pb.y, 'svg-link svg-riser', w)
+        link(pa, pb, 'svg-link svg-riser', w)
         return
       }
       const wireless = a.kind === 'radio' || b.kind === 'radio'
-      line(pa.x, pa.y, pb.x, pb.y, wireless ? 'svg-link svg-wireless' : 'svg-link', w)
+      link(pa, pb, wireless ? 'svg-link svg-wireless' : 'svg-link', w)
     }
     for (const d of nodes) {
       for (const l of d.links) {
@@ -4432,7 +4446,7 @@ export class HackView {
     const deckPos = hostDev !== undefined ? pos.get(DECK_ID) : undefined
     const hostPosFinal = hostDev !== undefined ? pos.get(hostDev.id) : undefined
     if (deckPos !== undefined && hostPosFinal !== undefined && hostDev !== undefined) {
-      line(deckPos.x, deckPos.y, hostPosFinal.x, hostPosFinal.y, 'svg-link svg-link-deck')
+      link(deckPos, hostPosFinal, 'svg-link svg-link-deck')
       const halo = svgEl('circle')
       halo.setAttribute('cx', String(deckPos.x))
       halo.setAttribute('cy', String(deckPos.y))
