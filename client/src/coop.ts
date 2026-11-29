@@ -58,6 +58,45 @@ export function portraitPixel(x: number, y: number): string {
   return 'f'
 }
 
+export type AABB = { min: [number, number, number]; max: [number, number, number] }
+
+/** Кооп (§18.5, ревью владельца: «навожусь и нихрена не расстреливается»):
+ *  параметр t ближайшего реле под лучом (глаза → прицел), null — мимо.
+ *  Автоогонь цель-игрок ловит, а ящик — нет: клиент шлёт fire сам, когда
+ *  прицел на реле (урон и расстояние до геометрии валидирует сервер). */
+export function relayRayT(
+  ox: number, oy: number, oz: number,
+  dx: number, dy: number, dz: number,
+  boxes: readonly AABB[],
+  maxDist: number,
+): number | null {
+  let best: number | null = null
+  for (const b of boxes) {
+    let tmin = 0
+    let tmax = Number.POSITIVE_INFINITY
+    const o = [ox, oy, oz]
+    const d = [dx, dy, dz]
+    let miss = false
+    for (let i = 0; i < 3; i++) {
+      if (Math.abs(d[i]) < 1e-9) {
+        if (o[i] < b.min[i] || o[i] > b.max[i]) { miss = true; break }
+        continue
+      }
+      const inv = 1 / d[i]
+      let t1 = (b.min[i] - o[i]) * inv
+      let t2 = (b.max[i] - o[i]) * inv
+      if (t1 > t2) { const t = t1; t1 = t2; t2 = t }
+      if (t1 > tmin) tmin = t1
+      if (t2 < tmax) tmax = t2
+      if (tmin > tmax) { miss = true; break }
+    }
+    if (miss || tmin > maxDist || tmax < 0) continue
+    const t = tmax < 0 ? null : tmin
+    if (t !== null && (best === null || t < best)) best = t
+  }
+  return best
+}
+
 export const PORTRAIT_COLORS: Readonly<Record<string, string>> = {
   '.': '#06140c',
   h: '#1b2a22',

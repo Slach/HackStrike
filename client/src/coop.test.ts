@@ -3,7 +3,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { parseServerMessage } from './net'
 import {
+  type AABB,
   INTRO_LINES,
+  relayRayT,
   PORTRAIT_COLORS,
   PUZZLE_SIZE,
   drawPortraitTile,
@@ -142,3 +144,26 @@ describe('coop protocol frames', () => {
     expect(text).toContain('60 минут')
   })
 })
+
+describe('relay aim (§18.5)', () => {
+  const box = (min: [number, number, number], max: [number, number, number]): AABB => ({ min, max })
+  const boxes = [box([10, 0, 10], [11, 1.2, 11])]
+
+  it('finds a relay straight ahead and reports its distance', () => {
+    expect(relayRayT(5, 0.5, 10.5, 1, 0, 0, boxes, 30)).toBeCloseTo(5, 6)
+    expect(relayRayT(12, 0.5, 10.5, -1, 0, 0, boxes, 30)).toBeCloseTo(1.0, 2)
+  })
+
+  it('misses past maxDist, off-axis and from behind a blocked ray', () => {
+    expect(relayRayT(5, 0.5, 10.5, 1, 0, 0, boxes, 3)).toBeNull() // дальше 3 м
+    expect(relayRayT(5, 2.5, 10.5, 1, 0, 0, boxes, 30)).toBeNull() // выше ящика
+    expect(relayRayT(5, 0.5, 10.5, 0, 0, 1, boxes, 30)).toBeNull() // луч мимо по X
+    expect(relayRayT(5, 0.5, 10.5, 0, 1, 0, boxes, 30)).toBeNull() // вертикальный луч
+  })
+
+  it('picks the nearest of several relays', () => {
+    const two = [...boxes, box([8, 0, 10], [9, 1.2, 11])]
+    expect(relayRayT(5, 0.5, 10.5, 1, 0, 0, two, 30)).toBeCloseTo(3, 6)
+  })
+})
+
