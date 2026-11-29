@@ -191,18 +191,43 @@ func writer(ctx context.Context, c *client) {
 	}
 }
 
-func (r *room) handleWS(w http.ResponseWriter, req *http.Request) {
-	conn, err := websocket.Accept(w, req, nil)
-	if err != nil {
-		log.Printf("ws: accept: %v", err)
-		return
-	}
-	// TODO(game-design): validate Origin once the game has a fixed home.
-	ctx, cancel := context.WithCancel(req.Context())
-	defer cancel()
+// gameWS — общий WebSocket обеих комнат (ГДД §18.1, ревью владельца:
+// режим выбирается на join-экране, без URL-параметров). Первую рамку
+// читаем до регистрации: join с mode:"coop" уезжает в кооп-комнату,
+// иначе — в арену; выбранная комната получает уже прочитанный join.
+func gameWS(arena, coop *room) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		conn, err := websocket.Accept(w, req, nil)
+		if err != nil {
+			log.Printf("ws: accept: %v", err)
+			return
+		}
+		// TODO(game-design): validate Origin once the game has a fixed home.
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
 
-	c := &client{id: nextClientID.Add(1), conn: conn, send: make(chan message, 64)}
-	r.join <- c
-	go writer(ctx, c)
-	r.reader(ctx, c) // blocks until the client disconnects
+		// Первая рамка — всегда join; таймаут на «подключился и молчит»
+		// (сканеры, зависшие табы) — 10 с.
+		var first message
+		rctx, rcancel := context.WithTimeout(ctx, 10*time.Second)
+		err = wsjson.Read(rctx, conn, &first)
+		rcancel()
+		if err != nil {
+			_ = conn.Close(websocket.StatusPolicyViolation, "join expected as the first frame")
+			return
+		}
+		target := arena
+		if str(first, "mode") == "coop" {
+			target = coop
+		}
+		c := &client{id: nextClientID.Add(1), conn: conn, send: make(chan message, 64)}
+		target.join <- c
+		go writer(ctx, c)
+		select {
+		case target.inputs <- taggedMessage{from: c, msg: first}:
+		case <-ctx.Done():
+			return
+		}
+		target.reader(ctx, c) // blocks until the client disconnects
+	}
 }

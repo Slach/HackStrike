@@ -14,8 +14,8 @@ export type GameMode = 'arena' | 'coop'
 export const GAME_MODE: GameMode = new URLSearchParams(location.search).get('mode') === 'coop' ? 'coop' : 'arena'
 
 /** Адрес карты текущего режима (коопу сервер отдаёт «ГЕНОМ»). */
-export function mapUrl(): string {
-  return GAME_MODE === 'coop' ? '/api/map?mode=coop' : '/api/map'
+export function mapUrl(mode: GameMode): string {
+  return mode === 'coop' ? '/api/map?mode=coop' : '/api/map'
 }
 
 export interface KeysState {
@@ -29,7 +29,7 @@ export interface KeysState {
 export type RunProg = 'portscan' | 'vulnscan' | 'trojan' | 'watcher' | 'firewall' | 'antivirus' | 'cp' | 'mv' | 'rm' | 'decrypt' | 'subvert' // GDD §12.4, §13.1-13.6, §16.2 (cp=копия, mv=перенос), §16.4 decrypt
 
 export type ClientMessage =
-  | { t: 'join'; name: string; cls: Cls; team: number } // team: -1 авто | 0 | 1
+  | { t: 'join'; name: string; cls: Cls; team: number; mode?: GameMode } // team: -1 авто | 0 | 1; mode — комната (§18.1)
   | { t: 'input'; seq: number; keys: KeysState; yaw: number; pitch: number }
   | { t: 'fire'; yaw: number; pitch: number }
   | { t: 'respawn'; cls: Cls }
@@ -283,6 +283,13 @@ export interface NetStats {
   players: number
   rttMs: number | null
   snapsPerSec: number
+}
+
+interface JoinCreds {
+  name: string
+  cls: Cls
+  team: number
+  mode?: GameMode
 }
 
 export interface GameSocketHandlers {
@@ -841,7 +848,7 @@ export class GameSocket {
   private statsTimer: number | null = null
   private snapCount = 0
   private inputSeq = 0
-  private joinCreds: { name: string; cls: Cls; team: number } | null = null
+  private joinCreds: JoinCreds | null = null
   private stats: NetStats = {
     status: 'connecting',
     clientId: null,
@@ -907,10 +914,10 @@ export class GameSocket {
     }
   }
 
-  join(name: string, cls: Cls, team: number): void {
-    this.joinCreds = { name, cls, team }
+  join(name: string, cls: Cls, team: number, mode?: GameMode): void {
+    this.joinCreds = { name, cls, team, mode }
     this.inputSeq = 0
-    this.send({ t: 'join', name, cls, team })
+    this.send({ t: 'join', name, cls, team, ...(mode !== undefined ? { mode } : {}) })
   }
 
   sendInput(keys: KeysState, yaw: number, pitch: number): void {

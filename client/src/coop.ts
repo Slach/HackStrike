@@ -19,7 +19,9 @@ export const INTRO_LINES: readonly string[] = [
   'У нас 60 минут, пока система нас не заметила.',
 ]
 
-export const PUZZLE_SIZE = 4
+// 3×3 (ревью владельца: 4×4 «кривая, неиграбельная, слишком долго»):
+// 8 тайлов решаются за ~20–30 ходов; тайл — 8×8 пикселя портрета 24×24.
+export const PUZZLE_SIZE = 3
 
 /** true, если клетку idx можно сдвинуть в пустую blank (сосед по сетке). */
 export function puzzleCanMove(idx: number, blank: number, size = PUZZLE_SIZE): boolean {
@@ -72,10 +74,10 @@ export const PORTRAIT_COLORS: Readonly<Record<string, string>> = {
 export function drawPortraitTile(ctx: CanvasRenderingContext2D, tile: number, size: number): void {
   const tc = (tile - 1) % PUZZLE_SIZE
   const tr = Math.floor((tile - 1) / PUZZLE_SIZE)
-  const cell = size / 6
-  for (let py = 0; py < 6; py++) {
-    for (let px = 0; px < 6; px++) {
-      ctx.fillStyle = PORTRAIT_COLORS[portraitPixel(tc * 6 + px, tr * 6 + py)] ?? '#000'
+  const cell = size / 8 // тайл — 8×8 пикселя общей картинки 24×24
+  for (let py = 0; py < 8; py++) {
+    for (let px = 0; px < 8; px++) {
+      ctx.fillStyle = PORTRAIT_COLORS[portraitPixel(tc * 8 + px, tr * 8 + py)] ?? '#000'
       ctx.fillRect(px * cell, py * cell, cell + 0.5, cell + 0.5)
     }
   }
@@ -304,7 +306,7 @@ export class CoopUI {
     const set = (id: string, text: string): void => {
       must(id).textContent = text
     }
-    set('coopFloor', `B${c.floor} · ${floorName.toUpperCase()}`)
+    set('coopFloor', `${c.floor === 1 ? 'ВХОД' : `−${c.floor - 1}`} · ${floorName.toUpperCase()}`)
     set('coopLeft', c.left > 0 ? `ДРОИДЫ: ${c.left}` : '')
     set('coopWave', c.wave > 0 ? `ВОЛНА: ${c.wave}` : '')
     set('coopScore', `УНИЧТОЖЕНО: ${c.kills} · ПОТЕРИ: ${c.losses}`)

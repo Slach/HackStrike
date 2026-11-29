@@ -14,20 +14,20 @@ import {
 
 describe('puzzle rules', () => {
   it('only orthogonal neighbours of the blank can move', () => {
-    const blank = 5
+    const blank = 4 // центр доски 3×3: соседи со всех четырёх сторон
     expect(puzzleCanMove(1, blank)).toBe(true) // сверху
-    expect(puzzleCanMove(9, blank)).toBe(true) // снизу
-    expect(puzzleCanMove(4, blank)).toBe(true) // слева
-    expect(puzzleCanMove(6, blank)).toBe(true) // справа
-    expect(puzzleCanMove(2, blank)).toBe(false) // диагональ
+    expect(puzzleCanMove(7, blank)).toBe(true) // снизу
+    expect(puzzleCanMove(3, blank)).toBe(true) // слева
+    expect(puzzleCanMove(5, blank)).toBe(true) // справа
+    expect(puzzleCanMove(0, blank)).toBe(false) // диагональ
     expect(puzzleCanMove(blank, blank)).toBe(false)
     expect(puzzleCanMove(-1, blank)).toBe(false)
-    expect(puzzleCanMove(16, blank)).toBe(false)
+    expect(puzzleCanMove(9, blank)).toBe(false)
   })
 
-  it('does not wrap across row edges', () => {
-    expect(puzzleCanMove(4, 3)).toBe(false) // конец строки 0 и начало строки 1
-    expect(puzzleCanMove(11, 12)).toBe(false)
+  it('does not skip over cells (no wrap, no long jumps)', () => {
+    expect(puzzleCanMove(2, 0)).toBe(false) // через клетку 1 по строке
+    expect(puzzleCanMove(6, 0)).toBe(false) // через клетку 3 по столбцу
   })
 
   it('detects the solved board only in order', () => {
@@ -57,7 +57,7 @@ describe('portrait', () => {
     expect(portraitPixel(12, 17)).toBe('m') // рот
   })
 
-  it('paints every tile as a full 6×6 block using only palette colours', () => {
+  it('paints every tile as a full 8×8 block using only palette colours', () => {
     // jsdom без пакета canvas не даёт настоящий 2d-контекст — фейковый
     // контекст фиксирует вызовы заливки.
     const fills: string[] = []
@@ -70,12 +70,15 @@ describe('portrait', () => {
         rects.push(args)
       },
     } as unknown as CanvasRenderingContext2D
-    for (let tile = 1; tile <= 15; tile++) drawPortraitTile(ctx, tile, 60)
-    expect(rects).toHaveLength(15 * 36)
+    const tiles = PUZZLE_SIZE * PUZZLE_SIZE - 1
+    for (let tile = 1; tile <= tiles; tile++) drawPortraitTile(ctx, tile, 60)
+    expect(rects).toHaveLength(tiles * 64)
     expect(new Set(fills).size).toBeGreaterThan(1) // портрет многоцветный
     expect(fills.every((c) => Object.values(PORTRAIT_COLORS).includes(c))).toBe(true)
-    // клетки 10×10 без промежутков
-    expect(rects.every(([x, y, w, h]) => x % 10 === 0 && y % 10 === 0 && w >= 10 && h >= 10)).toBe(true)
+    // клетки 7.5×7.5 (60/8) без промежутков
+    expect(
+      rects.every(([x, y, w, h]) => Math.abs((x / 7.5) % 1) < 1e-9 && Math.abs((y / 7.5) % 1) < 1e-9 && w >= 7.5 && h >= 7.5),
+    ).toBe(true)
   })
 })
 

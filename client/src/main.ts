@@ -10,7 +10,7 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector'
 import type { FreeCamera } from '@babylonjs/core/Cameras/freeCamera'
 
 import { GAME_MODE, GameSocket } from './net'
-import type { Cls, ServerMessage, SnapPlayer } from './net'
+import type { Cls, GameMode, ServerMessage, SnapPlayer } from './net'
 import { startUpdateWatch } from './updatewatch'
 import { createScene } from './scene'
 import { fetchMap, MapWorld } from './map'
@@ -614,9 +614,9 @@ const sock = new GameSocket({
         hackview.setMyId(msg.id)
         hud.setTeam(msg.team)
         hud.hideJoin()
+        coopUI.setVisible(msg.mode === 'coop')
         if (msg.mode === 'coop') {
           // Кооп (§18.1): панель этажа; нарратив — один раз за сессию
-          coopUI.setVisible(true)
           if (sessionStorage.getItem('hs.coopIntro') !== '1') {
             sessionStorage.setItem('hs.coopIntro', '1')
             coopUI.showIntro()
@@ -1138,7 +1138,7 @@ hud.reapplySens() // конструктор Hud отработал до этой
 hud.onJoin = (name, cls, team) => {
   myCls = cls
   controls.invertY = hud.invertYOn // settings checkbox on the join screen
-  sock.join(name, cls, team)
+  sock.join(name, cls, team, uiMode) // mode выбирает комнату на сервере (§18.1)
   // The deploy click is a user gesture: grab the mouse right away, no extra
   // "click to lock" step.
   controls.requestLock()
@@ -1279,57 +1279,70 @@ document.addEventListener(
 // Map geometry comes only from the server (GDD invariant: карта — данные).
 hud.showJoin()
 hud.setMapStatus('ЗАГРУЗКА КАРТЫ…')
-void fetchMap((attempt) => hud.setMapStatus(`КАРТА НЕДОСТУПНА (ПОПЫТКА ${attempt})…`)).then(
-  (map) => {
-    world = MapWorld.build(scene, map)
-    propsView = PropsView.build(scene, map) // M2: терминалы/радио/switch/двери/кабели
-    // §16.7: space у клавиатуры замка = пад кода (перехват ДО отправки на
-    // сервер — иначе тот же space уходил бы в джек-ин). Позиция — камера
-    // (рендер-луп держит её в интерполированной позе моего тела).
-    {
-      const pv = propsView
-      controls.interactInterceptor = () => {
-        // §13.7 (плейтест 2026-11-20 «SPACE в режиме V нечаянно джек-инит»):
-        // под видом камеры ДЕЙСТВИЕ проглатывается целиком — ни пада кода,
-        // ни interact на сервер (тело может стоять у терминала/сейфа).
-        if (camView.active) return true
-        if (codePad !== null || !playing || hackview.active) return false
-        const feetY = camera.position.y - EYE_HEIGHT
-        const kp = pv.nearestKeypad(camera.position.x, camera.position.z, feetY)
-        if (kp !== null && kp.dist <= 2) {
-          openCodePad(kp.door, kp.id)
-          return true
-        }
-        // §16.6 (плейтест «конфликт space с netsafe/physafe/s3»): пад — по
-        // ПРИЦЕЛУ, как серверный выбор цели: ray из глаз; рядом могут стоять
-        // s3 и netsafe — пад открываем только если луч ловит PHYSAFE
-        const me = latestMeta.get(myId ?? -1)
-        const fwd = camera.getDirection(Vector3.Forward())
-        const hit = pv.propAt({ x: camera.position.x, y: camera.position.y, z: camera.position.z }, { x: fwd.x, y: fwd.y, z: fwd.z }, 3)
-        if (teamSafeCode !== null && me?.safe !== true && hit !== null && hit.startsWith('PHYSAFE')) {
-          openCodePad('physafe', 'physafe')
-          return true
-        }
-        return false
-      }
+// Мир под выбранный на join-экране режим (ГДД §18.1): смена режима —
+// dispose старого мира/пропсов и сборка карты другого режима; join уходит
+// с mode — сервер маршрутизирует в нужную комнату по первому кадру.
+let uiMode: GameMode = GAME_MODE
+let worldBuilding = false
+
+async function buildWorldFor(mode: GameMode): Promise<void> {
+  if (worldBuilding || playing) return
+  worldBuilding = true
+  if (playing) return // (страховка: селектор в паузе заблокирован)
+  hud.setMapStatus('ЗАГРУЗКА КАРТЫ…')
+  if (world !== null) world.dispose()
+  if (propsView !== null) propsView.dispose()
+  const map = await fetchMap(mode, (attempt: number) => hud.setMapStatus(`КАРТА НЕДОСТУПНА (ПОПЫТКА ${attempt})…`))
+  world = MapWorld.build(scene, map)
+  propsView = PropsView.build(scene, map) // M2: терминалы/радио/switch/двери/кабели
+  // §16.7: space у клавиатуры замка = пад кода (перехват ДО отправки на
+  // сервер — иначе тот же space уходил бы в джек-ин). Читает модульную
+  // propsView — переживает пересборку мира.
+  controls.interactInterceptor = () => {
+    // §13.7 (плейтест «SPACE в режиме V нечаянно джек-инит»): под видом
+    // камеры ДЕЙСТВИЕ проглатывается целиком.
+    if (camView.active) return true
+    if (codePad !== null || !playing || hackview.active || propsView === null) return false
+    const pv = propsView
+    const feetY = camera.position.y - EYE_HEIGHT
+    const kp = pv.nearestKeypad(camera.position.x, camera.position.z, feetY)
+    if (kp !== null && kp.dist <= 2) {
+      openCodePad(kp.door, kp.id)
+      return true
     }
-    window.__hs = window.__hs ?? undefined // noop-guard
-    if (window.__hs) window.__hs.propsView = propsView
-    // Кооп (§18.2): мосты карты (switch → мост) и этажи для ярусов неткарты
-    const bridges = new Map<string, { id: string; yIn: number }>()
-    for (const raw of map.props) {
-      if (typeof raw !== 'object' || raw === null) continue
-      const r = raw as Record<string, unknown>
-      if (r.kind === 'bridge' && typeof r.id === 'string' && typeof r.to === 'string' && Array.isArray(r.pos)) {
-        bridges.set(r.to, { id: r.id, yIn: Number(r.pos[1]) })
-      }
+    // §16.6: пад — по ПРИЦЕЛУ, как серверный выбор цели (луч из глаз).
+    const me = latestMeta.get(myId ?? -1)
+    const fwd = camera.getDirection(Vector3.Forward())
+    const hit = pv.propAt({ x: camera.position.x, y: camera.position.y, z: camera.position.z }, { x: fwd.x, y: fwd.y, z: fwd.z }, 3)
+    if (teamSafeCode !== null && me?.safe !== true && hit !== null && hit.startsWith('PHYSAFE')) {
+      openCodePad('physafe', 'physafe')
+      return true
     }
-    hackview.setCoopMap(bridges, world.floors ?? null)
-    minimap = new Minimap(document.getElementById('minimap') as HTMLCanvasElement, world)
-    hud.setMapStatus(null)
-    hud.hideLoading() // мир собран — гасим экран загрузки, join готов под ним
-  },
-)
+    return false
+  }
+  if (window.__hs) window.__hs.propsView = propsView
+  // Кооп (§18.2): мосты карты (switch → мост) и этажи для ярусов неткарты
+  const bridges = new Map<string, { id: string; yIn: number }>()
+  for (const raw of map.props) {
+    if (typeof raw !== 'object' || raw === null) continue
+    const r = raw as Record<string, unknown>
+    if (r.kind === 'bridge' && typeof r.id === 'string' && typeof r.to === 'string' && Array.isArray(r.pos)) {
+      bridges.set(r.to, { id: r.id, yIn: Number(r.pos[1]) })
+    }
+  }
+  hackview.setCoopMap(bridges, world.floors ?? null)
+  minimap = new Minimap(document.getElementById('minimap') as HTMLCanvasElement, world)
+  hud.setModeUi(mode)
+  hud.setMapStatus(null)
+  if (!playing) hud.hideLoading() // мир собран — гасим экран загрузки
+  worldBuilding = false
+}
+void buildWorldFor(uiMode)
+hud.onModePick = (mode) => {
+  if (playing || mode === uiMode) return
+  uiMode = mode
+  void buildWorldFor(mode)
+}
 
 // Pointer lock comes from the join/respawn clicks plus the relock listeners
 // above; no dedicated canvas-click path is needed.

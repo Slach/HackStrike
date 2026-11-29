@@ -4,7 +4,7 @@
 
 import { CLASSES } from './classes'
 import { GAME_MODE } from './net'
-import type { Cls, NetStats, SnapPlayer } from './net'
+import type { Cls, GameMode, NetStats, SnapPlayer } from './net'
 import { IS_TOUCH, IS_IOS_PLATFORM, IS_MOBILE_PLATFORM, isStandalonePWA } from './mobile'
 import QRCode from 'qrcode'
 
@@ -925,27 +925,21 @@ export class Hud {
     this.el.teamSeg
       .querySelectorAll('.segBtn')
       .forEach((b) => b.classList.toggle('on', Number((b as HTMLButtonElement).dataset.team) === this.joinTeam))
-    // Режим комнаты (ГДД §18.1): арена или кооп «СПУСК». Режим живёт в
-    // ссылке — переключение перезагружает страницу (другая карта и комната;
-    // приглашённые по ссылке попадают сразу в нужную).
+    // Режим комнаты (ГДД §18.1, ревью владельца: «нафига mode=coop — просто
+    // надо выбирать режим на join экране»): переключение — колбэк в main
+    // (пересобирает мир и уходит join'ом в другую комнату); ?mode=coop в
+    // ссылке остаётся глубокой ссылкой, выбору не нужен.
     const modeSeg = document.getElementById('modeSeg')
     if (modeSeg !== null) {
-      if (GAME_MODE === 'coop') {
-        this.el.teamSeg.classList.add('hidden') // одна команда
-        document.getElementById('coopBlurb')?.classList.remove('hidden')
-        document.getElementById('coopTag')?.classList.remove('hidden')
-        document.getElementById('arenaTag')?.classList.add('hidden')
-      }
       modeSeg.querySelectorAll<HTMLButtonElement>('.segBtn').forEach((b) => {
         b.classList.toggle('on', b.dataset.mode === GAME_MODE)
         b.addEventListener('click', () => {
           if (b.dataset.mode === GAME_MODE) return
-          const url = new URL(location.href)
-          if (b.dataset.mode === 'coop') url.searchParams.set('mode', 'coop')
-          else url.searchParams.delete('mode')
-          location.assign(url.toString())
+          modeSeg.querySelectorAll('.segBtn').forEach((x) => x.classList.toggle('on', x === b))
+          this.onModePick?.(b.dataset.mode === 'coop' ? 'coop' : 'arena')
         })
       })
+      this.setModeUi(GAME_MODE)
     }
     this.el.invertY.addEventListener('change', () => {
       localStorage.setItem('hs.invertY', this.el.invertY.checked ? '1' : '0')
@@ -1085,6 +1079,17 @@ export class Hud {
     this.el.joinCards.classList.remove('locked')
     document.getElementById('modeSeg')?.classList.remove('locked')
     this.hideJoin()
+  }
+
+  /** Выбор режима на join-экране: main пересобирает мир под карту режима. */
+  onModePick: ((mode: GameMode) => void) | null = null
+
+  setModeUi(mode: GameMode): void {
+    const coop = mode === 'coop'
+    this.el.teamSeg.classList.toggle('hidden', coop) // в коопе команда одна
+    document.getElementById('coopBlurb')?.classList.toggle('hidden', !coop)
+    document.getElementById('coopTag')?.classList.toggle('hidden', !coop)
+    document.getElementById('arenaTag')?.classList.toggle('hidden', coop)
   }
 
   joinVisible(): boolean {

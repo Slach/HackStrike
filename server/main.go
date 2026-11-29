@@ -60,13 +60,7 @@ func newHTTPMux(arena, coop *room) *http.ServeMux {
 		}
 		_, _ = w.Write(h2dm1JSON)
 	})
-	mux.HandleFunc("/ws", func(w http.ResponseWriter, req *http.Request) {
-		if req.URL.Query().Get("mode") == "coop" {
-			coop.handleWS(w, req)
-			return
-		}
-		arena.handleWS(w, req)
-	})
+	mux.HandleFunc("/ws", gameWS(arena, coop)) // комната — по mode в первом join (§18.1)
 	// §15.40: диагностика ввода по нику: держатель стенда включает тестеру
 	// счётчики («побегай, я сам вытащу») и забирает накопленный дамп (nginx
 	// проксирует /api префиксом).
