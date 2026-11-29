@@ -251,3 +251,58 @@ func TestOrthoPolyline(t *testing.T) {
 		}
 	}
 }
+
+// TestCoopNoInvisibleBlockers — на каждом уровне не должно быть точек,
+// где движение заблокировано сервером, а видимой геометрии (/api/map,
+// то, что рендерит клиент) на бокс игрока нет. Сweep 0.75 м по всем
+// этажам; ревью владельца: «куча мест где я не могу двигаться, хотя
+// нахожусь на открытом пространстве, плюс скрытая стена».
+func TestCoopNoInvisibleBlockers(t *testing.T) {
+	m, grids := mustBuildCoopMap()
+	total := 0
+	for f := 0; f < coopFloors; f++ {
+		top := coopFloorTop(f)
+		for x := 1.5; x < coopSize; x += 0.75 {
+			for z := 1.5; z < coopSize; z += 0.75 {
+				bx := playerBoxAt(vec3{x, top, z})
+				visible := false
+				for _, c := range m.Colliders {
+					if c.Kind == "floor" || c.Kind == "stair" {
+						continue
+					}
+					if boxesOverlap(bx, aabb{min: vec3(c.Min), max: vec3(c.Max)}) {
+						visible = true
+						break
+					}
+				}
+				if visible || !grids[f].walk(int(x/coopCell), int(z/coopCell)) {
+					continue
+				}
+				// блокер = заблокировано И не взойти autostep'ом (нижняя
+				// ступень на полу — не ловушка: на неё шагают)
+				if m.staticBlocked(bx) && !climbableAt(m, bx, top) {
+					total++
+					t.Errorf("floor %d (%s): invisible blocker at %.2f,%.2f", f, coopFloorSpec[f].name, x, z)
+				}
+			}
+		}
+	}
+	if total > 0 {
+		t.Logf("total invisible blockers: %d", total)
+	}
+}
+
+// climbableAt — есть ли у пересекаемых боксом статических коллайдеров
+// верх в пределах autostep (шаг на ступень 0.5 м).
+func climbableAt(m *gameMap, bx aabb, y float64) bool {
+	for i := range m.Colliders {
+		c := m.Colliders[i]
+		if !boxesOverlap(bx, aabb{min: vec3(c.Min), max: vec3(c.Max)}) {
+			continue
+		}
+		if c.Max[1] > y && c.Max[1]-y <= autostepHeight {
+			return true
+		}
+	}
+	return false
+}

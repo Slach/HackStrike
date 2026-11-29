@@ -121,11 +121,28 @@ func buildCoopFloor(cols *[]collider, props *[]mapProp, floors *[]coopFloorInfo,
 				if !south {
 					z0 = 7.0 + float64(k)
 				}
+				slabMin := fy - 4 + 0.5*float64(k)
 				*cols = append(*cols, collider{
-					Min:  [3]float64{21, fy - 4 + 0.5*float64(k), z0},
-					Max:  [3]float64{24, fy - 4 + 0.5*float64(k+1), z0 + 1},
+					Min:  [3]float64{21, slabMin, z0},
+					Max:  [3]float64{24, slabMin + 0.5, z0 + 1},
 					Kind: "stair",
 				})
+				// Ревью владельца («геометрия нарушена… скрытая стена»):
+				// под низкими ступенями просвет < роста игрока — плита на
+				// высоте груди выглядит как пустота и блокирует движение.
+				// Зашиваем низ марша видимой массой стены (сплошная
+				// лестница у низа); верхняя половина марша — открытый
+				// проход под ней (просвет ≥ 2 м).
+				if slabMin-(fy-4) < playerHeight {
+					// k=0: плита лежит на полу — масса ступени и есть пол
+					lo := fy - 4
+					if slabMin <= lo+0.01 {
+						lo = slabMin // пустого бокса не строим
+					}
+					if slabMin > lo+0.01 {
+						addWall([3]float64{21, lo, z0}, [3]float64{24, slabMin, z0 + 1})
+					}
+				}
 				g.pit[7][int(z0/coopCell)] = true // боты и кабели — не по лестнице
 			}
 			if south {
