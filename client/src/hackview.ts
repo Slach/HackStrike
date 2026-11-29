@@ -806,8 +806,11 @@ export class HackView {
   setCoopMap(bridges: Map<string, { id: string; yIn: number }>, floors: readonly { y: number; name: string }[] | null): void {
     this.bridges = bridges
     if (floors !== null && floors.length > 1) {
-      this.levelBase = floors[0].y
-      this.levelStep = floors[1].y - floors[0].y
+      // /api/map отдаёт floors сверху вниз (floors[0] — подъезд, наибольший y),
+      // а levelOf() ожидает base=нижний этаж и положительный шаг — иначе
+      // формула зеркалит стек и устройства попадают на чужие ярусы.
+      this.levelBase = Math.min(floors[0].y, floors[floors.length - 1].y)
+      this.levelStep = Math.abs(floors[1].y - floors[0].y)
       this.levelNames = [...floors].reverse().map((f) => f.name)
     } else {
       this.levelNames = null
