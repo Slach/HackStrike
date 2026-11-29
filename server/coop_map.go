@@ -518,6 +518,31 @@ func slabPieces(y0, y1 float64, holes []coopRect) []collider {
 	return out
 }
 
+// orthoPolyline — выравнивает полилинию под прямые углы: каждый диагональный
+// отрезок (dx≠0 и dz≠0) заменяется коленом (x0+dx, z0) → (x0+dx, z0+dz);
+// вырожденные точки опускаются. Возвращает новый слайс, вход не меняет.
+func orthoPolyline(pts [][3]float64) [][3]float64 {
+	if len(pts) < 2 {
+		return pts
+	}
+	out := make([][3]float64, 0, len(pts)+4)
+	out = append(out, pts[0])
+	for i := 1; i < len(pts); i++ {
+		p0, p1 := out[len(out)-1], pts[i]
+		dx, dz := p1[0]-p0[0], p1[2]-p0[2]
+		if dx != 0 && dz != 0 { // диагональ → колено: сначала по X, затем по Z
+			elbow := [3]float64{p1[0], p0[1], p0[2]}
+			if elbow != p0 {
+				out = append(out, elbow)
+			}
+		}
+		if p1 != p0 {
+			out = append(out, p1)
+		}
+	}
+	return out
+}
+
 func uniqSorted(v []float64) []float64 {
 	sort.Float64s(v)
 	out := v[:0]

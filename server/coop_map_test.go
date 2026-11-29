@@ -206,3 +206,48 @@ func TestCoopMapDeterministic(t *testing.T) {
 		}
 	}
 }
+
+// TestCoopCablesOrthogonal — трассы кабелей коопа сгибаются только под
+// прямыми углами: у каждой пары соседних точек совпадает X или Z
+// (ревью владельца: «кабели … должны сгибаться под прямым углом»).
+func TestCoopCablesOrthogonal(t *testing.T) {
+	data, _ := buildCoopMap()
+	m, err := parseGameMap(data)
+	if err != nil {
+		t.Fatalf("coop map invalid: %v", err)
+	}
+	n := 0
+	for _, p := range m.props {
+		if p.Kind != "cable" || len(p.Points) < 2 {
+			continue
+		}
+		n++
+		for i := 1; i < len(p.Points); i++ {
+			a, b := p.Points[i-1], p.Points[i]
+			if a[0] != b[0] && a[2] != b[2] {
+				t.Errorf("cable %s: diagonal segment %v -> %v", p.ID, a, b)
+			}
+		}
+	}
+	if n < 40 {
+		t.Fatalf("too few cables with points: %d", n)
+	}
+}
+
+// TestOrthoPolyline — вырожденные точки опускаются, диагонали ломаются.
+func TestOrthoPolyline(t *testing.T) {
+	out := orthoPolyline([][3]float64{
+		{0, 1, 0}, {3, 1, 3}, {3, 1, 3}, {6, 1, 3},
+	})
+	if len(out) != 4 {
+		t.Fatalf("points = %v, want 4 (elbow, dup dropped)", out)
+	}
+	if out[1] != ([3]float64{3, 1, 0}) {
+		t.Fatalf("elbow = %v, want [3 1 0]", out[1])
+	}
+	for i := 1; i < len(out); i++ {
+		if out[i][0] != out[i-1][0] && out[i][2] != out[i-1][2] {
+			t.Fatalf("diagonal remains: %v -> %v", out[i-1], out[i])
+		}
+	}
+}

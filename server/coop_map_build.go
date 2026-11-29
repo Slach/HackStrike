@@ -327,7 +327,10 @@ func buildCoopFloor(cols *[]collider, props *[]mapProp, floors *[]coopFloorInfo,
 		relay("r"+id+"b", "vl"+id, fireC)
 	}
 
-	// кабели — по коридорам (BFS по клеткам), не сквозь стены
+	// кабели — по коридорам (BFS по клеткам), не сквозь стены; трасса —
+	// строго ортогональная (ревью владельца: «кабели … должны сгибаться
+	// под прямым углом»): диагональные отрезки корпус→клетка заменяются
+	// Г-образным коленом (сначала по X, потом по Z)
 	cable := func(cid, from, to string, a, b coopCellIdx, pa, pb [3]float64) {
 		pts := [][3]float64{pa}
 		if p := g.path(a, b); len(p) > 2 {
@@ -337,7 +340,7 @@ func buildCoopFloor(cols *[]collider, props *[]mapProp, floors *[]coopFloorInfo,
 			}
 		}
 		pts = append(pts, pb)
-		prop(mapProp{Kind: "cable", ID: cid, From: from, To: to, Points: pts})
+		prop(mapProp{Kind: "cable", ID: cid, From: from, To: to, Points: orthoPolyline(pts)})
 	}
 	exitCell := coopCellIdx{8, lockLine}
 	if last {

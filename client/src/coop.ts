@@ -272,7 +272,8 @@ export class CoopUI {
   handleEvent(ev: CoopEvMsg): void {
     switch (ev.ev) {
       case 'floor':
-        this.toast(`ЭТАЖ B${ev.n ?? ''} · ${ev.name ?? ''}`, 6000)
+        this.toast(`ЭТАЖ ${ev.label ?? ev.n ?? ''} · ${ev.name ?? ''}`, 6000)
+        if (ev.story !== undefined) this.toast(ev.story, 14000) // реплика копии №7 по радио
         this.setObjective(ev.obj ?? '')
         break
       case 'exit':

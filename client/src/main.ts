@@ -424,11 +424,12 @@ function handleSnap(snap: SnapMsg): void {
       hud.hideChannel()
     }
   }
-  // Кооп (§18.2): на спауне — лицом в сторону цели. Карман прибытия —
-  // тупик у стены; взгляд по умолчанию (юг) упирался в неё на южных карманах.
+  // Кооп (§18.2): на спауне — лицом к цели. Карман прибытия — тупик у
+  // стены: чётный этаж (вход, −2, …) — шлюз на юге → взгляд на юг (yaw 0),
+  // нечётный — на север (yaw π).
   if (GAME_MODE === 'coop' && me !== undefined && me.alive && !myWasAlive) {
-    const floorIdx = 9 - Math.round((me.y - 1) / 5)
-    controls.yaw = floorIdx % 2 === 1 ? Math.PI : 0 // южный карман → на север
+    const f = 10 - Math.floor((me.y - 1) / 5 + 0.001)
+    controls.yaw = f % 2 === 0 ? 0 : Math.PI
   }
   myWasAlive = me !== undefined && me.alive
   hud.setCarry(me?.safe === true) // §16.6: ноша PHYSAFE — постоянная плашка
