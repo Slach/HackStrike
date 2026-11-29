@@ -19,7 +19,7 @@ func buildCoopMap() ([]byte, []*coopGrid) {
 		Props     []mapProp               `json:"props"`
 		Floors    []coopFloorInfo         `json:"floors"`
 	}{
-		Name:   "genome",
+		Name:   "firebird",
 		Mode:   "coop",
 		Bounds: [3]float64{coopSize, coopFloors*coopFloorH + 1, coopSize},
 		Spawns: map[string][][3]float64{
