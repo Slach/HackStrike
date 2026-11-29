@@ -343,6 +343,11 @@ function resetSession(): void {
   hud.crosshairLocked(false)
   hud.scope(false)
   hud.jackinHint(null)
+  // Бар канала «вскрываем сейф» и плашка ноши — message-driven, без обрыва
+  // сокета они не скрываются: после реконнекта висели над новым раундом
+  // (плейтест 2026-11-29).
+  hud.hideChannel()
+  hud.setCarry(false)
   exitLandscapeFullscreen() // возврат в лобби — снимаем принудительный ландшафт/fullscreen (§15.4)
 }
 
