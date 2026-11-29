@@ -151,8 +151,8 @@ func (w *world) coopDescend(f int) {
 		cp.floors[f-1].done = true
 	}
 	cp.cur = f
-	w.coopEv("floor", map[string]any{"n": f + 1, "name": coopFloorSpec[f].name, "obj": coopFloorSpec[f].obj})
-	log.Printf("coop: team reached floor %d", f+1)
+	w.coopEv("floor", map[string]any{"n": f + 1, "label": coopFloorLabel(f), "name": coopFloorSpec[f].name, "obj": coopFloorSpec[f].obj, "story": coopFloorSpec[f].story})
+	log.Printf("coop: team reached floor %s (%s)", coopFloorLabel(f), coopFloorSpec[f].name)
 }
 
 // coopSpawnPos — точка респауна: чекпойнт последнего достигнутого этажа
@@ -242,8 +242,9 @@ func (w *world) coopTick() {
 	w.scores = [2]int{cp.kills, cp.losses}
 }
 
-// coopWaveTick — волны по этажам (§18.3): размер по числу игроков,
-// следующая — после зачисты или принудительно.
+// coopWaveTick — волны по этажам (§18.3): размер по числу игроков; волны
+// НЕ КОНЧАЮТСЯ, пока команда на этаже (ревью владельца: «где волны?»),
+// следующая — после зачисты или принудительно; потолок живых — три волны.
 func (w *world) coopWaveTick(now time.Time) {
 	cp := w.cp
 	alive := make([]int, coopFloors)
@@ -264,14 +265,15 @@ func (w *world) coopWaveTick(now time.Time) {
 			continue
 		}
 		spec := &coopFloorSpec[f]
-		if spec.waves > 0 && fl.waves >= spec.waves {
-			continue // лимит волн исчерпан
-		}
 		if now.Before(fl.nextWaveAt) {
 			continue
 		}
+		if fl.alive >= coopWaveCap(spec.wave, humans) {
+			fl.nextWaveAt = now.Add(coopWaveGap) // этаж насыщен — следующая позже
+			continue
+		}
 		if fl.waves > 0 && fl.alive > 0 && now.Sub(fl.waveSpawnAt) < coopWaveMaxWait && spec.waves > 0 {
-			continue // ждём зачисты
+			continue // ждём зачисты (или 45 с)
 		}
 		n := w.spawnWave(f, humans)
 		fl.waves++

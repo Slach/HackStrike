@@ -165,7 +165,7 @@ func (w *world) coopInteract(pl *player) bool {
 }
 
 // coopArmTraps — стартовое состояние ловушек и замков матча (§18.5,
-// §18.9): газ открыт и взведён, вода закрыта, шлюз B2 держит копия ИИ.
+// §18.9): газ открыт и взведён, вода закрыта, дверь здания держит копия ИИ.
 // Вызывается после resetCyberMatchState (он закрывает всё).
 func (w *world) coopArmTraps() {
 	now := w.now()
@@ -180,8 +180,8 @@ func (w *world) coopArmTraps() {
 			d.empReadyAt = time.Time{}
 		}
 	}
-	if d := w.cyber.devices["exit1"]; d != nil {
-		d.locked = true
+	if d := w.cyber.devices["exit0"]; d != nil {
+		d.locked = true // дверь здания держит копия №7 (§18.9)
 	}
 }
 

@@ -2375,9 +2375,9 @@ func (w *world) handleEnter(pl *player, msg message) {
 		pl.enterAt = now
 	}
 	code := str(msg, "code")
-	// Кооп §18.9: шлюз B2 держит архивная копия — ни код, ни перебор не
-	// работают, пока не пройден её тест (панель так и говорит).
-	if w.coop && dev.id == "exit1" && w.cp != nil && !w.cp.dlg.passed {
+	// Кооп §18.9: дверь здания держит архивная копия — ни код, ни перебор
+	// не работают, пока не пройден её тест (панель так и говорит).
+	if w.coop && dev.code == "" && dev.id == "exit0" && w.cp != nil && !w.cp.dlg.passed {
 		w.sendTo(pl.id, message{"t": "code", "dev": devID, "ok": false, "held": 1})
 		return
 	}

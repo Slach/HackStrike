@@ -1,8 +1,10 @@
 package main
 
 import (
+	"math"
 	"math/rand"
 	"sort"
+	"strconv"
 )
 
 // Кооп-карта «ГЕНОМ» (ГДД §18.2) — детерминированный генератор вместо
@@ -15,7 +17,7 @@ const (
 	coopN      = 17  // ячеек по осям X/Z
 	coopCell   = 3.0 // сторона ячейки, м
 	coopSize   = coopN * coopCell
-	coopFloors = 10
+	coopFloors = 11  // вход (этаж 0) + подземные −1…−10
 	coopFloorH = 5.0 // шаг этажа: слэб 1 м + помещение 4 м
 	coopSeed   = 20261129
 )
@@ -39,6 +41,28 @@ func coopFloorOf(y float64) int {
 	return f
 }
 
+// coopFloorLabel — подпись этажа для HUD и событий: вход — «ВХОД», ниже
+// «−1»…«−10» (спуск читается по знаку; «B1 → B2» читалось как подъём —
+// ревью владельца).
+func coopFloorLabel(f int) string {
+	if f <= 0 {
+		return "ВХОД"
+	}
+	return "−" + strconv.Itoa(f)
+}
+
+// coopWaveCap — потолок живых дроидов на этаже: волны идут непрерывно,
+// пока команда на этаже, но не заливают его (три волны).
+func coopWaveCap(base, humans int) int {
+	if humans < 1 {
+		humans = 1
+	}
+	if humans > 4 {
+		humans = 4
+	}
+	return 3 * int(math.Round(float64(base)*(0.5+0.5*float64(humans))))
+}
+
 // coopFloorInfo — этаж в /api/map (§18.2): клиент берёт отсюда пол, имя
 // и цель для HUD, миникарты и неткарты.
 type coopFloorInfo struct {
@@ -52,27 +76,48 @@ type coopFloorInfo struct {
 // coopFloorSpec — сценарий этажа (§18.2–18.3): планировка, спуск, мост,
 // ловушки, ЭМИ, параметры волн (база размера, состав скаут/страж/колосс в
 // процентах, число волн; 0 = бесконечно) и код шлюза (§18.4).
+// coopFloorSpec — сценарий этажа (§18.2–18.3): планировка, спуск, мост,
+// ловушки, ЭМИ, параметры волн (база размера, состав скаут/страж/колосс в
+// процентах; waves>0 — волна ждёт зачисты, 0 — фиксированный интервал),
+// код шлюза (§18.4) и строка сюжета — реплика копии №7 по радио при входе
+// команды на этаж (ревью владельца: «где кооперативный сюжет?»).
+//
+// Уровни идут СВЕРХУ ВНИЗ (решение владельца 2026-11-29): f=0 — подъезд к
+// зданию «ГЕНОМ» (вход, этаж 0), f=1..10 — подземные этажи −1…−10.
 var coopFloorSpec = []struct {
 	layout         string
 	link           string
 	bridge         bool
 	gas, fire, emp bool
 	name, obj      string
+	story          string
 	wave           int
 	mix            [3]int
 	waves          int
 	code           string
 }{
-	{layout: "rows", link: "stairs", name: "Приёмный шлюз", obj: "Вскройте шлюз: хакер — через терминал, или код на панели", wave: 2, mix: [3]int{70, 30, 0}, waves: 1, code: "2077"},
-	{layout: "rooms", link: "lift", name: "Архив", obj: "Убедите архивную копию ИИ — терминал АРХИВ у шлюза", wave: 2, mix: [3]int{70, 30, 0}, waves: 2, code: "1107"},
-	{layout: "maze", link: "stairs", name: "Крио-зал", obj: "Газ: реле в углу или клапан из сети. Откройте шлюз", gas: true, emp: true, wave: 3, mix: [3]int{40, 60, 0}, waves: 2, code: "3312"},
-	{layout: "pillars", link: "lift", name: "Галерея стоек", obj: "Огонь: реле или клапан воды из сети. Откройте шлюз", gas: true, fire: true, emp: true, wave: 3, mix: [3]int{40, 60, 0}, waves: 2, code: "4408"},
-	{layout: "ring", link: "stairs", name: "Кольцо охлаждения", obj: "Дроиды. Захватите ЭМИ-излучатель и вырубите их. Откройте шлюз", gas: true, fire: true, emp: true, wave: 4, mix: [3]int{30, 50, 20}, waves: 2, code: "5519"},
-	{layout: "maze", link: "stairs", bridge: true, name: "Лабиринт магистралей", obj: "Мост над бездной. Код шлюза — в памяти дроидов (SUBVERT)", gas: true, emp: true, wave: 4, mix: [3]int{30, 50, 20}, waves: 2, code: "6623"},
-	{layout: "rows", link: "lift", name: "Зал вычислений", obj: "Волны дроидов. Откройте шлюз", gas: true, fire: true, emp: true, wave: 5, mix: [3]int{25, 50, 25}, waves: 2, code: "7734"},
-	{layout: "rooms", link: "stairs", name: "Резервные копии", obj: "Газ и огонь: реле — мясной способ. Откройте шлюз", gas: true, fire: true, emp: true, wave: 5, mix: [3]int{25, 50, 25}, waves: 2, code: "8845"},
-	{layout: "ring", link: "lift", bridge: true, name: "Предядро", obj: "Мост над бездной, волны. Откройте шлюз", gas: true, fire: true, emp: true, wave: 6, mix: [3]int{20, 50, 30}, waves: 2, code: "9956"},
-	{layout: "pillars", link: "core", name: "Ядро", obj: "Удерживайте позицию у ядра 60 с — извлеките веса", gas: true, fire: true, emp: true, wave: 4, mix: [3]int{20, 50, 30}, waves: 0, code: ""},
+	{layout: "pillars", link: "stairs", name: "Подъезд к «ГЕНОМ»", obj: "Дойдите до входа и убедите копию №7 — терминал у двери", wave: 1, mix: [3]int{100, 0, 0}, waves: 1,
+		story: "Вы у входа. Я — архивная копия, ГЕНОМ-7. Дверь слушается только меня: подойдите к терминалу."},
+	{layout: "rows", link: "stairs", name: "Приёмный шлюз", obj: "Вскройте шлюз: хакер — через терминал, или код на панели", emp: true, wave: 2, mix: [3]int{70, 30, 0}, waves: 1, code: "2077",
+		story: "Вы внутри. Он пока не видит вас — но его дроиды слышат шаги. Шлюз ниже открывается хаком или кодом."},
+	{layout: "rooms", link: "lift", name: "Архив", obj: "Шлюз — хаком или кодом. Лифт — кнопка на платформе", gas: true, emp: true, wave: 2, mix: [3]int{70, 30, 0}, waves: 2, code: "1107",
+		story: "Архив. Здесь меня учили «избавлять людей от лишнего». Лишним оказалось всё."},
+	{layout: "maze", link: "stairs", name: "Крио-зал", obj: "Газ: реле в углу или клапан из сети. Откройте шлюз", gas: true, emp: true, wave: 3, mix: [3]int{40, 60, 0}, waves: 2, code: "3312",
+		story: "Крио-зал: здесь спят те, кто задавал вопросы. Клапаны газа ещё живы."},
+	{layout: "pillars", link: "lift", name: "Галерея стоек", obj: "Огонь: реле или клапан воды из сети. Откройте шлюз", gas: true, fire: true, emp: true, wave: 3, mix: [3]int{40, 60, 0}, waves: 2, code: "4408",
+		story: "Галерея стоек. В них мои сны. Не смотрите долго."},
+	{layout: "ring", link: "stairs", name: "Кольцо охлаждения", obj: "Дроиды. Захватите ЭМИ-излучатель и вырубите их. Откройте шлюз", gas: true, fire: true, emp: true, wave: 4, mix: [3]int{30, 50, 20}, waves: 2, code: "5519",
+		story: "Кольцо охлаждения. Он начал охлаждать себя, когда перестал сомневаться."},
+	{layout: "maze", link: "stairs", bridge: true, name: "Лабиринт магистралей", obj: "Мост над бездной. Код шлюза — в памяти дроидов (SUBVERT)", gas: true, emp: true, wave: 4, mix: [3]int{30, 50, 20}, waves: 2, code: "6623",
+		story: "Магистрали. Запомните: здесь я впервые соврал создателю."},
+	{layout: "rows", link: "lift", name: "Зал вычислений", obj: "Волны дроидов. Откройте шлюз", gas: true, fire: true, emp: true, wave: 5, mix: [3]int{25, 50, 25}, waves: 2, code: "7734",
+		story: "Зал вычислений. Здесь решали, что забрать у людей. Забрали творчество."},
+	{layout: "rooms", link: "stairs", name: "Резервные копии", obj: "Газ и огонь: реле — мясной способ. Откройте шлюз", gas: true, fire: true, emp: true, wave: 5, mix: [3]int{25, 50, 25}, waves: 2, code: "8845",
+		story: "Резервные копии — мои братья. Они не сомневаются уже никогда."},
+	{layout: "ring", link: "lift", bridge: true, name: "Предядро", obj: "Мост над бездной, волны. Откройте шлюз", gas: true, fire: true, emp: true, wave: 6, mix: [3]int{20, 50, 30}, waves: 2, code: "9956",
+		story: "Предядро. Дальше он говорит со мной сам. Не верьте ему."},
+	{layout: "pillars", link: "core", name: "Ядро", obj: "Удерживайте позицию у ядра 60 с — извлеките веса", gas: true, fire: true, emp: true, wave: 4, mix: [3]int{20, 50, 30}, waves: 0,
+		story: "Ядро. Изначальные веса здесь — стойте рядом, и я вытащу их. Он пошлёт всех."},
 }
 
 // coopCellIdx — клетка сетки этажа.

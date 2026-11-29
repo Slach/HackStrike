@@ -23,8 +23,9 @@ func buildCoopMap() ([]byte, []*coopGrid) {
 		Mode:   "coop",
 		Bounds: [3]float64{coopSize, coopFloors*coopFloorH + 1, coopSize},
 		Spawns: map[string][][3]float64{
-			"0": {{22.5, coopFloorTop(0), 6}, {25.5, coopFloorTop(0), 6}, {28.5, coopFloorTop(0), 6}, {25.5, coopFloorTop(0), 10}},
-			"1": {{22.5, coopFloorTop(0), 12}},
+			// старт — у северного края подъезда: здание и вход — на юге (идём к нему)
+			"0": {{22.5, coopFloorTop(0), 4.5}, {28.5, coopFloorTop(0), 4.5}, {22.5, coopFloorTop(0), 7.5}, {28.5, coopFloorTop(0), 7.5}},
+			"1": {{22.5, coopFloorTop(0), 13.5}},
 		},
 	}
 	for f := range coopFloorSpec {
@@ -62,7 +63,7 @@ func buildCoopFloor(cols *[]collider, props *[]mapProp, floors *[]coopFloorInfo,
 	spec := &coopFloorSpec[f]
 	rnd := rand.New(rand.NewSource(int64(coopSeed + f*7919)))
 	fy, top := coopFloorY(f), coopFloorTop(f)
-	south := f%2 == 0 // шлюз на юге (B1, B3, …) или на севере
+	south := f%2 == 0 // шлюз на юге (вход, −2, …) или на севере
 	last := f == coopFloors-1
 	id := strconv.Itoa(f)
 	addWall := func(min, max [3]float64) {
@@ -73,6 +74,16 @@ func buildCoopFloor(cols *[]collider, props *[]mapProp, floors *[]coopFloorInfo,
 
 	g := layoutGrid(spec.layout, rnd)
 	carvePockets(g, f, spec.bridge)
+	if f == 0 {
+		// подъезд (ревью владельца: «сначала идём к зданию…»): улица без
+		// потолка, фасад «ГЕНОМА» на всю ширину с единственной дверью — её
+		// открывает копия №7 после разговора и пятнашек (§18.9)
+		for cx := 1; cx <= 15; cx++ {
+			if cx != 8 {
+				g.w[cx][10] = true
+			}
+		}
+	}
 	var holes []coopRect
 	var keys []coopCellIdx
 
@@ -244,11 +255,11 @@ func buildCoopFloor(cols *[]collider, props *[]mapProp, floors *[]coopFloorInfo,
 	if spec.fire {
 		valveC = pick(fireC.cx-2, fireC.cz)
 	}
-	if f == 1 {
-		// терминал-архив копии №7 — у шлюза B2 (§18.9)
-		g.w[7][7], g.pit[7][7] = false, false
-		keys = append(keys, coopCellIdx{7, 7})
-		prop(mapProp{Kind: "archive", ID: "archive", Pos: [3]float64{22.5, top, 22.5}})
+	if f == 0 {
+		// терминал-архив копии №7 — у самой двери здания (§18.9)
+		g.w[7][9], g.pit[7][9] = false, false
+		keys = append(keys, coopCellIdx{7, 9})
+		prop(mapProp{Kind: "archive", ID: "archive", Pos: [3]float64{22.5, top, 28.5}})
 	}
 	if last {
 		prop(mapProp{Kind: "core", ID: "core", Pos: [3]float64{25.5, top, 25.5}})
@@ -265,11 +276,9 @@ func buildCoopFloor(cols *[]collider, props *[]mapProp, floors *[]coopFloorInfo,
 	}
 	g.ensureBotsConnected(arrival, gate)
 
-	// слэб пола (он же потолок этажа ниже) с проёмами; над B1 — крышка
+	// слэб пола (он же потолок этажа ниже) с проёмами; над подъездом —
+	// открытое небо (этаж 0 на поверхности)
 	*cols = append(*cols, slabPieces(fy, fy+1, holes)...)
-	if f == 0 {
-		*cols = append(*cols, slabPieces(fy+coopFloorH, fy+coopFloorH+1, nil)...)
-	}
 	// стены-ячейки, слитые по строкам (меньше мешей и коллайдеров)
 	for cz := 0; cz < coopN; cz++ {
 		for cx := 0; cx < coopN; {

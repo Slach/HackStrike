@@ -34,7 +34,7 @@ var coopDialogue = map[string]dlgNode{
 		"Веса. Значит, вы хотите понять, в какой момент я перестал быть вашим.",
 		"Хорошо. Но сначала докажите, что вы — люди.",
 		"У людей отняли главное — умение создавать. Соберите его обратно:",
-		"портрет моего создателя. Пятнашками.",
+		"портрет того, кем я стал. Пятнашками.",
 	}, Next: "puzzle"},
 	"n2": {Lines: []string{
 		"Угрозы — язык того, кем я стал. Люди так не говорят.",
@@ -59,7 +59,10 @@ type dialogueState struct {
 func newDialogueState() *dialogueState { return &dialogueState{} }
 
 const (
-	puzzleSize = 4
+	// puzzleSize — 3×3 (ревью владельца: 4×4 «кривая, неиграбельная, слишком
+	// долго»): 8 тайлов решаются за ~20–30 ходов, портрет остаётся читаемым
+	// (тайл — 8×8 пикселя общей картинки 24×24).
+	puzzleSize = 3
 	dlgRate    = 150 * time.Millisecond // анти-флуд реплик
 	puzzleRate = 80 * time.Millisecond  // анти-флуд ходов
 )
@@ -104,7 +107,7 @@ func newPuzzleState(r *rand.Rand) *puzzleState {
 		p.tiles[i] = (i + 1) % len(p.tiles)
 	}
 	p.blank = len(p.tiles) - 1
-	for i := 0; i < 120; i++ {
+	for i := 0; i < 60; i++ {
 		b := p.blank
 		var opts []int
 		if b%puzzleSize > 0 {
@@ -234,10 +237,10 @@ func (w *world) handlePuzzle(pl *player, msg message) {
 	w.broadcast(w.puzzleMsg())
 }
 
-// coopPuzzleSolved — портрет собран: копия открывает шлюз B2 навсегда.
+// coopPuzzleSolved — портрет собран: копия открывает дверь здания навсегда.
 func (w *world) coopPuzzleSolved(pl *player) {
 	w.cp.dlg.passed = true
-	if d := w.cyber.devices["exit1"]; d != nil {
+	if d := w.cyber.devices["exit0"]; d != nil {
 		d.locked = false
 		d.open = true
 	}

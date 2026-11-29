@@ -12,6 +12,7 @@ import { Color3, Color4 } from '@babylonjs/core/Maths/math.color'
 import { Vector3 } from '@babylonjs/core/Maths/math.vector'
 import type { Scene } from '@babylonjs/core/scene'
 import { mapUrl } from './net'
+import type { GameMode } from './net'
 
 export type ColliderKind = 'floor' | 'wall' | 'stair'
 
@@ -111,11 +112,11 @@ function validateMap(data: unknown): GameMap {
   }
 }
 
-async function fetchOnce(): Promise<GameMap> {
+async function fetchOnce(mode: GameMode): Promise<GameMap> {
   const ctrl = new AbortController()
   const timer = window.setTimeout(() => ctrl.abort(), 5000)
   try {
-    const res = await fetch(mapUrl(), { signal: ctrl.signal })
+    const res = await fetch(mapUrl(mode), { signal: ctrl.signal })
     if (!res.ok) throw new Error(`map: HTTP ${res.status}`)
     return validateMap(await res.json())
   } finally {
@@ -125,10 +126,13 @@ async function fetchOnce(): Promise<GameMap> {
 
 // Retries forever with a pause: the M1 server (and its /api/map endpoint)
 // may not be up yet when the page loads.
-export async function fetchMap(onRetry: (attempt: number) => void): Promise<GameMap> {
+export async function fetchMap(
+  mode: GameMode,
+  onRetry: (attempt: number) => void,
+): Promise<GameMap> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await fetchOnce()
+      return await fetchOnce(mode)
     } catch {
       onRetry(attempt)
       await new Promise((resolve) => window.setTimeout(resolve, 2500))
@@ -145,6 +149,8 @@ export class MapWorld {
   readonly bases: readonly { x: number; z: number }[]
   /** Этажи по возрастанию высоты (кооп); null — арена. */
   readonly floors: readonly MapFloor[] | null
+  /** Созданные меши: dispose при смене режима на join-экране. */
+  private meshes: Mesh[] = []
 
   private constructor(
     bounds: [number, number, number],
@@ -179,6 +185,7 @@ export class MapWorld {
   }
 
   static build(scene: Scene, map: GameMap): MapWorld {
+    const created: Mesh[] = []
     const floors: Mesh[] = []
     const stairs: Mesh[] = []
     const walls: Mesh[] = []
@@ -230,6 +237,7 @@ export class MapWorld {
       if (list.length === 0) return
       const merged = Mesh.MergeMeshes(list, true, true, undefined, false, false)
       if (merged === null) return
+      created.push(merged)
       merged.name = name
       merged.isPickable = false
       merged.freezeWorldMatrix()
@@ -255,6 +263,7 @@ export class MapWorld {
       lines.color = new Color3(0.12, 0.95, 0.5)
       lines.alpha = 0.55
       lines.isPickable = false
+      created.push(lines)
     }
 
     const wallRects: WallRect[] = []
@@ -285,7 +294,15 @@ export class MapWorld {
       }
       bases.push({ x: bx / pts.length, z: bz / pts.length })
     }
-    return new MapWorld(map.bounds, map.colliders, wallRects, bases, map.floors ?? null)
+    const w = new MapWorld(map.bounds, map.colliders, wallRects, bases, map.floors ?? null)
+    w.meshes = created
+    return w
+  }
+
+  /** Убрать мир из сцены (пересборка под другой режим на join-экране). */
+  dispose(): void {
+    for (const m of this.meshes) m.dispose()
+    this.meshes = []
   }
 
   /** Nearest collider hit along the ray, or null if nothing within maxDist. */

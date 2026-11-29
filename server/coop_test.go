@@ -64,7 +64,8 @@ func TestCoopWelcome(t *testing.T) {
 }
 
 // TestCoopWaves — этаж просыпается с первым игроком: волна нужного
-// размера, лимит волн на этаже (§18.3).
+// размера, и волны НЕ КОНЧАЮТСЯ, пока команда на этаже (потолок живых —
+// две волны) (§18.3; ревью владельца: «где волны?»).
 func TestCoopWaves(t *testing.T) {
 	w, clock, _ := coopTestWorld(t)
 	out := advance(w, clock, 30*5) // 5 с: первая волна через 4 с
@@ -79,25 +80,28 @@ func TestCoopWaves(t *testing.T) {
 			t.Fatalf("droid spawned off-floor: y=%.1f", pl.pos[1])
 		}
 	}
-	advance(w, clock, 30*120) // B1: одна волна на матч — новых нет
-	if n := coopBots(w, 1); n != coopFloorSpec[0].wave {
-		t.Fatalf("waves keep spawning past the per-floor limit: %d", n)
+	advance(w, clock, 30*150) // 2,5 минуты команда стоит на подъезде
+	fl := &w.cp.floors[0]
+	if fl.waves < 3 {
+		t.Fatalf("waves stopped while the team is on the floor: %d in 155 s", fl.waves)
+	}
+	if n := coopBots(w, 1); n > coopWaveCap(coopFloorSpec[0].wave, 1) {
+		t.Fatalf("alive droids %d exceed the cap %d", n, coopWaveCap(coopFloorSpec[0].wave, 1))
 	}
 }
 
-// TestCoopDroidHunts — дроид идёт к игроку по этажу и стреляет: игрок
-// получает урон (§18.3).
+// TestCoopDroidHunts — дроид идёт к игроку по этажу (в обход колонн) и
+// стреляет: игрок получает урон (§18.3).
 func TestCoopDroidHunts(t *testing.T) {
 	w, clock, pl := coopTestWorld(t)
-	pl.pos = vec3{25.5, coopFloorTop(0), 7.5}                        // северный карман B1
-	bot := w.spawnDroid("scout", 0, vec3{4.5, coopFloorTop(0), 4.5}) // дальний угол: вне дальности стрельбы
-	start := bot.pos.sub(pl.pos).length()
-	advance(w, clock, 30*4)
-	if bot.pos.sub(pl.pos).length() >= start-0.5 {
-		t.Fatalf("droid did not close in: %.1f -> %.1f", start, bot.pos.sub(pl.pos).length())
+	pl.pos = vec3{25.5, coopFloorTop(0), 16.5}                         // подъезд, перед фасадом
+	bot := w.spawnDroid("guard", 0, vec3{10.5, coopFloorTop(0), 16.5}) // за колонной: прямой видимости нет
+	advance(w, clock, 30*7)
+	if d := bot.pos.sub(pl.pos).length(); d > coopSightRange {
+		t.Fatalf("droid did not come within sight: %.1f", d)
 	}
 	if pl.hp >= classes["hacker"].hp {
-		t.Fatalf("player took no damage from a droid in 4 s (hp=%d)", pl.hp)
+		t.Fatalf("player took no damage from a droid in 7 s (hp=%d)", pl.hp)
 	}
 	if pl.hurtAt.IsZero() {
 		t.Fatalf("hurtAt not stamped — regen would run mid-fight")
@@ -251,9 +255,9 @@ func TestCoopRelayDisablesGas(t *testing.T) {
 // неверный код даёт подсказку, этаж считается вскрытым (§18.4).
 func TestCoopExitByCode(t *testing.T) {
 	w, clock, pl := coopTestWorld(t)
-	pad := w.cyber.devices["pad0"]
-	pl.pos = pad.pos.add(vec3{0, -1.3, -1.5})
-	w.handleMessage(pl, message{"t": "enter", "dev": "pad0", "code": "0000"})
+	pad := w.cyber.devices["pad1"] // шлюз −1
+	pl.pos = pad.pos.add(vec3{0, -1.3, 0})
+	w.handleMessage(pl, message{"t": "enter", "dev": "pad1", "code": "0000"})
 	match := -1
 	for _, om := range w.takeOut() {
 		if om.msg["t"] == "code" {
@@ -264,24 +268,24 @@ func TestCoopExitByCode(t *testing.T) {
 		t.Fatalf("hint match = %d, want 1", match)
 	}
 	*clock = clock.Add(2 * time.Second) // анти-флуд §16.7
-	w.handleMessage(pl, message{"t": "enter", "dev": "pad0", "code": coopFloorSpec[0].code})
+	w.handleMessage(pl, message{"t": "enter", "dev": "pad1", "code": coopFloorSpec[1].code})
 	out := advance(w, clock, 1)
-	if d := w.cyber.devices["exit0"]; !d.open {
+	if d := w.cyber.devices["exit1"]; !d.open {
 		t.Fatalf("exit door not open after the right code")
 	}
-	if !w.cp.floors[0].open || !hasCoopEv(out, "exit") {
-		t.Fatalf("floor 0 not marked open / no event")
+	if !w.cp.floors[1].open || !hasCoopEv(out, "exit") {
+		t.Fatalf("floor -1 not marked open / no event")
 	}
 }
 
-// TestCoopDialogueAndPuzzle — копия №7: угроза возвращает к выбору,
-// честный ответ ведёт к пятнашкам; шлюз B2 закрыт до решения и открыт
-// после; ходы валидируются (§18.9).
+// TestCoopDialogueAndPuzzle — подъезд: дверь здания держит копия №7
+// (панель отвечает «held»), угроза возвращает к выбору, честный ответ ведёт
+// к пятнашкам; дверь закрыта до решения и открыта после; ходы валидируются
+// (§18.9).
 func TestCoopDialogueAndPuzzle(t *testing.T) {
 	w, clock, pl := coopTestWorld(t)
-	w.cp.cur = 1
-	pl.pos = w.cyber.devices["pad1"].pos.add(vec3{0, -1.3, 0}) // клавиатура шлюза B2
-	w.handleMessage(pl, message{"t": "enter", "dev": "pad1", "code": coopFloorSpec[1].code})
+	pl.pos = w.cyber.devices["pad0"].pos.add(vec3{0, -1.3, 0})
+	w.handleMessage(pl, message{"t": "enter", "dev": "pad0", "code": coopFloorSpec[1].code})
 	held := false
 	for _, om := range w.takeOut() {
 		if om.msg["t"] == "code" {
@@ -289,11 +293,9 @@ func TestCoopDialogueAndPuzzle(t *testing.T) {
 		}
 	}
 	if !held {
-		t.Fatalf("exit B2 must be held by the archive copy before the test")
+		t.Fatalf("the building door must be held by the archive copy before the talk")
 	}
-	w.takeOut()
-	pl.pos = w.cp.archive.add(vec3{1.2, 0, 0}) // терминал-архив в клетке (7,7)
-	// диалог открывается по space у терминала-архива
+	pl.pos = w.cp.archive.add(vec3{0, 0, -1.4}) // терминал-архив у двери
 	pl.keys.interact = true
 	w.interactTick(pl)
 	pl.keys.interact = false
@@ -314,26 +316,24 @@ func TestCoopDialogueAndPuzzle(t *testing.T) {
 	if pl.dlg != "puzzle" {
 		t.Fatalf("dlg = %q, want puzzle", pl.dlg)
 	}
-	// нелегальный ход не меняет доску
 	p := w.cp.puzzle
 	before := p.tiles
 	*clock = clock.Add(puzzleRate)
-	w.handleMessage(pl, message{"t": "puzzle", "move": float64(p.blank)}) // JSON-число
+	w.handleMessage(pl, message{"t": "puzzle", "move": float64(p.blank)})
 	if p.moves != 0 || p.tiles != before {
 		t.Fatalf("illegal move accepted")
 	}
-	// почти решённая доска: один ход до конца
 	for i := range p.tiles {
 		p.tiles[i] = (i + 1) % len(p.tiles)
 	}
-	p.tiles[14], p.tiles[15], p.blank = 0, 15, 14
+	p.tiles[7], p.tiles[8], p.blank = 0, 8, 7
 	*clock = clock.Add(puzzleRate)
-	w.handleMessage(pl, message{"t": "puzzle", "move": float64(15)})
+	w.handleMessage(pl, message{"t": "puzzle", "move": float64(8)})
 	if !p.solved || !w.cp.dlg.passed || pl.dlg != "done" {
 		t.Fatalf("puzzle solved=%v passed=%v dlg=%q", p.solved, w.cp.dlg.passed, pl.dlg)
 	}
-	if d := w.cyber.devices["exit1"]; d.locked || !d.open {
-		t.Fatalf("exit B2 must be unlocked and open: locked=%v open=%v", d.locked, d.open)
+	if d := w.cyber.devices["exit0"]; d.locked || !d.open {
+		t.Fatalf("the building door must be unlocked and open: locked=%v open=%v", d.locked, d.open)
 	}
 }
 
@@ -341,14 +341,14 @@ func TestCoopDialogueAndPuzzle(t *testing.T) {
 func TestCoopPuzzleAlwaysSolvable(t *testing.T) {
 	for seed := 0; seed < 50; seed++ {
 		p := newPuzzleState(rand.New(rand.NewSource(int64(seed))))
-		if p.isSolved() || p.blank < 0 || p.blank > 15 {
+		if p.isSolved() || p.blank < 0 || p.blank >= len(p.tiles) {
 			t.Fatalf("seed %d: solved=%v blank=%d", seed, p.isSolved(), p.blank)
 		}
 		seen := map[int]int{}
 		for _, v := range p.tiles {
 			seen[v]++
 		}
-		if len(seen) != 16 {
+		if len(seen) != len(p.tiles) {
 			t.Fatalf("seed %d: tiles not a permutation", seed)
 		}
 	}
@@ -361,12 +361,12 @@ func TestCoopLiftRides(t *testing.T) {
 	w, clock, pl := coopTestWorld(t)
 	lift := -1
 	for i := range w.lifts {
-		if w.lifts[i].id == "lift1" {
+		if w.lifts[i].id == "lift2" {
 			lift = i
 		}
 	}
 	if lift < 0 || !w.lifts[lift].reusable {
-		t.Fatalf("lift1 missing or not reusable")
+		t.Fatalf("lift2 missing or not reusable")
 	}
 	l := &w.lifts[lift]
 	var btn *mapProp
@@ -377,7 +377,7 @@ func TestCoopLiftRides(t *testing.T) {
 			continue
 		}
 		buttons++
-		if p.To == "lift1" {
+		if p.To == "lift2" {
 			btn = p
 		}
 	}
@@ -387,7 +387,7 @@ func TestCoopLiftRides(t *testing.T) {
 	if bp := w.liftBtnPos(btn); bp[1] != l.top || math.Abs(bp[0]-l.x) > l.half || math.Abs(bp[2]-l.z) > l.half {
 		t.Fatalf("button must sit on the platform: btn=%v lift=(%.1f,%.1f,top %.1f)", bp, l.x, l.z, l.top)
 	}
-	top, low := coopFloorTop(1), coopFloorTop(2)
+	top, low := coopFloorTop(2), coopFloorTop(3)
 	// рядом с шахтой, но не на платформе — отказ, лифт стоит
 	pl.pos = vec3{l.x, top, l.z + l.half + 1.2}
 	w.pressLiftButton(pl, btn.ID)
@@ -424,17 +424,17 @@ func TestCoopLiftRides(t *testing.T) {
 // весов — победа; время — поражение (§18.2, §18.8).
 func TestCoopPitAndEnd(t *testing.T) {
 	w, clock, pl := coopTestWorld(t)
-	w.cp.cur = 5 // B6: мост
+	w.cp.cur = 6 // −7: мост
 	pz := w.cp.pits[0]
 	pl.pos = pz.box.min.add(pz.box.max).scaled(0.5)
 	advance(w, clock, 1)
-	if pl.hp != classes["hacker"].hp-coopPitDamage || pl.pos[1] != coopFloorTop(5) {
+	if pl.hp != classes["hacker"].hp-coopPitDamage || pl.pos[1] != coopFloorTop(6) {
 		t.Fatalf("pit: hp=%d y=%.1f", pl.hp, pl.pos[1])
 	}
 	// ядро: 60 с в радиусе. Волны B10 отодвинуты — здесь проверяется канал,
 	// а не дуэль с дроидами (без этого одиночку у ядра убивают за ~20 с).
-	w.cp.cur = 9
-	w.cp.floors[9] = coopFloorState{awake: true, nextWaveAt: w.now().Add(time.Hour)}
+	w.cp.cur = 10
+	w.cp.floors[10] = coopFloorState{awake: true, nextWaveAt: w.now().Add(time.Hour)}
 	pl.pos = w.cp.core.add(vec3{1.5, 0, 0})
 	pl.hp = classes["hacker"].hp
 	advance(w, clock, 30*30)

@@ -423,7 +423,7 @@ func (w *world) addPlayer(id uint64, name, cls string, wantTeam int) *player {
 	if w.coop {
 		// §18.10: вошедшему позже — текущий этаж команды (чекпойнт, цель)
 		f := w.cp.cur
-		w.sendTo(id, message{"t": "coop", "ev": "floor", "n": f + 1, "name": coopFloorSpec[f].name, "obj": coopFloorSpec[f].obj})
+		w.sendTo(id, message{"t": "coop", "ev": "floor", "n": f + 1, "label": coopFloorLabel(f), "name": coopFloorSpec[f].name, "obj": coopFloorSpec[f].obj, "story": coopFloorSpec[f].story})
 		w.sendTo(id, w.puzzleMsg())
 	}
 	return pl

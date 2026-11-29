@@ -369,6 +369,36 @@ export class PropsView {
     return view
   }
 
+  /** Убрать все меши из сцены (пересборка под другой режим): все пропсы
+   *  создаются с именем prop.<id>… — снос по префиксу надёжнее перечисления
+   *  карт состояния; материалы общие, их не трогаем. */
+  dispose(): void {
+    for (const m of [...this.scene.meshes]) {
+      if (m.name.startsWith('prop.')) m.dispose()
+    }
+    this.terminals.clear()
+    this.radios.clear()
+    this.switches.clear()
+    this.safes.clear()
+    this.lifts.clear()
+    this.liftBtns.clear()
+    this.codeDoors.clear()
+    this.cables.clear()
+    this.cameras.clear()
+    this.gases.clear()
+    this.fires.clear()
+    this.valves.clear()
+    this.empDevs.clear()
+    this.coopParts.clear()
+    this.bridges.clear()
+    this.relayLeds.clear()
+    this.coopInfo.clear()
+    this.liftBtnOf.clear()
+    this.physafeParts = []
+    this.physafePos = null
+    this.miniCache = []
+  }
+
   /** Контекст владения для LED камер (main.ts знает myId и ростер). */
   setOwnerState(state: ((owner: number) => 'own' | 'foe') | null): void {
     this.ownerState = state
