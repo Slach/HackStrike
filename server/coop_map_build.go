@@ -99,23 +99,28 @@ func buildCoopFloor(cols *[]collider, props *[]mapProp, floors *[]coopFloorInfo,
 		switch spec.link {
 		case "stairs":
 			// прямой марш: 10 ступеней 0.5 м (шаг этажа 5 м); проём — над ВСЕМ
-			// маршем: под плитой у кромки проёма игрок застревал (e2e, тест)
+			// маршем: под плитой у кромки проёма игрок застревал (e2e, тест).
+			// Марш — у ЗАПАДНОЙ стены тамбура (ревью владельца: «если у нас
+			// спуск, зачем этажи ведут наверх?»): по центру марш вставал
+			// лицом к спустившемуся, и дальше шли в обход; теперь от двери до
+			// зала прямой коридор 6 м, лестница сбоку, верхняя ступень —
+			// вровень с полом у самой двери.
 			for k := 0; k < 10; k++ {
 				z0 := 43.0 - float64(k)
 				if !south {
 					z0 = 7.0 + float64(k)
 				}
 				*cols = append(*cols, collider{
-					Min:  [3]float64{24, fy - 4 + 0.5*float64(k), z0},
-					Max:  [3]float64{27, fy - 4 + 0.5*float64(k+1), z0 + 1},
+					Min:  [3]float64{21, fy - 4 + 0.5*float64(k), z0},
+					Max:  [3]float64{24, fy - 4 + 0.5*float64(k+1), z0 + 1},
 					Kind: "stair",
 				})
-				g.pit[8][int(z0/coopCell)] = true // боты и кабели — не по лестнице
+				g.pit[7][int(z0/coopCell)] = true // боты и кабели — не по лестнице
 			}
 			if south {
-				holes = append(holes, coopRect{24, 34, 27, 44})
+				holes = append(holes, coopRect{21, 34, 24, 44})
 			} else {
-				holes = append(holes, coopRect{24, 7, 27, 17})
+				holes = append(holes, coopRect{21, 7, 24, 17})
 			}
 		case "lift":
 			liftZ, liftCz, hole := 40.5, 13, coopRect{24, 39, 27, 42}
@@ -181,9 +186,9 @@ func buildCoopFloor(cols *[]collider, props *[]mapProp, floors *[]coopFloorInfo,
 	// кабелей эти клетки закрыты (игрок поднимается обратно по маршу)
 	if f > 0 && coopFloorSpec[f-1].link == "stairs" {
 		if (f-1)%2 == 0 {
-			g.pit[8][13], g.pit[8][14] = true, true
+			g.pit[7][13], g.pit[7][14] = true, true
 		} else {
-			g.pit[8][2], g.pit[8][3] = true, true
+			g.pit[7][2], g.pit[7][3] = true, true
 		}
 	}
 
@@ -195,7 +200,7 @@ func buildCoopFloor(cols *[]collider, props *[]mapProp, floors *[]coopFloorInfo,
 		termZ, termCz, arrival = 6.5, 1, coopCellIdx{8, 5}
 	}
 	termCell := coopCellIdx{7, termCz}
-	prop(mapProp{Kind: "terminal", ID: "t" + id, Pos: [3]float64{22.5, top, termZ}})
+	prop(mapProp{Kind: "terminal", ID: "t" + id, Pos: [3]float64{28.5, top, termZ}}) // у восточной стены: запад занят лестницей этажом выше
 	used := map[coopCellIdx]bool{arrival: true, termCell: true}
 
 	// ловушки (§18.5): газ — перед дверью шлюза (обязательный проход),
