@@ -820,6 +820,12 @@ func (w *world) physafeScore(pl *player) float64 {
 		return math.Inf(-1)
 	}
 	dp := w.physafe.pos.sub(pl.pos)
+	// Вертикальный гейт как у джек-цели (±2.6 м): без него space берёт сейф
+	// сквозь перекрытие — игрок на Э1 под сейфом (Э2, y=8) имеет
+	// горизонтальную дистанцию ~0 (плейтест 2026-11-29).
+	if math.Abs(dp[1]) > 2.6 {
+		return math.Inf(-1)
+	}
 	dp[1] = 0
 	dist := dp.length()
 	if dist > physafeTakeRadius {
@@ -946,7 +952,7 @@ func (w *world) interactTick(pl *player) {
 	}
 	// плейтест «надо на space реагировать — подойди ближе»: стоя у сейфа
 	// вне радиуса взятия (но рядом), молчание выглядит как сломанная кнопка
-	if w.physafePresent && w.physafe.carrier == 0 && !pl.carry {
+	if w.physafePresent && w.physafe.carrier == 0 && !pl.carry && math.Abs(w.physafe.pos[1]-pl.pos[1]) <= 2.6 {
 		dp := w.physafe.pos.sub(pl.pos)
 		dp[1] = 0
 		if dp.length() <= physafeFeedbackRadius {
@@ -3489,8 +3495,9 @@ func (w *world) physafeTick(dt float64) {
 		// вскрытие на месте: вскрывающий стоит у сейфа (урон прерывает —
 		// см. damage/envDamage)
 		dp := w.physafe.pos.sub(pl.pos)
-		dp[1] = 0
-		if dp.length() > physafeTakeRadius+1 {
+		dh := dp
+		dh[1] = 0
+		if math.Abs(dp[1]) > 2.6 || dh.length() > physafeTakeRadius+1 {
 			w.cancelSafeChannel()
 			return
 		}
@@ -3662,6 +3669,10 @@ func (w *world) enterPhysafe(pl *player, msg message) {
 		return
 	}
 	dp := w.physafe.pos.sub(pl.pos)
+	if math.Abs(dp[1]) > 2.6 {
+		w.dataDenied(pl, "too_far", "enter", "")
+		return
+	}
 	dp[1] = 0
 	if dp.length() > physafeTakeRadius+0.7 {
 		w.dataDenied(pl, "too_far", "enter", "")
