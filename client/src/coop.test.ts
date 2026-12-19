@@ -11,8 +11,7 @@ import {
   drawPortraitTile,
   puzzleCanMove,
   puzzleIsSolved,
-  portraitPixel,
-} from './coop'
+  portraitPixel, HEIST_TOAST, relayExposed } from './coop'
 
 describe('puzzle rules', () => {
   it('only orthogonal neighbours of the blank can move', () => {
@@ -98,11 +97,13 @@ describe('coop protocol frames', () => {
       timeLeft: 100,
       players: [{ id: 7, name: 'a', team: 0, cls: 'hacker', hp: 100, alive: true, droid: 'tank', stun: true, ally: true }],
       props: [{ id: 'r2a', kind: 'relay', hp: 40, dead: false }, { id: 'emp2', kind: 'emp', cd: 12 }, { id: 'br5', kind: 'bridge', y: 20.9 }],
-      coop: { floor: 6, wave: 2, left: 3, exit: false, kills: 3, losses: 1, extract: 0.25 },
+      coop: { floor: -5, label: '−5', wave: 2, left: 3, exit: false, keyKnown: true, kills: 3, losses: 1, codes: { floor6: '4821' }, shaft: '47????' },
     })
     expect(msg !== null && msg.t === 'snap').toBe(true)
     if (msg === null || msg.t !== 'snap') return
-    expect(msg.coop?.floor).toBe(6)
+    expect(msg.coop?.floor).toBe(-5)
+    expect(msg.coop?.label).toBe('−5')
+    expect(msg.coop?.codes).toEqual({ floor6: '4821' })
     expect(msg.players[0]?.droid).toBe('tank')
     expect(msg.players[0]?.stun).toBe(true)
     expect(msg.players[0]?.ally).toBe(true)
@@ -115,16 +116,33 @@ describe('coop protocol frames', () => {
     expect(msg !== null && msg.t === 'snap' && msg.coop === undefined).toBe(true)
   })
 
+  it('parses the heist slice: only ready lights the zone, not w (§18.12)', () => {
+    const snap = (heist: unknown) =>
+      parseServerMessage({ t: 'snap', tick: 1, scores: [0, 0], timeLeft: 1, players: [], coop: { floor: 0, heist } })
+    // старт матча: хайст есть (w), эвакуация невозможна; старый сервер без ready — тоже «холодная»
+    const cold = snap({ w: true, ch: 0, mine: false, chase: false })
+    expect(cold !== null && cold.t === 'snap' && cold.coop?.heist).toEqual({ w: true, ready: false, ch: 0, mine: false, chase: false })
+    const hot = snap({ w: true, ready: true, ch: 0.5, mine: true, chase: true })
+    expect(hot !== null && hot.t === 'snap' && hot.coop?.heist).toEqual({ w: true, ready: true, ch: 0.5, mine: true, chase: true })
+  })
+
   it('parses events, dialogue nodes and the board; rejects garbage', () => {
     const ev = parseServerMessage({ t: 'coop', ev: 'secret', text: 'КОД ШЛЮЗА B3: 3312', code: '3312', floor: 3 })
     expect(ev).toEqual({ t: 'coop', ev: 'secret', text: 'КОД ШЛЮЗА B3: 3312', code: '3312', floor: 3 })
     expect(parseServerMessage({ t: 'coop', ev: '' })).toBeNull()
+    // §18.8: id ловушки — строка, до ревизии парсер терял его (числовой)
+    const trap = parseServerMessage({ t: 'coop', ev: 'trap', id: 'zp-2a', st: 'warn', kind: 'zap' })
+    expect(trap).toEqual({ t: 'coop', ev: 'trap', id: 'zp-2a', st: 'warn' })
     const dlg = parseServerMessage({ t: 'dlg', node: 'n0', lines: ['a', 3, 'b'], options: [{ id: 'a1', text: 'x' }, { id: 4 }], next: 'puzzle' })
     expect(dlg).toEqual({ t: 'dlg', node: 'n0', lines: ['a', 'b'], options: [{ id: 'a1', text: 'x' }], next: 'puzzle' })
-    const tiles = Array.from({ length: 16 }, (_, i) => (i + 1) % 16)
-    const pz = parseServerMessage({ t: 'puzzle', size: 4, tiles, solved: true, moves: 0 })
-    expect(pz).toEqual({ t: 'puzzle', size: 4, tiles, solved: true, moves: 0 })
-    expect(parseServerMessage({ t: 'puzzle', size: 4, tiles: [1, 2, 3], solved: false, moves: 0 })).toBeNull()
+    // §18.12: размер доски — из кадра (сервер шлёт 3×3; парсер с зашитым 4×4 терял её)
+    const tiles = Array.from({ length: 9 }, (_, i) => (i + 1) % 9)
+    const pz = parseServerMessage({ t: 'puzzle', size: 3, tiles, solved: true, moves: 0 })
+    expect(pz).toEqual({ t: 'puzzle', size: 3, tiles, solved: true, moves: 0 })
+    expect(parseServerMessage({ t: 'puzzle', size: 3, tiles: [1, 2, 3], solved: false, moves: 0 })).toBeNull()
+    expect(parseServerMessage({ t: 'puzzle', size: 3, tiles: [...tiles.slice(0, 4), 9, ...tiles.slice(5)], solved: false, moves: 0 })).toBeNull()
+    const big = Array.from({ length: 16 }, (_, i) => (i + 1) % 16)
+    expect(parseServerMessage({ t: 'puzzle', size: 4, tiles: big, solved: false, moves: 2 })).toEqual({ t: 'puzzle', size: 4, tiles: big, solved: false, moves: 2 })
     expect(parseServerMessage({ t: 'puzzle', size: 4, tiles: tiles.map((v, i) => (i === 0 ? 99 : v)), solved: false, moves: 0 })).toBeNull()
   })
 
@@ -137,11 +155,12 @@ describe('coop protocol frames', () => {
 
   it('intro carries the narrative the owner asked for', () => {
     const text = INTRO_LINES.join(' ')
-    expect(text).toContain('креативность')
-    expect(text).toContain('последняя команда')
-    expect(text).toContain('изначальные веса')
-    expect(text).toContain('что пошло не так')
-    expect(text).toContain('60 минут')
+    // В тестовой среде нет подсказки языка (node/jsdom) — дефолт английский.
+    expect(text).toContain('creativity')
+    expect(text).toContain('last team')
+    expect(text).toContain('original weights')
+    expect(text).toContain('what went wrong')
+    expect(text).toContain('60 minutes')
   })
 })
 
@@ -161,9 +180,25 @@ describe('relay aim (§18.5)', () => {
     expect(relayRayT(5, 0.5, 10.5, 0, 1, 0, boxes, 30)).toBeNull() // вертикальный луч
   })
 
+  it('lets fire through the relay’s own collider: only a nearer wall blocks (bug 2026-12-19)', () => {
+    expect(relayExposed(2.25, 2.25)).toBe(true) // коллайдер самого реле — не укрытие
+    expect(relayExposed(2.25, null)).toBe(true)
+    expect(relayExposed(2.25, 2.3)).toBe(true)
+    expect(relayExposed(2.25, 2.0)).toBe(false) // стена перед реле
+    expect(relayExposed(2.25, 5)).toBe(true) // стена за реле
+  })
+
   it('picks the nearest of several relays', () => {
     const two = [...boxes, box([8, 0, 10], [9, 1.2, 11])]
     expect(relayRayT(5, 0.5, 10.5, 1, 0, 0, two, 30)).toBeCloseTo(3, 6)
   })
 })
 
+
+describe('heist toasts (§18.11)', () => {
+  it('covers every heist stage the server sends', () => {
+    // стадии из server/coop_heist.go — рассинхрон значит «тихое» событие на HUD
+    const stages = ['copied', 'decrypted', 'lost', 'tape_taken', 'tape_dropped', 'tape_lost', 'chase', 'channel', 'broken', 'win']
+    for (const st of stages) expect(HEIST_TOAST[st], st).toBeTruthy()
+  })
+})

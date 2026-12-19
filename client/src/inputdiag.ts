@@ -35,6 +35,7 @@
 // вытащит /api/diagdump». setDiagSender подключает transport из main.ts.
 
 import type { ClientMessage } from './net'
+import { t as tr } from './i18n'
 
 const held = new Set<string>()
 const downAt = new Map<string, number>()
@@ -171,10 +172,10 @@ function tick(t: number): void {
   }
   if (panel !== null) {
     const now = performance.now()
-    const age = (last: number): string => (last === 0 ? 'нет' : `${Math.round(now - last)} мс`)
+    const age = (last: number): string => (last === 0 ? tr('diag.none') : tr('diag.ms', { n: Math.round(now - last) }))
     panel.textContent =
-      `keys ~${keyRate}/с  held[${[...held].join(',')}]  last ${age(keys.lastAt)}  (макс.пауза ${Math.round(keys.maxGapMs)})\n` +
-      `mm   ~${mmRate}/с px ${mmPxRate}  last ${age(mm.lastAt)}  (макс.пауза ${Math.round(mm.maxGapMs)})  ghost×${ghost}\n` +
+      tr('diag.keys', { rate: keyRate, held: [...held].join(','), age: age(keys.lastAt), gap: Math.round(keys.maxGapMs) }) + '\n' +
+      tr('diag.mm', { rate: mmRate, px: mmPxRate, age: age(mm.lastAt), gap: Math.round(mm.maxGapMs), ghost }) + '\n' +
       `lock lost=${lock.lost} gained=${lock.gained} err=${lock.err}  last ${age(lock.lastAt)}\n` +
       `${fps} fps · ${navigator.userAgent.slice(0, 44)}`
   }

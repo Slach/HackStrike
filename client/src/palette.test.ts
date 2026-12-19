@@ -15,7 +15,7 @@ function mkDev(id: string, kind: string, owner: number | null, extra = {}) {
 
 interface World {
   deckData?: { n: string; mb: number; enc: boolean }[]
-  srv1Data?: { n: string; mb: number; enc: boolean }[]
+  doorkeyData?: { n: string; mb: number; enc: boolean }[]
 }
 
 function harness(host = 't1', world: World = {}) {
@@ -41,11 +41,11 @@ function harness(host = 't1', world: World = {}) {
       mkDev('t1', 'terminal', null),
       mkDev('s1', 'switch', null),
       mkDev('cam2', 'camera', ME, { vulned: true }),
-      mkDev('srv1', 'srv', ME, {
+      mkDev('doorkey', 'srv', ME, {
         mem: 512,
-        memFree: 512 - (world.srv1Data?.[0]?.mb ?? 0),
+        memFree: 512 - (world.doorkeyData?.[0]?.mb ?? 0),
         vulned: true,
-        data: world.srv1Data,
+        data: world.doorkeyData,
       }),
     ],
   })
@@ -109,7 +109,8 @@ describe('палитра: терминальный токен точен → Ent
     cur = h.hv
     openPalette(h.hv)
     type('vulnscan cam2 ')
-    expect(listText()).toContain('ГОТОВА')
+    // Тестовая среда без подсказки языка → дефолт английский (hv.cmdReady).
+    expect(listText()).toContain('COMMAND READY')
     pressEnter()
     expect(h.runs()).toContainEqual({ t: 'run', prog: 'vulnscan', dev: 'cam2' })
   })
@@ -134,27 +135,27 @@ describe('палитра: терминальный токен точен → Ent
     expect(inputVal()).toBe('cam2 ')
   })
 
-  it('reverse-форма с полным приёмником «dk cp deck» (jack srv1) → run cp без deck-loop', () => {
-    const h = harness('srv1', { srv1Data: [{ n: 'dk', mb: 60, enc: true }] })
+  it('reverse-форма с полным приёмником «dk cp deck» (jack doorkey) → run cp без deck-loop', () => {
+    const h = harness('doorkey', { doorkeyData: [{ n: 'dk', mb: 60, enc: true }] })
     cur = h.hv
-    // таб srv1 активен (иначе dataCtxHost = t1, а dk лежит на srv1): T → srv1 → Enter
+    // таб doorkey активен (иначе dataCtxHost = t1, а dk лежит на doorkey): T → doorkey → Enter
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyT', key: 't' }))
-    type('srv1')
+    type('doorkey')
     pressEnter()
     openPalette(h.hv)
     type('dk cp deck')
     pressEnter()
-    expect(h.runs()).toContainEqual({ t: 'run', prog: 'cp', dev: 'srv1', dst: 'deck', data: 'dk' })
+    expect(h.runs()).toContainEqual({ t: 'run', prog: 'cp', dev: 'doorkey', dst: 'deck', data: 'dk' })
     expect(h.hv.isPaletteOpen).toBe(false)
   })
 
-  it('forward «cp dk srv1» (dk на деке) → run cp deck→srv1', () => {
+  it('forward «cp dk doorkey» (dk на деке) → run cp deck→doorkey', () => {
     const h = harness('t1', { deckData: [{ n: 'dk', mb: 60, enc: true }] })
     cur = h.hv
     openPalette(h.hv)
-    type('cp dk srv1')
+    type('cp dk doorkey')
     pressEnter()
-    expect(h.runs()).toContainEqual({ t: 'run', prog: 'cp', dev: 'deck', dst: 'srv1', data: 'dk' })
+    expect(h.runs()).toContainEqual({ t: 'run', prog: 'cp', dev: 'deck', dst: 'doorkey', data: 'dk' })
     expect(h.hv.isPaletteOpen).toBe(false)
   })
 
@@ -168,13 +169,13 @@ describe('палитра: терминальный токен точен → Ent
     expect(h.hv.isPaletteOpen).toBe(false)
   })
 
-  it('«decrypt dk@srv1» → run decrypt на хосте данных (§16.4)', () => {
-    const h = harness('t1', { srv1Data: [{ n: 'dk', mb: 60, enc: true }] })
+  it('«decrypt dk@doorkey» → run decrypt на хосте данных (§16.4)', () => {
+    const h = harness('t1', { doorkeyData: [{ n: 'dk', mb: 60, enc: true }] })
     cur = h.hv
     openPalette(h.hv)
-    type('decrypt dk@srv1')
+    type('decrypt dk@doorkey')
     pressEnter()
-    expect(h.runs()).toContainEqual({ t: 'run', prog: 'decrypt', dev: 'srv1', data: 'dk' })
+    expect(h.runs()).toContainEqual({ t: 'run', prog: 'decrypt', dev: 'doorkey', data: 'dk' })
     expect(h.hv.isPaletteOpen).toBe(false)
   })
 
@@ -182,9 +183,9 @@ describe('палитра: терминальный токен точен → Ent
     const h = harness('t1', { deckData: [{ n: 'dk', mb: 60, enc: true }] })
     cur = h.hv
     openPalette(h.hv)
-    type('data cp dk srv1')
+    type('data cp dk doorkey')
     pressEnter()
-    expect(h.runs()).toContainEqual({ t: 'run', prog: 'cp', dev: 'deck', dst: 'srv1', data: 'dk' })
+    expect(h.runs()).toContainEqual({ t: 'run', prog: 'cp', dev: 'deck', dst: 'doorkey', data: 'dk' })
   })
 
   it('неполный «vulnscan» без цели: не шлёт, подсказывает цель', () => {

@@ -2,6 +2,7 @@
 // authority; these only pace client-side auto-fire intents and paint cards.
 
 import type { Cls } from './net'
+import { t } from './i18n'
 
 export interface ClassDef {
   key: Cls
@@ -18,47 +19,47 @@ export interface ClassDef {
 export const CLASSES: readonly ClassDef[] = [
   {
     key: 'sniper',
-    label: 'СНАЙПЕР',
-    weapon: 'BOLT-ВИНТОВКА',
+    label: t('cls.sniper.label'),
+    weapon: t('cls.sniper.weapon'),
     hp: 100,
     speed: 5.5,
     damage: 150,
-    rate: '1 / 1.2с',
+    rate: t('cls.sniper.rate'),
     fireInterval: 1.2,
-    note: 'авто-зум ×1.5, ваншот кроме heavy',
+    note: t('cls.sniper.note'),
   },
   {
     key: 'assault',
-    label: 'АВТОМАТЧИК',
-    weapon: 'AR // АВТОМАТ',
+    label: t('cls.assault.label'),
+    weapon: t('cls.assault.weapon'),
     hp: 125,
     speed: 6.5,
     damage: 10,
-    rate: '8 / с',
+    rate: t('cls.assault.rate'),
     fireInterval: 0.125,
-    note: 'самый быстрый',
+    note: t('cls.assault.note'),
   },
   {
     key: 'heavy',
-    label: 'HEAVYGUN',
-    weapon: 'MINIGUN',
+    label: t('cls.heavy.label'),
+    weapon: t('cls.heavy.weapon'),
     hp: 200,
     speed: 4.5,
     damage: 7,
-    rate: '12 / с',
+    rate: t('cls.heavy.rate'),
     fireInterval: 0.083,
-    note: 'спин-ап 0.5с',
+    note: t('cls.heavy.note'),
   },
   {
     key: 'hacker',
-    label: 'ХАКЕР',
-    weapon: 'ПИСТОЛЕТ',
+    label: t('cls.hacker.label'),
+    weapon: t('cls.hacker.weapon'),
     hp: 100,
     speed: 6.0,
     damage: 18,
-    rate: '3 / с',
+    rate: t('cls.hacker.rate'),
     fireInterval: 0.33,
-    note: 'кибердека: взлом сети и устройств',
+    note: t('cls.hacker.note'),
   },
 ]
 

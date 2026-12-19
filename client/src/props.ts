@@ -18,6 +18,8 @@ import type { Scene } from '@babylonjs/core/scene'
 import type { GameMap } from './map'
 import type { MiniProp } from './minimap'
 import type { CyberKind, PropKind, SnapProp } from './net'
+import { TrapViews, type TrapProp } from './traps'
+import { t, type MsgKey } from './i18n'
 
 const TERMINAL_RANGE = 2 // м, GDD §12.1
 const DEFAULT_RADIO_RANGE = 8
@@ -28,6 +30,9 @@ const GAS_TELEGRAPH_S = 1.5 // ГДД §14.2: жёлтое мигание кар
 // Цвета газа по состояниям (ГДД §14.2): тусклый объём, жёлтый телеграф, активный газ.
 const GAS_FILL_IDLE = new Color3(55 / 255, 1, 155 / 255) // rgba(55,255,155) — закрытый клапан
 const GAS_FILL_ACTIVE = new Color3(120 / 255, 1, 80 / 255) // rgba(120,255,80) — газ идёт
+// §18.11: зона эвакуации — зелёная, с весами на руках — тёплая
+const EXTRACT_COLOR = new Color3(0.55, 1.0, 0.8)
+const EXTRACT_HOT = new Color3(1.0, 0.82, 0.45)
 const GAS_FRAME_IDLE = new Color3(55 / 255, 1, 155 / 255)
 const GAS_FRAME_TELEGRAPH = new Color3(1, 210 / 255, 55 / 255) // #ffd237 — палитровая жёлтая
 const GAS_FRAME_ACTIVE = new Color3(125 / 255, 1, 80 / 255) // #7dff50
@@ -56,14 +61,25 @@ export interface MapProp {
   pitch: number
   /** liftbtn (ГДД §18.2, кооп): кнопка стоит на платформе лифта и едет с ней. */
   onPlatform: boolean
+  /** turret (§18.11): обесточена — стреляет только за хозяина-игрока (после trojan). */
+  sleep: boolean
   /** sign (§18.2): надпись на панели («Firebird.ai», «СПУСК −N»), пусто — без текста. */
   text: string
+  /** door (§18.6): длина кода замка — пад строит столько разрядов (арена — 4). */
+  codeLen: number
+  /** Ловушки (§18.8): style — вариант («steam», «zap», «auto»). */
+  style: string
 }
 
 const PROP_KINDS: readonly PropKind[] = ['terminal', 'radio', 'switch', 'door', 'camera', 'cable', 'gas', 'fire', 'valve', 'srv', 'keypad', 'safe', 'physafe', 'lift', 'liftbtn', 'emp', 'relay', 'bridge', 'pit', 'droidport', 'archive', 'core',
   // улица-подъезд (§18.2): вывеска/таблички, рамка-сканер, фонари, машины,
   // контейнеры, разметка — декор с коллайдерами на сервере
-  'sign', 'arch', 'lamp', 'car', 'crate', 'stripe']
+  'sign', 'arch', 'lamp', 'car', 'crate', 'stripe',
+  // записка (§18.6): физический источник кода — тумба с светящимся планшетом;
+  // рубильник (§18.4): сетевой выключатель питания шахты лифта
+  'note', 'breaker', 'crusher', 'trapdoor', 'compactor', 'mine', 'turret', 'zap', 'laser', 'emptrap', 'flood', 'drain',
+  // финал (§18.11): кассета с копией весов и зона эвакуации на улице
+  'tape', 'extract']
 
 function tuple3(v: unknown): [number, number, number] | null {
   if (!Array.isArray(v) || v.length !== 3) return null
@@ -97,7 +113,10 @@ function parseMapProps(raw: readonly unknown[]): MapProp[] {
       yaw: typeof r.yaw === 'number' && Number.isFinite(r.yaw) ? r.yaw : 0,
       pitch: typeof r.pitch === 'number' && Number.isFinite(r.pitch) ? r.pitch : 0,
       onPlatform: r.onPlatform === true,
+      sleep: r.sleep === true,
       text: typeof r.text === 'string' ? r.text : '',
+      style: typeof r.style === 'string' ? r.style : '',
+      codeLen: typeof r.codeLen === 'number' && Number.isInteger(r.codeLen) && r.codeLen >= 1 && r.codeLen <= 8 ? r.codeLen : 4,
       points: Array.isArray(r.points)
         ? r.points.flatMap((p): [number, number, number][] => {
             const t = tuple3(p)
@@ -241,6 +260,10 @@ export class PropsView {
   /** §16.7: двери с код-замком и клавиатуры (space у клавиатуры → пад). */
   private readonly lockedDoors = new Set<string>()
   private readonly codeDoors = new Map<string, SimpleProp & { door: string }>()
+  /** Рубильники питания (§18.4): рычаг и лампа красятся по open из снапа. */
+  private readonly breakers = new Map<string, { id: string; x: number; y: number; z: number; open: boolean; lever: Mesh; led: Mesh }>()
+  /** door id → длина кода (codeLen из карты, §18.6). */
+  private readonly codeLen = new Map<string, number>()
   private readonly cables = new Map<string, CableView>()
   private readonly cameras = new Map<string, CameraView>()
   /** §13.7 REC: setViewing от main (fullscreen/панели), фаза мигания, часы. */
@@ -252,11 +275,18 @@ export class PropsView {
   private readonly valves = new Map<string, ValveView>()
   private readonly mats: Record<string, StandardMaterial>
   private miniCache: MiniProp[] = []
+  /** Ловушки коопа (§18.8): корпуса и телеграфы. */
+  trapViews: TrapViews | null = null
+  private extractFrame: LinesMesh | null = null
+  private extractBeacons: StandardMaterial | null = null
+  private readonly trapProps = new Map<string, TrapProp>()
   /** Кооп (ГДД §18): ЭМИ-излучатели — сетевые устройства; прочие объекты
    *  режима — меши по id + карточка для тултипа; реле гаснет при
    *  уничтожении, мост едет по snap-позиции (как лифт). */
   private readonly empDevs = new Map<string, SimpleProp>()
   private readonly coopParts = new Map<string, Mesh[]>()
+  /** §18.11: зона эвакуации — линии и маяки (см. buildExtract). */
+  private readonly tapeLeds = new Map<string, Mesh>() // §18.11: индикатор кассеты (горит у носителя)
   private readonly coopInfo = new Map<string, { kind: PropKind; label: string; pos: [number, number, number]; size: [number, number, number] }>()
   private readonly relayLeds = new Map<string, Mesh>()
   private bridges = new Map<string, { parts: Mesh[]; x: number; z: number; curY: number; targetY: number }>()
@@ -298,6 +328,7 @@ export class PropsView {
       // янтарный архив, пурпур ЭМИ и обгоревший корпус разбитого реле.
       coopRed: glow('coopRed', [0.9, 0.12, 0.2]),
       coopAmber: glow('coopAmber', [0.95, 0.6, 0.1]),
+      coopGreen: glow('coopGreen', [0.2, 0.95, 0.5]), // §18.11: рамка зоны эвакуации
       coopViolet: glow('coopViolet', [0.8, 0.2, 0.9]),
       coopDark: mk('coopDark', [0.02, 0.02, 0.02], [0.004, 0.004, 0.004]),
     }
@@ -340,6 +371,7 @@ export class PropsView {
           break
         case 'door':
           view.buildDoor(prop.id, prop.pos, prop.axis, prop.size, prop.locked)
+          view.codeLen.set(prop.id, prop.codeLen) // §18.6: шлюзы — 4 цифры, шахта лифта — 6
           break
         case 'cable':
           view.buildCable(prop.id, prop.points)
@@ -365,8 +397,40 @@ export class PropsView {
         case 'droidport':
         case 'archive':
         case 'core':
+        case 'note':
+        case 'tape': // §18.11: кассета — стартует на месте, ездит по снапу
           view.buildCoop(prop.id, prop.kind, prop.pos, prop.size)
           break
+        case 'extract':
+          view.buildExtract(prop.id, prop.pos, prop.size)
+          break
+        case 'breaker':
+          view.buildBreaker(prop.id, prop.pos)
+          break
+        case 'crusher':
+        case 'trapdoor':
+        case 'compactor':
+        case 'mine':
+        case 'turret':
+        case 'zap':
+        case 'laser':
+        case 'emptrap':
+        case 'flood': {
+          // ловушка (§18.8): корпус строит TrapViews, метки — здесь
+          const tp: TrapProp = { id: prop.id, kind: prop.kind as TrapProp['kind'], pos: prop.pos, size: prop.size, yaw: prop.yaw, axis: prop.axis, style: prop.style }
+          view.trapProps.set(prop.id, tp)
+          const labelKeys: Record<string, MsgKey> = {
+            crusher: 'prop.trap.crusher', trapdoor: 'prop.trap.trapdoor', compactor: 'prop.trap.compactor', mine: 'prop.trap.mine',
+            turret: 'prop.trap.turret', zap: 'prop.trap.zap', laser: 'prop.trap.laser', emptrap: 'prop.trap.emptrap', flood: 'prop.trap.flood',
+          }
+          // обесточенная турель (sleep) — ресурс хакера: trojan, и она прикрывает от дроидов
+          const labelKey = labelKeys[prop.kind]
+          const label = prop.kind === 'turret' && prop.sleep
+            ? t('prop.turretSleep')
+            : labelKey !== undefined ? t(labelKey) : prop.kind.toUpperCase()
+          view.coopInfo.set(prop.id, { kind: prop.kind as PropKind, label, pos: prop.pos, size: prop.size })
+          break
+        }
         case 'sign':
         case 'arch':
         case 'lamp':
@@ -376,6 +440,10 @@ export class PropsView {
           view.buildStreet(prop.id, prop.kind, prop.pos, prop.size, prop.text)
           break
       }
+    }
+    if (view.trapProps.size > 0) {
+      view.trapViews = new TrapViews(scene, (y) => y)
+      for (const tp of view.trapProps.values()) view.trapViews.build(tp)
     }
     view.walls = map.colliders
       .filter((c) => c.kind === 'wall')
@@ -398,6 +466,8 @@ export class PropsView {
     this.lifts.clear()
     this.liftBtns.clear()
     this.codeDoors.clear()
+    this.codeLen.clear()
+    this.breakers.clear()
     this.cables.clear()
     this.cameras.clear()
     this.gases.clear()
@@ -405,6 +475,7 @@ export class PropsView {
     this.valves.clear()
     this.empDevs.clear()
     this.coopParts.clear()
+    this.tapeLeds.clear()
     this.bridges.clear()
     this.relayLeds.clear()
     this.coopInfo.clear()
@@ -412,6 +483,11 @@ export class PropsView {
     this.physafeParts = []
     this.physafePos = null
     this.miniCache = []
+    this.trapViews?.dispose()
+    this.trapViews = null
+    this.extractFrame = null
+    this.extractBeacons = null
+    this.trapProps.clear()
   }
 
   /** Контекст владения для LED камер (main.ts знает myId и ростер). */
@@ -435,7 +511,7 @@ export class PropsView {
     }
     this.empDevs.set(id, { id, x: pos[0], y: pos[1], z: pos[2], radius: 0 })
     this.coopParts.set(id, parts)
-    this.coopInfo.set(id, { kind: 'emp', label: 'ЭМИ-ИЗЛУЧАТЕЛЬ', pos: [pos[0], pos[1], pos[2]], size: [1.0, 3.4, 0.8] })
+    this.coopInfo.set(id, { kind: 'emp', label: t('prop.emp'), pos: [pos[0], pos[1], pos[2]], size: [1.0, 3.4, 0.8] })
   }
 
   /** Кооп §18.2: лифт «Firebird.ai» — платформа с янтарным кантом; cap —
@@ -486,37 +562,131 @@ export class PropsView {
     if (kind === 'relay') {
       box('body', 0.7, 1.2, 0.5, pos[1], this.mats.body)
       this.relayLeds.set(id, box('led', 0.16, 0.16, 0.08, pos[1] + 0.36, this.mats.coopRed, 0, 0.28))
-      label = 'РЕЛЕ ЛОВУШКИ — РАССТРЕЛЯТЬ'
+      // ревью владельца 2026-12-19 «что это вообще значит?»: реле бывает и
+      // дверное (east-вход, решётки спуска) — называем оба эффекта
+      label = t('prop.relay')
     } else if (kind === 'bridge') {
       box('deck', size[0], size[1], size[2], pos[1] - size[1] / 2, this.mats.body)
       box('edge', size[0] + 0.04, 0.08, size[2] + 0.04, pos[1] - 0.04, this.mats.cable)
       this.bridges.set(id, { parts, x: pos[0], z: pos[2], curY: pos[1], targetY: pos[1] })
-      label = 'МОСТ'
+      label = t('prop.bridge')
       ext = [size[0], size[1], size[2]]
     } else if (kind === 'pit') {
       box('floor', size[0] - 0.2, 0.06, size[2] - 0.2, pos[1] - size[1] / 2 + 0.03, this.mats.coopRed)
-      label = 'БЕЗДНА — СБРОС'
+      label = t('prop.abyss')
       ext = [size[0], 0.2, size[2]]
     } else if (kind === 'droidport') {
       box('l', 0.3, 2.8, 0.3, pos[1] + 1.4, this.mats.body, -1.1, 0)
       box('r', 0.3, 2.8, 0.3, pos[1] + 1.4, this.mats.body, 1.1, 0)
       box('top', 2.5, 0.3, 0.3, pos[1] + 2.95, this.mats.coopRed)
-      label = 'ПОРТ ДРОИДОВ'
+      label = t('prop.droidPort')
       ext = [2.5, 3.1, 0.4]
     } else if (kind === 'archive') {
       box('body', 0.55, 1.05, 0.42, pos[1] + 0.525, this.mats.body)
       box('screen', 0.4, 0.3, 0.04, pos[1] + 0.85, this.mats.coopAmber, 0, 0.2)
-      label = 'АРХИВНАЯ КОПИЯ №7 — [ДЕЙСТВИЕ] ГОВОРИТЬ'
+      label = t('prop.archive')
       ext = [0.55, 1.05, 0.42]
     } else if (kind === 'core') {
       box('body', 1.4, 3.6, 1.4, pos[1] + 1.8, this.mats.body)
       box('ring', 1.5, 0.18, 1.5, pos[1] + 2.4, this.mats.coopRed)
       box('ring2', 1.5, 0.18, 1.5, pos[1] + 1.0, this.mats.coopRed)
-      label = 'ЯДРО — СТОЙТЕ РЯДОМ 60 С: ИЗВЛЕЧЕНИЕ ВЕСОВ'
+      label = t('prop.core')
       ext = [1.4, 3.6, 1.4]
+    } else if (kind === 'note') {
+      // записка (§18.6): тумба с планшетом; [ДЕЙСТВИЕ] — команда получает код
+      box('stand', 0.5, 1.0, 0.4, pos[1] + 0.5, this.mats.body)
+      box('pad', 0.46, 0.06, 0.34, pos[1] + 1.03, this.mats.coopAmber)
+      label = t('prop.note')
+      ext = [0.5, 1.1, 0.4]
+    } else if (kind === 'tape') {
+      // §18.11: кассета с резервной копией весов — физический предмет
+      box('case', 0.6, 0.5, 0.5, pos[1] + 0.25, this.mats.body)
+      box('win', 0.4, 0.06, 0.06, pos[1] + 0.3, this.mats.cable, 0, 0.26)
+      this.tapeLeds.set(id, box('led', 0.14, 0.14, 0.14, pos[1] + 0.52, this.mats.coopAmber))
+      label = t('prop.tape')
+      ext = [0.7, 0.7, 0.7]
     }
     this.coopParts.set(id, parts)
     this.coopInfo.set(id, { kind, label, pos: [pos[0], pos[1], pos[2]], size: ext })
+  }
+
+  /** §18.11: зона эвакуации на улице. Ревью владельца 2026-12-07 («точки
+   *  эвакуации чёрные, без всяких граней»): залитая пластина на чёрном фоне
+   *  и была чёрной. Теперь — только линии, как весь мир: сетка пола, двойная
+   *  рамка, угловые столбы с маяками и вывеска «ЭВАКУАЦИЯ»-билборд. */
+  private buildExtract(id: string, pos: readonly [number, number, number], size: readonly [number, number, number]): void {
+    const w = size[0], d = size[2]
+    const x0 = pos[0] - w / 2, x1 = pos[0] + w / 2, z0 = pos[2] - d / 2, z1 = pos[2] + d / 2
+    const y = pos[1] + 0.06
+    const v = (x: number, yy: number, z: number): Vector3 => new Vector3(x, yy, z)
+    const parts: Mesh[] = []
+    // сетка пола с шагом 1 м — площадка читается как посадочная
+    const grid: Vector3[][] = []
+    for (let x = Math.ceil(x0); x < x1; x += 1) grid.push([v(x, y, z0), v(x, y, z1)])
+    for (let z = Math.ceil(z0); z < z1; z += 1) grid.push([v(x0, y, z), v(x1, y, z)])
+    const floor = MeshBuilder.CreateLineSystem(`prop.${id}.grid`, { lines: grid }, this.scene)
+    floor.color = EXTRACT_COLOR.clone().scale(0.6)
+    floor.alpha = 0.4
+    floor.isPickable = false
+    parts.push(floor)
+    // рамка: внешний периметр, внутренний контур и столбы по углам (3,2 м)
+    const h = 3.2, inset = 0.35
+    const rect = (ax: number, az: number, bx: number, bz: number, yy: number): Vector3[][] =>
+      [[v(ax, yy, az), v(bx, yy, az)], [v(bx, yy, az), v(bx, yy, bz)], [v(bx, yy, bz), v(ax, yy, bz)], [v(ax, yy, bz), v(ax, yy, az)]]
+    const lines: Vector3[][] = [
+      ...rect(x0, z0, x1, z1, y), ...rect(x0, z0, x1, z1, y + 0.12),
+      ...rect(x0 + inset, z0 + inset, x1 - inset, z1 - inset, y),
+      ...rect(x0, z0, x1, z1, y + h),
+    ]
+    for (const [cx, cz] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]] as const) {
+      lines.push([v(cx, y, cz), v(cx, y + h, cz)])
+    }
+    const frame = MeshBuilder.CreateLineSystem(`prop.${id}.frame`, { lines }, this.scene)
+    frame.color = EXTRACT_COLOR
+    frame.alpha = 1
+    frame.isPickable = false
+    parts.push(frame)
+    // маяки на столбах — яркие точки, видны от здания через всю улицу
+    const beaconMat = new StandardMaterial(`prop.${id}.beacon`, this.scene)
+    beaconMat.disableLighting = true
+    beaconMat.emissiveColor = EXTRACT_COLOR
+    beaconMat.diffuseColor = Color3.Black()
+    for (const [cx, cz] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]] as const) {
+      const b = MeshBuilder.CreateSphere(`prop.${id}.beacon`, { diameter: 0.4, segments: 6 }, this.scene)
+      b.position.set(cx, y + h + 0.2, cz)
+      b.material = beaconMat
+      b.isPickable = false
+      parts.push(b)
+    }
+    // вывеска — билборд над центром площадки: поворачивается за камерой
+    // вокруг вертикали, текст читается с любой стороны подхода (баг-репорт
+    // владельца 2026-12-18: плоскость на южной кромке читалась только с севера)
+    const plane = MeshBuilder.CreatePlane(`prop.${id}.text`, { width: 5, height: 0.95, sideOrientation: Mesh.DOUBLESIDE }, this.scene)
+    plane.position.set(pos[0], y + h + 0.8, pos[2])
+    plane.billboardMode = Mesh.BILLBOARDMODE_Y
+    const tex = new DynamicTexture(`prop.${id}.tex`, { width: 512, height: 96 }, this.scene, false)
+    tex.drawText(t('prop.evacTex'), 8, 72, 'bold 60px monospace', '#b8ffd9', '#04120b', true, true)
+    const mat = new StandardMaterial(`prop.${id}.texmat`, this.scene)
+    mat.diffuseTexture = tex
+    mat.emissiveTexture = tex
+    mat.disableLighting = true
+    plane.material = mat
+    plane.isPickable = false
+    parts.push(plane)
+    this.coopParts.set(id, parts)
+    this.extractFrame = frame
+    this.extractBeacons = beaconMat
+    this.coopInfo.set(id, { kind: 'extract', label: t('prop.evac'), pos: [pos[0], pos[1], pos[2]], size: [w, 0.2, d] })
+  }
+
+  /** §18.11: эвакуация возможна (heist.ready — расшифрованные весы в деке
+   *  или кассета не дома) — зона эвакуации «горит» (тёплый цвет вместо
+   *  зелёного): игрок издалека видит, куда бежать. */
+  setExtractHot(hot: boolean): void {
+    if (this.extractFrame === null || this.extractBeacons === null) return
+    const c = hot ? EXTRACT_HOT : EXTRACT_COLOR
+    this.extractFrame.color = c
+    this.extractBeacons.emissiveColor = c
   }
 
   /** Улица-подъезд (§18.2, ревью владельца «улица пустая, вход не
@@ -528,6 +698,16 @@ export class PropsView {
       m.position.set(pos[0] + dx, y, pos[2] + dz)
       m.material = mat
       m.isPickable = false
+      return m
+    }
+    // Твёрдые тела — с гранями, как стены карты (§18.11, баг-репорт владельца
+    // 2026-12-18 «скрытая стена на углу» у зоны эвакуации): коллайдеры
+    // фонаря, машины и контейнера непроходимы, а почти чёрное тело без граней
+    // в темноте невидимо.
+    const solid = (m: Mesh): Mesh => {
+      m.enableEdgesRendering(0.95)
+      m.edgesWidth = 2.2
+      m.edgesColor = new Color4(0.22, 1.0, 0.6, 0.6)
       return m
     }
     switch (kind) {
@@ -553,21 +733,21 @@ export class PropsView {
       }
       case 'arch':
         // рамка-сканер: пилоны + светящаяся перекладина над головой
-        box('pl', 0.5, 3.6, 0.5, pos[1] + 1.8, this.mats.body, -2.1, 0)
-        box('pr', 0.5, 3.6, 0.5, pos[1] + 1.8, this.mats.body, 2.1, 0)
+        solid(box('pl', 0.5, 3.6, 0.5, pos[1] + 1.8, this.mats.body, -2.1, 0))
+        solid(box('pr', 0.5, 3.6, 0.5, pos[1] + 1.8, this.mats.body, 2.1, 0))
         box('beam', 4.7, 0.35, 0.55, pos[1] + 3.75, this.mats.coopAmber)
         break
       case 'lamp':
-        box('pole', 0.3, 4.2, 0.3, pos[1] + 2.1, this.mats.body)
+        solid(box('pole', 0.3, 4.2, 0.3, pos[1] + 2.1, this.mats.body))
         box('head', 1.1, 0.22, 0.5, pos[1] + 4.3, this.mats.coopAmber, 0, 0.45)
         break
       case 'car':
-        box('body', size[0], 0.9, size[2], pos[1] + 0.45, this.mats.body)
-        box('cabin', size[0] * 0.55, 0.75, size[2] * 0.8, pos[1] + 1.2, this.mats.body, -size[0] * 0.1, 0)
+        solid(box('body', size[0], 0.9, size[2], pos[1] + 0.45, this.mats.body))
+        solid(box('cabin', size[0] * 0.55, 0.75, size[2] * 0.8, pos[1] + 1.2, this.mats.body, -size[0] * 0.1, 0))
         box('tail', 0.06, 0.14, size[2] * 0.75, pos[1] + 0.75, this.mats.coopRed, size[0] / 2 - 0.02, 0)
         break
       case 'crate':
-        box('body', size[0], 1.5, size[2], pos[1] + 0.75, this.mats.body)
+        solid(box('body', size[0], 1.5, size[2], pos[1] + 0.75, this.mats.body))
         box('mark', size[0] + 0.05, 0.12, size[2] + 0.05, pos[1] + 1.1, this.mats.coopAmber)
         break
       default:
@@ -1057,6 +1237,25 @@ export class PropsView {
    *  маховик сверху). Труба к полосе — отдельным проходом (tryValvePipe):
    *  порядок постройки fire/valve в props не гарантирован.
    *  LED-акцент как у switch'а (сеть та же). */
+  /** Рубильник (§18.4): щиток на стене, рычаг и лампа — красная без
+   *  питания, зелёная с питанием; [ДЕЙСТВИЕ] включает любой класс. */
+  private buildBreaker(id: string, pos: readonly [number, number, number]): void {
+    const cab = MeshBuilder.CreateBox(`prop.${id}`, { width: 0.6, height: 1.2, depth: 0.24 }, this.scene)
+    cab.position.set(pos[0], pos[1] + 1.2, pos[2])
+    cab.material = this.mats.body
+    cab.isPickable = false
+    const lever = MeshBuilder.CreateBox(`prop.${id}.lever`, { width: 0.12, height: 0.5, depth: 0.12 }, this.scene)
+    lever.position.set(pos[0], pos[1] + 1.0, pos[2] + 0.2)
+    lever.material = this.mats.coopRed
+    lever.isPickable = false
+    const led = MeshBuilder.CreateBox(`prop.${id}.led`, { width: 0.2, height: 0.1, depth: 0.06 }, this.scene)
+    led.position.set(pos[0], pos[1] + 1.6, pos[2] + 0.15)
+    led.material = this.mats.coopRed
+    led.isPickable = false
+    this.breakers.set(id, { id, x: pos[0], y: pos[1], z: pos[2], open: false, lever, led })
+    this.coopInfo.set(id, { kind: 'breaker', label: t('prop.breaker'), pos: [pos[0], pos[1], pos[2]], size: [0.6, 1.2, 0.24] })
+  }
+
   private buildValve(id: string, pos: readonly [number, number, number]): void {
     const ceiling = pos[1] > 5 // v1/v2 под плитой (y≈6.1), v3 под крышей (y≈14.1)
     const cab = MeshBuilder.CreateBox(`prop.${id}`, { width: 0.5, height: 0.85, depth: 0.3 }, this.scene)
@@ -1148,13 +1347,25 @@ export class PropsView {
             dirty = true
           }
           break
+        case 'crusher':
+        case 'trapdoor':
+        case 'compactor':
+        case 'mine':
+        case 'turret':
+        case 'zap':
+        case 'laser':
+        case 'emptrap':
+        case 'flood':
+          // §18.8: фаза ловушки из снапа — плита, стенки, вода, телеграф
+          this.trapViews?.update(p)
+          break
         case 'relay': {
           // Кооп §18.5: разбитое реле гаснет (LED и корпус — обгоревшие)
           const led = this.relayLeds.get(p.id)
           if (p.dead === true && led !== undefined && led.material !== this.mats.coopDark) {
             for (const m of this.coopParts.get(p.id) ?? []) m.material = this.mats.coopDark
             const info = this.coopInfo.get(p.id)
-            if (info !== undefined) info.label = 'РЕЛЕ УНИЧТОЖЕНО — ЛОВУШКА ОТКЛЮЧЕНА'
+            if (info !== undefined) info.label = t('prop.relayDead')
             dirty = true
           }
           break
@@ -1228,6 +1439,22 @@ export class PropsView {
           }
           break
         }
+        case 'breaker': {
+          // Рубильник (§18.4): open из снапа — рычаг вверх и лампа зелёная
+          const bk = this.breakers.get(p.id)
+          if (bk === undefined || p.open === undefined) break
+          const open = p.open === true
+          if (bk.open !== open) {
+            bk.open = open
+            bk.lever.position.y = bk.y + (open ? 1.4 : 1.0)
+            bk.lever.material = open ? this.mats.coopAmber : this.mats.coopRed
+            bk.led.material = open ? this.mats.coopAmber : this.mats.coopRed
+            const info = this.coopInfo.get(p.id)
+            if (info !== undefined) info.label = open ? t('prop.breakerOn') : t('prop.breaker')
+            dirty = true
+          }
+          break
+        }
         case 'valve': {
           // Клапан (§14.6.1) — как дверь/газ: open из снапа; смена open
           // перекрашивает полосы огня, привязанные к нему полем to.
@@ -1265,6 +1492,21 @@ export class PropsView {
           }
           break
         }
+        case 'tape': {
+          // §18.11: кассета — позиция из снапа (на земле или у носителя)
+          if (p.x === undefined || p.y === undefined || p.z === undefined) break
+          const info = this.coopInfo.get(p.id)
+          const parts = this.coopParts.get(p.id)
+          if (info === undefined || parts === undefined) break
+          const dx = p.x - info.pos[0]
+          const dy = p.y - info.pos[1]
+          const dz = p.z - info.pos[2]
+          if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01 && Math.abs(dz) < 0.01) break
+          for (const m of parts) m.position.addInPlaceFromFloats(dx, dy, dz)
+          info.pos = [p.x, p.y, p.z]
+          dirty = true
+          break
+        }
         case 'physafe': {
           // §16.6: позиция из снапа (на земле или у носителя); перенос меша
           // + глиф миникарты (rebuildMini дёшев, карта маленькая)
@@ -1298,7 +1540,7 @@ export class PropsView {
       // луч попадал в полотно, а AABB был в другом месте.
       const halfW = (d.axis === 'x' ? d.len : d.thick) / 2
       const halfD = (d.axis === 'z' ? d.len : d.thick) / 2
-      boxes.push({ label: `ДВЕРЬ ${d.id.toUpperCase()} — ${d.open ? 'ОТКРЫТА' : 'ЗАКРЫТА'}`, min: [d.x - halfW, d.baseY, d.z - halfD], max: [d.x + halfW, d.baseY + d.h, d.z + halfD] })
+      boxes.push({ label: t('prop.door', { id: d.id.toUpperCase(), state: d.open ? t('prop.doorOpen') : t('prop.doorClosed') }), min: [d.x - halfW, d.baseY, d.z - halfD], max: [d.x + halfW, d.baseY + d.h, d.z + halfD] })
     }
     // Кооп (§18): объекты режима — тултип по габаритам
     for (const c of this.coopInfo.values()) {
@@ -1308,39 +1550,39 @@ export class PropsView {
     // Терминал/радио/switch: высота от реальной точки пропса (как у камер —
     // плейтест). Жёсткие 1F-высоты (1..2.4) делали t3/s3 2 этажа ненаводимыми:
     // луч ловил плиту лавы lv3, лежащую теперь по всему полу комнаты.
-    for (const t of this.terminals.values()) {
-      boxes.push({ label: `ТЕРМИНАЛ ${t.id.toUpperCase()}`, min: [t.x - 0.6, t.y, t.z - 0.6], max: [t.x + 0.6, t.y + 1.4, t.z + 0.6] })
+    for (const tm of this.terminals.values()) {
+      boxes.push({ label: t('prop.terminal', { id: tm.id.toUpperCase() }), min: [tm.x - 0.6, tm.y, tm.z - 0.6], max: [tm.x + 0.6, tm.y + 1.4, tm.z + 0.6] })
     }
     for (const sf of this.safes.values()) {
       boxes.push({ label: `NETSAFE ${sf.id.toUpperCase()}`, min: [sf.x - 0.6, sf.y, sf.z - 0.6], max: [sf.x + 0.6, sf.y + 1.2, sf.z + 0.6] })
     }
     for (const r of this.radios.values()) {
-      boxes.push({ label: `РАДИО-ТОЧКА ${r.id.toUpperCase()}`, min: [r.x - 0.7, r.y, r.z - 0.7], max: [r.x + 0.7, r.y + 2, r.z + 0.7] })
+      boxes.push({ label: t('prop.radio', { id: r.id.toUpperCase() }), min: [r.x - 0.7, r.y, r.z - 0.7], max: [r.x + 0.7, r.y + 2, r.z + 0.7] })
     }
     for (const s of this.switches.values()) {
       boxes.push({ label: `SWITCH ${s.id.toUpperCase()}`, min: [s.x - 0.5, s.y, s.z - 0.5], max: [s.x + 0.5, s.y + 0.9, s.z + 0.5] })
     }
     for (const g of this.gases.values()) {
-      boxes.push({ label: `ГАЗ ${g.id.toUpperCase()} — КЛАПАН ${g.open ? 'ОТКРЫТ' : 'ЗАКРЫТ'}`, min: [g.x - g.w / 2, g.y - g.h / 2, g.z - g.d / 2], max: [g.x + g.w / 2, g.y + g.h / 2, g.z + g.d / 2] })
+      boxes.push({ label: t('prop.gas', { id: g.id.toUpperCase(), state: g.open ? t('prop.gasOpen') : t('prop.gasClosed') }), min: [g.x - g.w / 2, g.y - g.h / 2, g.z - g.d / 2], max: [g.x + g.w / 2, g.y + g.h / 2, g.z + g.d / 2] })
     }
     for (const f of this.fires.values()) {
-      boxes.push({ label: `ОГОНЬ ${f.id.toUpperCase()} — ${f.open ? 'ПОТУШЕН' : 'ГОРИТ'}`, min: [f.x - f.w / 2, f.y - f.h / 2, f.z - f.d / 2], max: [f.x + f.w / 2, f.y + f.h / 2, f.z + f.d / 2] })
+      boxes.push({ label: t('prop.fire', { id: f.id.toUpperCase(), state: f.open ? t('prop.fireOut') : t('prop.fireOn') }), min: [f.x - f.w / 2, f.y - f.h / 2, f.z - f.d / 2], max: [f.x + f.w / 2, f.y + f.h / 2, f.z + f.d / 2] })
     }
     for (const v of this.valves.values()) {
-      boxes.push({ label: `КЛАПАН ${v.id.toUpperCase()} — ВОДА ${v.open ? 'ИДЁТ' : 'ЗАКРЫТА'}`, min: [v.x - 0.5, v.y, v.z - 0.5], max: [v.x + 0.5, v.y + 1.3, v.z + 0.5] })
+      boxes.push({ label: t('prop.valve', { id: v.id.toUpperCase(), state: v.open ? t('prop.waterOn') : t('prop.waterClosed') }), min: [v.x - 0.5, v.y, v.z - 0.5], max: [v.x + 0.5, v.y + 1.3, v.z + 0.5] })
     }
     for (const c of this.cameras.values()) {
       const state =
         c.owner === null
-          ? 'НЕЙТРАЛЬНАЯ'
+          ? t('prop.camNeutral')
           : this.ownerState !== null
             ? this.ownerState(c.owner) === 'own'
-              ? 'СВОЯ'
-              : 'ЧУЖАЯ'
-            : 'ЗАХВАЧЕНА'
+              ? t('prop.camOwn')
+              : t('prop.camEnemy')
+            : t('prop.camCaptured')
       // высота — от реальной точки пропса (первый этаж 2.6, второй 9.6):
       // жёсткие 1.8..3.4 делали камеры 2 этажа ненаводимыми (плейтест)
-      boxes.push({ label: `КАМЕРА ${c.id.toUpperCase()} — ${state}`, min: [c.x - 0.5, c.fy - 0.8, c.z - 0.5], max: [c.x + 0.5, c.fy + 0.8, c.z + 0.5] })
+      boxes.push({ label: t('prop.camera', { id: c.id.toUpperCase(), state }), min: [c.x - 0.5, c.fy - 0.8, c.z - 0.5], max: [c.x + 0.5, c.fy + 0.8, c.z + 0.5] })
     }
     // Кабели: наводка показывает id (топология — визуализация, §6).
     for (const c of this.cables.values()) {
@@ -1350,26 +1592,26 @@ export class PropsView {
         const b = c.path[i + 1]
         const min: [number, number, number] = [Math.min(a.x, b.x) - 0.25, Math.min(a.y, b.y) - 0.25, Math.min(a.z, b.z) - 0.25]
         const max: [number, number, number] = [Math.max(a.x, b.x) + 0.25, Math.max(a.y, b.y) + 0.25, Math.max(a.z, b.z) + 0.25]
-        boxes.push({ label: `КАБЕЛЬ ${c.id.toUpperCase()}`, min, max })
+        boxes.push({ label: t('prop.cable', { id: c.id.toUpperCase() }), min, max })
       }
     }
     // §16.12: платформы лифтов (динамические по Y) и кнопки
     for (const l of this.lifts.values()) {
-      boxes.push({ label: 'ЛИФТ — SPACE: СПУСК (КНОПКА РЯДОМ)', min: [l.x - l.half, l.curY - 0.2, l.z - l.half], max: [l.x + l.half, l.curY + 0.2, l.z + l.half] })
+      boxes.push({ label: t('prop.lift'), min: [l.x - l.half, l.curY - 0.2, l.z - l.half], max: [l.x + l.half, l.curY + 0.2, l.z + l.half] })
     }
     for (const b of this.liftBtns.values()) {
-      boxes.push({ label: 'КНОПКА ЛИФТА — SPACE: СПУСК НА 1F', min: [b.x - 0.3, b.y, b.z - 0.3], max: [b.x + 0.3, b.y + 1.3, b.z + 0.3] })
+      boxes.push({ label: t('prop.liftBtn'), min: [b.x - 0.3, b.y, b.z - 0.3], max: [b.x + 0.3, b.y + 1.3, b.z + 0.3] })
     }
     // PHYSAFE (§16.6): динамический бокс — на земле или у носителя
     if (this.physafePos !== null) {
       const pf = this.physafePos
-      boxes.push({ label: `PHYSAFE — SPACE: ВЗЯТЬ${pf.carrier !== 0 ? ' (У НОСИТЕЛЯ)' : ''}`, min: [pf.x - 0.5, pf.y, pf.z - 0.5], max: [pf.x + 0.5, pf.y + 1, pf.z + 0.5] })
+      boxes.push({ label: t('prop.physafe') + (pf.carrier !== 0 ? t('prop.physafeCarried') : ''), min: [pf.x - 0.5, pf.y, pf.z - 0.5], max: [pf.x + 0.5, pf.y + 1, pf.z + 0.5] })
     }
     // Клавиатуры код-замков (§16.7): иначе наводка на панель ловила бокс
     // огня за стеной — у клавиатур вообще не было AABB в этом списке.
     for (const k of this.codeDoors.values()) {
       boxes.push({
-        label: `ЗАМОК ${k.door.toUpperCase()} — КОДОВАЯ КЛАВИАТУРА`,
+        label: t('prop.keypadLock', { door: k.door.toUpperCase() }),
         min: [k.x - 0.25, k.y + 1.0, k.z - 0.25],
         max: [k.x + 0.25, k.y + 1.6, k.z + 0.25],
       })
@@ -1506,15 +1748,48 @@ export class PropsView {
    *     (§12.1 «дорогой вход», канал 6 с). */
   /** §16.7: ближайшая клавиатура замка в том же этаже — space у неё
    *  открывает пад кода вместо джек-ина. */
-  nearestKeypad(x: number, z: number, playerY?: number): { door: string; id: string; dist: number } | null {
+  nearestKeypad(x: number, z: number, playerY?: number): { door: string; id: string; dist: number; len: number } | null {
     const eyeY = (playerY ?? 0) + 1.6
-    let best: { door: string; id: string; dist: number } | null = null
+    let best: { door: string; id: string; dist: number; len: number } | null = null
     for (const k of this.codeDoors.values()) {
       if (Math.abs(k.y + 1.3 - eyeY) > 2.6) continue
       const dist = Math.hypot(k.x - x, k.z - z)
-      if (best === null || dist < best.dist) best = { door: k.door, id: k.id, dist }
+      if (best === null || dist < best.dist) best = { door: k.door, id: k.id, dist, len: this.codeLen.get(k.door) ?? 4 }
     }
     return best
+  }
+
+  /** Кооп §18.8: ловушка id — рядом с точкой (тот же этаж по высоте, до
+   *  range метров до её объёма). Нет такой — false. */
+  trapNear(id: string, x: number, y: number, z: number, range: number): boolean {
+    const t = this.trapProps.get(id)
+    if (t === undefined || Math.abs(t.pos[1] - y) > 3) return false
+    const dx = Math.max(0, Math.abs(x - t.pos[0]) - t.size[0] / 2)
+    const dz = Math.max(0, Math.abs(z - t.pos[2]) - t.size[2] / 2)
+    return Math.hypot(dx, dz) <= range
+  }
+
+  /** Кооп §18.6: ближайшая записка в радиусе взаимодействия (горизонталь
+   *  2,6 м — как coopInteractRadius на сервере). */
+  nearestNote(x: number, z: number, playerY?: number): { id: string; dist: number } | null {
+    let best: { id: string; dist: number } | null = null
+    for (const [id, info] of this.coopInfo) {
+      if (info.kind !== 'note' || Math.abs(info.pos[1] - (playerY ?? 0)) > 2) continue
+      const dist = Math.hypot(info.pos[0] - x, info.pos[2] - z)
+      if (dist <= 2.6 && (best === null || dist < best.dist)) best = { id, dist }
+    }
+    return best
+  }
+
+  /** Длина кода двери (из карты): 4 у арене и шлюзов, 6 у шахты лифта. */
+  codeLength(door: string): number {
+    return this.codeLen.get(door) ?? 4
+  }
+
+  /** Это джек-порт код-замка (клавиатура), а не обычное устройство? */
+  isCodeDoor(id: string): boolean {
+    for (const d of this.codeDoors.values()) if (d.id === id) return true
+    return false
   }
 
   nearestJackPoint(
@@ -1534,12 +1809,12 @@ export class PropsView {
     for (const dc of this.codeDoors.values()) {
       const ty = dc.y + 1.5
       if (!sameFloor(ty)) continue
-      pts.push({ id: dc.id, label: `ЗАМОК ${dc.id.toUpperCase()}`, dist: Math.hypot(dc.x - x, dc.z - z), range: TERMINAL_RANGE, dx: dc.x - x, dz: dc.z - z, ty })
+      pts.push({ id: dc.id, label: t('prop.lock', { id: dc.id.toUpperCase() }), dist: Math.hypot(dc.x - x, dc.z - z), range: TERMINAL_RANGE, dx: dc.x - x, dz: dc.z - z, ty })
     }
-    for (const t of this.terminals.values()) {
-      const ty = t.y + 1.5
+    for (const tm of this.terminals.values()) {
+      const ty = tm.y + 1.5
       if (!sameFloor(ty)) continue
-      pts.push({ id: t.id, label: `ТЕРМИНАЛ ${t.id.toUpperCase()}`, dist: Math.hypot(t.x - x, t.z - z), range: TERMINAL_RANGE, dx: t.x - x, dz: t.z - z, ty })
+      pts.push({ id: tm.id, label: t('prop.terminal', { id: tm.id.toUpperCase() }), dist: Math.hypot(tm.x - x, tm.z - z), range: TERMINAL_RANGE, dx: tm.x - x, dz: tm.z - z, ty })
     }
     for (const sf of this.safes.values()) {
       const ty = sf.y + 1.2
@@ -1550,7 +1825,7 @@ export class PropsView {
       const range = r.radius ?? DEFAULT_RADIO_RANGE
       const ty = r.y + 1.5
       if (!sameFloor(ty)) continue
-      pts.push({ id: r.id, label: `РАДИО-ТОЧКА ${r.id.toUpperCase()}`, dist: Math.hypot(r.x - x, r.z - z), range, dx: r.x - x, dz: r.z - z, ty })
+      pts.push({ id: r.id, label: t('prop.radio', { id: r.id.toUpperCase() }), dist: Math.hypot(r.x - x, r.z - z), range, dx: r.x - x, dz: r.z - z, ty })
     }
     // (1) в радиусе — выбор как у серверного jackTarget: при конкуренции
     // портов (камера над проёмом двери) побеждает та, НА КОТОРУЮ СМОТРИМ
@@ -1644,14 +1919,14 @@ export class PropsView {
     // ty — примерная высота порта: нужна для конуса взгляда (камера над
     // проёмом двери — те же x/z, но разные ty, §12.1).
     const out: { id: string; label: string; dist: number; range: number; ty: number; dx: number; dz: number }[] = []
-    const kinds: [Map<string, { id: string; x: number; z: number }>, string][] = [
-      [this.switches, 'СВИТЧ'],
-      [this.doors, 'ДВЕРЬ'],
-      [this.cameras, 'КАМЕРА'],
-      [this.valves, 'КЛАПАН'],
-      [this.gases, 'ГАЗ'],
+    const kinds: [Map<string, { id: string; x: number; z: number }>, MsgKey][] = [
+      [this.switches, 'dev.switch'],
+      [this.doors, 'dev.door'],
+      [this.cameras, 'dev.camera'],
+      [this.valves, 'dev.valve'],
+      [this.gases, 'dev.gas'],
     ]
-    for (const [m, name] of kinds) {
+    for (const [m, nameKey] of kinds) {
       for (const p of m.values()) {
         const d = Math.hypot(p.x - x, p.z - z)
         if (d <= TERMINAL_RANGE) {
@@ -1660,11 +1935,11 @@ export class PropsView {
           let ty = 1.2
           if ('baseY' in p) ty = (p.baseY as number) + 1
           else if ('y' in p) ty = (p.y as number) + 0.6
-          else if (name === 'КАМЕРА') ty = 'fy' in p ? (p.fy as number) + 2.6 : 2.6
+          else if (nameKey === 'dev.camera') ty = 'fy' in p ? (p.fy as number) + 2.6 : 2.6
           // тот же этаж: центр порта не дальше 2.6 м от глаз (D3 сквозь
           // перекрытие не подсказывается, плейтест 2026-11-17)
           if (Math.abs(ty - eyeY) > 2.6) continue
-          out.push({ id: p.id, label: `${name} ${p.id.toUpperCase()}`, dist: d, range: TERMINAL_RANGE, ty, dx: p.x - x, dz: p.z - z })
+          out.push({ id: p.id, label: `${t(nameKey)} ${p.id.toUpperCase()}`, dist: d, range: TERMINAL_RANGE, ty, dx: p.x - x, dz: p.z - z })
         }
       }
     }
@@ -1712,6 +1987,7 @@ export class PropsView {
     // Кооп: архив и ядро — цели маршрута (edge-индикаторы ведут к ним)
     for (const c of this.coopInfo.values()) {
       if (c.kind === 'archive' || c.kind === 'core') out.push({ id: c.kind, kind: c.kind, x: c.pos[0], y: c.pos[1] + 1, z: c.pos[2] })
+      else if (c.kind === 'tape') out.push({ id: 'tape', kind: 'physafe', x: c.pos[0], y: c.pos[1] + 0.3, z: c.pos[2] }) // глиф «ценный груз»
     }
     return out
   }
@@ -1723,6 +1999,7 @@ export class PropsView {
     if (this.switches.has(id)) return 'switch'
     if (this.doors.has(id)) return 'door'
     if (this.valves.has(id)) return 'valve'
+    if (this.breakers.has(id)) return 'breaker'
     if (this.empDevs.has(id)) return 'emp'
     return null
   }
@@ -1782,8 +2059,10 @@ export class PropsView {
       out.push({ x: v.x, z: v.z, y: v.y, kind: 'valve', open: v.open })
     }
     for (const e of this.empDevs.values()) out.push({ x: e.x, z: e.z, y: e.y, kind: 'emp' })
+    for (const b of this.breakers.values()) out.push({ x: b.x, z: b.z, y: b.y, kind: 'breaker', open: b.open })
     for (const c of this.coopInfo.values()) {
       if (c.kind === 'archive' || c.kind === 'core') out.push({ x: c.pos[0], z: c.pos[2], y: c.pos[1], kind: c.kind })
+      else if (c.kind === 'tape') out.push({ x: c.pos[0], z: c.pos[2], kind: 'physafe' })
     }
     this.miniCache = out
   }
