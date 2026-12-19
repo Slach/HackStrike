@@ -41,7 +41,7 @@ type world struct {
 	fragLimit      int
 	matchLen       time.Duration
 
-	// §16.5 (ревизия 2026-11-18): door_key — лут на время. SRV1 генерит
+	// §16.5 (ревизия 2026-11-18): door_key — лут на время. DOORKEY генерит
 	// поколение раз в doorKeyRot; код d3 меняется с поколением (грейс —
 	// предыдущее валидно). Старые ключи не удаляются сами — чистятся rm.
 	doorKeyHost     string
@@ -192,11 +192,20 @@ func newWorld(m *gameMap) *world {
 				yHi: liftFloor2Y, yLo: liftFloor1Y, target: liftFloor2Y,
 			}
 			if p.Reusable {
-				// §18.2: многоразовый лифт ходит между этажом пропса и
-				// этажом ниже (шаг «Firebird.ai»), стартует вверху
+				// §18.4: многоразовый лифт ходит между этажом пропса и
+				// этажом ниже (шаг этажей — из данных карты), стартует вверху;
+				// drop — заданный в карте ход (шахта 0 → −8), иначе один этаж
 				l.top, l.yHi, l.target = p.Pos[1], p.Pos[1], p.Pos[1]
-				l.yLo = p.Pos[1] - coopFloorH
+				l.yLo = p.Pos[1] - floorStep(m)
+				if p.Drop > 0 {
+					l.yLo = p.Pos[1] - p.Drop
+				}
 				l.reusable = true
+				l.speed = liftSpeed
+				if p.Speed > 0 {
+					l.speed = p.Speed
+				}
+				l.needs = p.Needs
 			}
 			w.lifts = append(w.lifts, l)
 		}
@@ -208,10 +217,11 @@ func newWorld(m *gameMap) *world {
 
 // newCoopWorld — мир коопа «СПУСК» (§18): та же симуляция и кибер-слой,
 // что у арены, плюс состояние режима; матч 60 минут.
-func newCoopWorld(m *gameMap, grids []*coopGrid) *world {
+func newCoopWorld(m *gameMap) *world {
 	w := newWorld(m)
 	w.coop = true
-	w.cp = newCoopState(grids, m)
+	w.cp = newCoopState(m)
+	w.navDoorIndex()
 	w.cp.puzzle = newPuzzleState(w.cp.rnd)
 	w.cp.dlg = newDialogueState()
 	w.matchLen = coopMatchLen
@@ -265,6 +275,9 @@ func (w *world) spawnPlayer(pl *player, cls string) {
 	pl.alive = true
 }
 
+// protected — игрок под защитой после респауна.
+func (pl *player) protected(now time.Time) bool { return now.Before(pl.protectUntil) }
+
 // startMatchIfNeeded — таймер матча стартует с первым игроком (§3.3).
 func (w *world) startMatchIfNeeded() {
 	// §16.6 (плейтест «непонятно что произошло, где анимация про победу»):
@@ -274,7 +287,7 @@ func (w *world) startMatchIfNeeded() {
 		w.matchActive = true
 		w.matchEndsAt = w.now().Add(w.matchLen)
 		// §16.5: новый раунд — новое поколение door_key, старые поколения
-		// (SRV1 и деки) из прошлого матча не переезжают. Коды, узнанные
+		// (DOORKEY и деки) из прошлого матча не переезжают. Коды, узнанные
 		// командами (§16.4), тоже матч-специфичны.
 		if !w.doorKeyNameLocked {
 			w.resetDoorKey()
@@ -422,8 +435,8 @@ func (w *world) addPlayer(id uint64, name, cls string, wantTeam int) *player {
 	}
 	if w.coop {
 		// §18.10: вошедшему позже — текущий этаж команды (чекпойнт, цель)
-		f := w.cp.cur
-		w.sendTo(id, message{"t": "coop", "ev": "floor", "n": f + 1, "label": coopFloorLabel(f), "name": coopFloorSpec[f].name, "obj": coopFloorSpec[f].obj, "story": coopFloorSpec[f].story})
+		fl := &w.m.Floors[w.cp.cur]
+		w.sendTo(id, message{"t": "coop", "ev": "floor", "n": fl.N, "label": fl.Label, "name": fl.Name, "obj": fl.Obj, "story": fl.Story})
 		w.sendTo(id, w.puzzleMsg())
 	}
 	return pl
@@ -435,6 +448,9 @@ func (w *world) removePlayer(id uint64) {
 			// §16.6: носитель вышел (F5) — сейф остаётся на земле, каналы сброшены
 			w.physafe.pos = pl.pos
 			w.dropSafe()
+			if w.coop {
+				w.coopDropTape(pl) // §18.11: кассета тоже остаётся на земле
+			}
 		}
 		// Сессия по имени: F5/обрыв восстанавливает команду, позицию, класс,
 		// hp, знания сети; владение устройствами перемапится на новый id
@@ -560,6 +576,11 @@ func (w *world) handleRespawn(pl *player, cls string) {
 		return
 	}
 	w.spawnPlayer(pl, cls)
+	if w.coop {
+		// §18.11 casual (2026-12-04): 3 с после респауна — без урона и не цель
+		// (только респаун: первый вход и старт матча — без защиты)
+		pl.protectUntil = w.now().Add(coopSpawnProtect)
+	}
 }
 
 // simulateTick — порядок симуляции: номер тика → движение из последнего
@@ -579,6 +600,12 @@ func (w *world) simulateTick() {
 					pl.posHist = pl.posHist[len(pl.posHist)-posHistoryLen:]
 				}
 			}
+			// ИИ-защитник (§18.10) — «игрок»: его программы (vulnscan,
+			// trojan, antivirus) идут в тех же очередях, иначе они никогда
+			// не завершатся. Движения/джек-канала у него нет.
+			if pl.bot.aiDefender {
+				w.cyberTick(pl, tickDT)
+			}
 			continue
 		}
 		if pl.alive {
@@ -597,7 +624,7 @@ func (w *world) simulateTick() {
 		w.coopTick() // §18: этажи, волны, дроиды, мосты (дописывают dynamic), бездна, весы
 	}
 	w.shieldRegenTick()   // §16.5: щит SRV +1/30 с (общий таймер от последнего отбоя)
-	w.doorKeyTick()       // §16.5: ротация door_key на SRV1 (T=120 с)
+	w.doorKeyTick()       // §16.5: ротация door_key на DOORKEY (T=120 с)
 	w.safeKeyTick()       // §16.2: регенерация safe_key после rm (150 с отсутствия)
 	w.devJobTick()        // §16.4: SRV-decrypt джобы (живут на хосте, job 1 Гц)
 	w.physafeTick(tickDT) // §16.6: канал «вскрываем 3 с» (код у сейфа / база)
@@ -608,7 +635,11 @@ func (w *world) simulateTick() {
 	w.deckStatusTick()
 	w.camFeedTick()   // §13.7: лента камер владельцам
 	w.radarFeedTick() // §13.1 №3: радар-срезы хозяевам watcher'ов
-	w.broadcastSnap()
+	// На -speed N снапшот — раз в N тиков: получателю те же 30/с стенного
+	// времени, как в реальной игре (каждый тик тонет клиента в разборе JSON).
+	if simSpeed <= 1 || w.tick%uint64(simSpeed) == 0 {
+		w.broadcastSnap()
+	}
 }
 
 // matchCheck — победа по фрагам или таймеру; после конца счёт и таймер
@@ -677,6 +708,7 @@ func (w *world) endMatch(winner int, reason string) {
 		m["reason"] = reason
 	}
 	w.broadcast(m)
+	w.cancelSafeChannel() // матч кончился — канал «вскрываем сейф» рвём явно: клиент прячет бар
 	w.scores = [2]int{}
 	w.matchActive = false
 	w.matchRestartAt = w.now().Add(matchRestartDelay)
@@ -716,6 +748,8 @@ type snapPlayer struct {
 	Jacked bool `json:"jacked,omitempty"`
 	// Droid — кооп §18.3: тип дроида (scout|guard|tank); пусто у людей.
 	Droid string `json:"droid,omitempty"`
+	// Pass — дроид несёт пропуск шлюза (§18.6): убить — команда узнает код.
+	Pass bool `json:"pass,omitempty"`
 	// Stun — дроид оглушён ЭМИ (стоит); Ally — перепрошит (team 0).
 	Stun bool `json:"stun,omitempty"`
 	Ally bool `json:"ally,omitempty"`
@@ -737,6 +771,14 @@ func (w *world) snapProps() []any {
 		}
 		if w.physafe.carrier != 0 {
 			m["carriedBy"] = w.physafe.carrier
+		}
+		props = append(props, m)
+	}
+	if w.coop && w.cp.heist.tapeOn {
+		// §18.11: кассета — позиция ездит с носителем (как PHYSAFE)
+		m := message{"id": "tape", "kind": "tape", "x": round3(w.cp.heist.tapeAt[0]), "y": round3(w.cp.heist.tapeAt[1]), "z": round3(w.cp.heist.tapeAt[2])}
+		if w.cp.heist.held != 0 {
+			m["carriedBy"] = w.cp.heist.held
 		}
 		props = append(props, m)
 	}
@@ -768,6 +810,9 @@ func (w *world) broadcastSnap() {
 	players := make([]snapPlayer, 0, len(ids))
 	for _, id := range ids {
 		p := w.players[id]
+		if p.bot != nil && p.bot.aiDefender {
+			continue // ИИ-защитник — без тела, в снапшот не попадает (§18.10)
+		}
 		pos := p.pos.round2()
 		sp := snapPlayer{
 			ID: p.id, Name: p.name, Team: p.team, Cls: p.cls,
@@ -777,6 +822,7 @@ func (w *world) broadcastSnap() {
 		}
 		if p.bot != nil {
 			sp.Droid, sp.Ally = p.bot.kind, p.bot.ally
+			sp.Pass = p.bot.pass != ""
 			sp.Stun = p.alive && w.now().Before(p.bot.stunUntil)
 		}
 		players = append(players, sp)
@@ -802,21 +848,45 @@ func (w *world) broadcastSnap() {
 	w.broadcast(snap)
 }
 
-// coopPropsSnap — динамические пропсы коопа (§18.10): мосты и реле.
+// coopPropsSnap — динамические пропсы коопа (§18.12): мосты, реле и
+// ловушки. Ловушка несёт фазу st (idle|warn|strike|hold|recover — клиент
+// рисует телеграф), dead/hp (разрушаемые корпуса), дробитель — верх плиты
+// y, компактор — просвет gap, затопление — уровень level, турель — цель.
 func (w *world) coopPropsSnap() []any {
-	out := make([]any, 0, len(w.cp.bridges)+len(w.cp.relays))
-	for i := range w.cp.bridges {
-		b := &w.cp.bridges[i]
+	cp := w.cp
+	out := make([]any, 0, len(cp.bridges)+len(cp.relays)+len(cp.traps))
+	for i := range cp.bridges {
+		b := &cp.bridges[i]
 		out = append(out, message{"id": b.id, "kind": "bridge", "x": round3(b.x), "y": round3(b.top), "z": round3(b.z)})
 	}
-	ids := make([]string, 0, len(w.cp.relays))
-	for id := range w.cp.relays {
+	ids := make([]string, 0, len(cp.relays))
+	for id := range cp.relays {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		r := w.cp.relays[id]
+		r := cp.relays[id]
 		out = append(out, message{"id": r.id, "kind": "relay", "hp": r.hp, "dead": r.dead})
+	}
+	for i := range cp.traps {
+		t := &cp.traps[i]
+		m := message{"id": t.id, "kind": t.kind, "st": t.st, "dead": t.dead}
+		switch t.kind {
+		case "crusher":
+			m["y"] = round3(crusherTop(t, w.m.Floors[t.floor].Y, t.elapsed(w.now())))
+		case "compactor":
+			m["gap"] = round3(t.gap)
+		case "flood":
+			m["level"] = round3(t.level)
+		case "turret":
+			if t.target != 0 {
+				m["target"] = t.target
+			}
+			m["hp"] = t.hp
+		case "laser", "emptrap":
+			m["hp"] = t.hp
+		}
+		out = append(out, m)
 	}
 	return out
 }

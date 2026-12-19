@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// Кооператив: мосты, бездна, извлечение весов, интеракция с архивом и
-// сброс матча (ГДД §18.2, §18.5, §18.8–18.9).
+// Кооператив: мосты, бездна, интеракция с архивом и записками, стартовое
+// состояние матча (ГДД §18.6, §18.8–18.9).
 
 const (
 	coopExtractWork   = 60 * time.Second
@@ -103,6 +103,11 @@ func (w *world) coopPitTick() {
 				continue
 			}
 			id := pl.id
+			if pl.carry {
+				// §18.11: кассета падает в бездну вместе с носителем —
+				// обратно на ядро (событие tape_lost)
+				w.coopTapeLost(pl)
+			}
 			if w.envDamage(pl, coopPitDamage, 0) {
 				continue // погиб — респаун на чекпойнте как обычно
 			}
@@ -112,61 +117,79 @@ func (w *world) coopPitTick() {
 			pl.posHist = pl.posHist[:0]
 			pl.vy = 0
 			pl.grounded = true
-			w.coopEv("pit", map[string]any{"id": id, "floor": pz.floor + 1})
+			w.coopEv("pit", map[string]any{"id": id, "floor": w.m.Floors[pz.floor].N})
 		}
 	}
 }
 
-// coopExtractTick — извлечение весов (§18.8): прогресс, пока в радиусе
-// ядра стоит живой не-джекнутый игрок.
-func (w *world) coopExtractTick() {
-	cp := w.cp
-	if !cp.hasCore {
-		return
+// coopInteract — space у терминала-архива (§18.3) и у записки (§18.6).
+// Из нескольких объектов в радиусе берётся ближайший по горизонтали (две
+// записки в 2,5 м друг от друга иначе читались как одна). Возвращает true,
+// если взаимодействие обработано (дальше по цепочке jack-in не идёт).
+func (w *world) coopInteract(pl *player) bool {
+	// §18.11: кассета — раньше записок (лежит в зале ядра, не у терминала)
+	if w.coopTakeTape(pl) {
+		return true
 	}
-	k := 0
-	for _, pl := range w.players {
-		if pl.bot != nil || !pl.alive || pl.jacked {
+	near := func(p vec3) (float64, bool) {
+		dp := p.sub(pl.pos)
+		dp[1] = 0
+		d := dp.length()
+		return d, d <= coopInteractRadius && math.Abs(p[1]-pl.pos[1]) <= 2
+	}
+	bestNote, bestD := (*noteState)(nil), math.Inf(1)
+	for _, a := range w.cp.archives {
+		if d, ok := near(a); ok && d < bestD {
+			// архив всегда важнее записки: диалог, а не код
+			if pl.dlg == "" {
+				w.dlgOpen(pl)
+			}
+			return true
+		}
+	}
+	for _, n := range w.cp.notes {
+		if d, ok := near(n.pos); ok && d < bestD {
+			bestNote, bestD = n, d
+		}
+	}
+	if bestNote == nil {
+		return w.coopUseBreaker(pl)
+	}
+	w.coopReadNote(pl, bestNote)
+	return true
+}
+
+// coopUseBreaker — space у рубильника (§18.4): любой класс включает
+// питание. Выключить может только хакер (ctrl) — случайно погасить шахту
+// нельзя.
+func (w *world) coopUseBreaker(pl *player) bool {
+	best, bestD := (*device)(nil), math.Inf(1)
+	for _, id := range w.cp.breakers {
+		d := w.cyber.devices[id]
+		if d == nil || d.disabled {
 			continue
 		}
-		dx, dz := pl.pos[0]-cp.core[0], pl.pos[2]-cp.core[2]
-		if math.Hypot(dx, dz) <= coopExtractRadius && math.Abs(pl.pos[1]-cp.core[1]) < 2 {
-			k++
+		dp := d.pos.sub(pl.pos)
+		dp[1] = 0
+		if dist := dp.length(); dist <= coopInteractRadius && math.Abs(d.pos[1]-pl.pos[1]) <= 2 && dist < bestD {
+			best, bestD = d, dist
 		}
 	}
-	if k == 0 {
-		return
-	}
-	cp.extract += tickDT / coopExtractWork.Seconds() * (1 + coopExtractBoost*float64(k-1))
-	if cp.extract >= 1 {
-		cp.extract = 1
-		cp.over = true
-		log.Printf("coop: weights extracted")
-		w.endMatch(0, "weights")
-	}
-}
-
-// coopInteract — space у терминала-архива (§18.9): диалог с копией ИИ.
-// Возвращает true, если взаимодействие обработано (дальше по цепочке
-// jack-in не идёт).
-func (w *world) coopInteract(pl *player) bool {
-	if !w.cp.hasArchive {
+	if best == nil {
 		return false
 	}
-	dp := w.cp.archive.sub(pl.pos)
-	dp[1] = 0
-	if dp.length() > coopInteractRadius || math.Abs(w.cp.archive[1]-pl.pos[1]) > 2 {
-		return false
-	}
-	if pl.dlg == "" {
-		w.dlgOpen(pl)
+	if !best.open {
+		best.open = true
+		w.coopUnlockGroup(w.cp.breakGives[best.id], "ПИТАНИЕ ПОДАНО — ШЛЮЗ ОТКРЫТ") // §18.6
+		w.coopEv("power", map[string]any{"id": best.id, "on": true, "by": pl.id})
+		log.Printf("coop: player %d switched breaker %s on", pl.id, best.id)
 	}
 	return true
 }
 
-// coopArmTraps — стартовое состояние ловушек и замков матча (§18.5,
-// §18.9): газ открыт и взведён, вода закрыта, дверь здания держит копия ИИ.
-// Вызывается после resetCyberMatchState (он закрывает всё).
+// coopArmTraps — стартовое состояние ловушек и замков матча (§18.8, §18.6):
+// коды замков генерируются на матч, газ открыт и взведён, вода закрыта,
+// дверь Архива держит копия №7. Вызывается после resetCyberMatchState.
 func (w *world) coopArmTraps() {
 	now := w.now()
 	for _, d := range w.cyber.devices {
@@ -178,10 +201,17 @@ func (w *world) coopArmTraps() {
 			d.gasArmCount++
 		case "emp":
 			d.empReadyAt = time.Time{}
+		case "breaker":
+			d.open = false // §18.4: шахта лифта начинает матч без питания
 		}
 	}
-	if d := w.cyber.devices["exit0"]; d != nil {
-		d.locked = true // дверь здания держит копия №7 (§18.9)
+	w.coopGenCodes()
+	w.trapReset()
+	w.coopSpawnPatrols()
+	w.aiNew()
+	w.coopHeistArm()
+	for _, n := range w.cp.notes {
+		n.read = false
 	}
 }
 
@@ -196,7 +226,7 @@ func (w *world) coopResetMatch() {
 	for i := range cp.floors {
 		cp.floors[i] = coopFloorState{}
 	}
-	cp.cur, cp.kills, cp.losses, cp.extract, cp.over = 0, 0, 0, 0, false
+	cp.cur, cp.kills, cp.losses, cp.over = w.coopStartFloor(), 0, 0, false
 	for _, r := range cp.relays {
 		r.hp, r.dead = relayHP, false
 	}

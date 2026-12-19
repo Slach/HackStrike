@@ -33,7 +33,7 @@ export interface MiniSelf {
   yaw: number
 }
 
-export type MiniPropKind = 'terminal' | 'radio' | 'switch' | 'door' | 'camera' | 'gas' | 'fire' | 'valve' | 'srv' | 'keypad' | 'safe' | 'physafe' | 'liftbtn' | 'emp' | 'relay' | 'bridge' | 'droidport' | 'archive' | 'core' | 'sign' | 'arch' | 'lamp' | 'car' | 'crate' | 'stripe'
+export type MiniPropKind = 'terminal' | 'radio' | 'switch' | 'door' | 'camera' | 'gas' | 'fire' | 'valve' | 'srv' | 'keypad' | 'safe' | 'physafe' | 'liftbtn' | 'emp' | 'relay' | 'bridge' | 'droidport' | 'archive' | 'core' | 'sign' | 'arch' | 'lamp' | 'car' | 'crate' | 'stripe' | 'breaker' | 'turret' | 'mine' | 'zap' | 'laser' | 'crusher' | 'drain' | 'emptrap' | 'flood' | 'compactor' | 'trapdoor'
 
 export interface MiniProp {
   x: number
@@ -294,6 +294,10 @@ export class Minimap {
         ctx.beginPath()
         ctx.arc(x, y, 1.4, 0, Math.PI * 2)
         ctx.fill()
+      } else if (p.kind === 'breaker') {
+        // рубильник (§18.4): квадрат-щиток, жёлтый когда питание включено
+        ctx.fillStyle = p.open === true ? 'rgba(255,204,77,0.95)' : 'rgba(120,90,30,0.8)'
+        ctx.fillRect(x - 3, y - 3, 6, 6)
       } else if (p.kind === 'srv') {
         // SRV (§16.5): двойной квадрат-стойка, голубовато-белый
         ctx.fillStyle = 'rgba(230,245,255,0.25)'

@@ -44,8 +44,8 @@ func newRoom(m *gameMap) *room {
 }
 
 // newCoopRoom — комната коопа «СПУСК» (§18.1): отдельная горутина и мир.
-func newCoopRoom(m *gameMap, grids []*coopGrid) *room {
-	return newRoomWithWorld(newCoopWorld(m, grids))
+func newCoopRoom(m *gameMap) *room {
+	return newRoomWithWorld(newCoopWorld(m))
 }
 
 func newRoomWithWorld(w *world) *room {
@@ -60,9 +60,26 @@ func newRoomWithWorld(w *world) *room {
 	}
 }
 
+// simSpeed — во сколько раз быстрее реального времени живёт симуляция (флаг
+// -speed N; только e2e и локальные прогоны, на стенде — 1). Шаг тика остаётся
+// dt = 1/30: меняется лишь частота тиков, а часы мира (w.now) переведены со
+// настенных на тиковые — респаун, анти-флуд, волны и таймер матча идут с той же
+// скоростью, что и движение. Полный e2e коопа в реальном времени — ~12 минут,
+// почти всё время бот просто идёт.
+var simSpeed = 1
+
+// tickInterval — пауза между тиками с учётом simSpeed.
+func tickInterval() time.Duration {
+	return time.Second / time.Duration(tickRate*simSpeed)
+}
+
 func (r *room) run(ctx context.Context) {
-	ticker := time.NewTicker(time.Second / tickRate)
+	ticker := time.NewTicker(tickInterval())
 	defer ticker.Stop()
+	sim := time.Now() // тиковые часы мира (при simSpeed > 1)
+	if simSpeed > 1 {
+		r.world.now = func() time.Time { return sim }
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -79,6 +96,9 @@ func (r *room) run(ctx context.Context) {
 		case q := <-r.diagDump:
 			r.handleDiagDump(q) // §15.40
 		case <-ticker.C:
+			if simSpeed > 1 {
+				sim = sim.Add(time.Second / tickRate)
+			}
 			r.world.simulateTick()
 			r.flush()
 		}
@@ -101,6 +121,12 @@ func (r *room) handleLeave(c *client) {
 }
 
 func (r *room) handleInput(in taggedMessage) {
+	// Кадр читается reader'ом до leave, но select может обслужить leave раньше:
+	// send-канал уже закрыт, ответ (pong) паниковал на «send on closed channel»
+	// и ронял ОБЕ комнаты. Ушедшего клиента больше нет — кадр пустой.
+	if _, ok := r.clients[in.from.id]; !ok {
+		return
+	}
 	switch in.msg["t"] {
 	case "ping": // latency probe: echo the client timestamp back
 		r.sendTo(in.from, message{
@@ -135,10 +161,27 @@ func (r *room) handleInput(in taggedMessage) {
 func (r *room) flush() {
 	for _, om := range r.world.takeOut() {
 		if om.to == 0 {
+			if om.msg["t"] == "snap" && r.world.coop {
+				r.broadcastCoopSnap(om.msg)
+				continue
+			}
 			r.broadcast(om.msg)
 		} else if c := r.clients[om.to]; c != nil {
 			r.sendTo(c, om.msg)
 		}
+	}
+}
+
+// broadcastCoopSnap — снапшот коопа персонально (ГДД §18.12): блок coop
+// считается по этажу каждого игрока, остальное общее.
+func (r *room) broadcastCoopSnap(snap message) {
+	for _, c := range r.clients {
+		m := make(message, len(snap)+1)
+		for k, v := range snap {
+			m[k] = v
+		}
+		m["coop"] = r.world.coopSnapFor(r.world.players[c.id])
+		r.sendTo(c, m)
 	}
 }
 
@@ -191,10 +234,17 @@ func writer(ctx context.Context, c *client) {
 	}
 }
 
-// gameWS — общий WebSocket обеих комнат (ГДД §18.1, ревью владельца:
-// режим выбирается на join-экране, без URL-параметров). Первую рамку
-// читаем до регистрации: join с mode:"coop" уезжает в кооп-комнату,
-// иначе — в арену; выбранная комната получает уже прочитанный join.
+// preJoinIdle — сколько сервер терпит ТИШИНУ от ещё не присоединившегося
+// клиента (сканеры, зависшие табы). Отсчёт — от последнего кадра: вкладка на
+// join-экране живёт на ping'ах (каждые 5 с) и может не слать join сколь
+// угодно долго — общий дедлайн «10 с с момента connect» рвал её каждые 10 с.
+var preJoinIdle = 10 * time.Second
+
+// gameWS — общий WebSocket обеих комнат (ГДД §18.1, §9.2; ревью владельца:
+// режим выбирается на join-экране, без URL-параметров). Кадр join (или
+// watch — наблюдатель) читаем до регистрации: mode:"coop" уезжает в
+// кооп-комнату, иначе — в арену; выбранная комната получает уже прочитанный
+// кадр.
 func gameWS(arena, coop *room) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		conn, err := websocket.Accept(w, req, nil)
@@ -206,27 +256,50 @@ func gameWS(arena, coop *room) http.HandlerFunc {
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
 
-		// Первая рамка — всегда join; таймаут на «подключился и молчит»
-		// (сканеры, зависшие табы) — 10 с.
+		// До join — только ping/pong: браузер меряет RTT сразу после open и
+		// шлёт ping РАНЬШЕ join, а на join-экране может сидеть минуты. Комнату
+		// выбирает кадр join — первый не-ping кадр. Ранее её выбирал «первый
+		// кадр», им всегда оказывался ping, и игрок, выбравший «СПУСК» на
+		// join-экране, попадал в арену: карта «Спуска» поверх симуляции арены
+		// (баг-репорты владельца 2026-12-05 и 2026-12-19 «хожу сквозь стены»,
+		// ГДД §11).
 		var first message
-		rctx, rcancel := context.WithTimeout(ctx, 10*time.Second)
-		err = wsjson.Read(rctx, conn, &first)
-		rcancel()
-		if err != nil {
-			_ = conn.Close(websocket.StatusPolicyViolation, "join expected as the first frame")
-			return
+		for {
+			rctx, rcancel := context.WithTimeout(ctx, preJoinIdle)
+			err = wsjson.Read(rctx, conn, &first)
+			rcancel()
+			if err != nil {
+				_ = conn.Close(websocket.StatusPolicyViolation, "join expected as the first frame")
+				return
+			}
+			if str(first, "t") != "ping" {
+				break
+			}
+			pctx, pcancel := context.WithTimeout(ctx, 5*time.Second)
+			_ = wsjson.Write(pctx, conn, message{"t": "pong", "c": first["c"], "s": time.Now().UnixMilli(), "tick": 0})
+			pcancel()
 		}
+		// Комната — по mode в кадре (join; watch — наблюдатель без игрока:
+		// трекер/диагностика); ?mode=coop в URL сокета — явная глубокая
+		// ссылка, она приоритетнее.
 		target := arena
-		if str(first, "mode") == "coop" {
+		if room := req.URL.Query().Get("mode"); room != "" {
+			if room == "coop" {
+				target = coop
+			}
+		} else if str(first, "mode") == "coop" {
 			target = coop
 		}
 		c := &client{id: nextClientID.Add(1), conn: conn, send: make(chan message, 64)}
 		target.join <- c
 		go writer(ctx, c)
-		select {
-		case target.inputs <- taggedMessage{from: c, msg: first}:
-		case <-ctx.Done():
-			return
+		// watch комнате не нужен: это не ввод, игрок не создаётся
+		if str(first, "t") != "watch" {
+			select {
+			case target.inputs <- taggedMessage{from: c, msg: first}:
+			case <-ctx.Done():
+				return
+			}
 		}
 		target.reader(ctx, c) // blocks until the client disconnects
 	}

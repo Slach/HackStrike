@@ -2512,7 +2512,7 @@
   },
   {
    "kind": "srv",
-   "id": "srv1",
+   "id": "doorkey",
    "pos": [
     32,
     1,
@@ -2522,7 +2522,7 @@
   {
    "kind": "cable",
    "id": "c33",
-   "from": "srv1",
+   "from": "doorkey",
    "to": "s1",
    "bw": 20,
    "points": [
@@ -2551,7 +2551,7 @@
   {
    "kind": "cable",
    "id": "c34",
-   "from": "srv1",
+   "from": "doorkey",
    "to": "s2",
    "bw": 20,
    "points": [

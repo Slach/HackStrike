@@ -4074,23 +4074,53 @@
       #coopObj { color: rgba(234, 255, 243, 0.82); }
       #coopWave, #coopLeft { color: #ffd237; }
       #coopScore { color: rgba(234, 255, 243, 0.6); font-size: 11px; }
+      /* §18.6: коды шлюзов, известные команде (из носителей/реле/рубильников) —
+         постоянно: плашку о находке в бою легко прозевать (вопрос владельца
+         2026-12-19: «убил носителя — как забрать?») */
+      #coopCodes { color: #37ff9b; letter-spacing: 2px; }
+      .coop-toast.code {
+        color: #37ff9b; border-color: #37ff9b; font-size: 15px; letter-spacing: 2px;
+        padding: 10px 22px; animation: coopLine 0.25s, codePop 0.6s;
+      }
+      @keyframes codePop { from { transform: scale(1.25); } to { transform: none; } }
       body.hackmode #coopBar { display: none !important; }
       .coop-panel { max-width: 660px; }
       .coop-head {
         color: var(--cy); font-size: 13px; letter-spacing: 3px; margin-bottom: 14px;
         border-bottom: 1px solid var(--line); padding-bottom: 8px;
       }
-      .coop-intro p, .coop-lines p {
+      /* интро остаётся по центру — это титул */
+      .coop-intro p {
         margin: 0 0 10px; font-size: 15px; line-height: 1.6; letter-spacing: 0.5px;
         opacity: 0; animation: coopLine 0.5s forwards;
       }
       @keyframes coopLine { to { opacity: 1; } }
-      .coop-opts { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
-      .coop-opt {
-        text-align: left; padding: 10px 12px; background: rgba(55, 255, 155, 0.06);
-        border: 1px solid var(--line); color: var(--ink); font: inherit; font-size: 13px;
-        cursor: pointer; letter-spacing: 0.5px;
+      /* беседа — терминал: реплики влево, строка за строкой (жалоба владельца
+         2026-12-19: «криво по центру текст выровнен») */
+      #coopDlg .panel { text-align: left; }
+      .coop-lines {
+        display: flex; flex-direction: column; gap: 12px;
+        padding: 4px 0 4px 14px; border-left: 2px solid rgba(55, 255, 155, 0.45);
+        min-height: 3.2em;
       }
+      .coop-lines p {
+        margin: 0; font-size: 15px; line-height: 1.65; letter-spacing: 0.3px;
+        text-wrap: pretty;
+        opacity: 0; transform: translateY(4px); animation: coopLine 0.45s forwards;
+      }
+      .coop-lines p::before {
+        content: '▸'; color: var(--cy); margin-right: 8px; font-size: 12px;
+      }
+      @keyframes coopLine { to { opacity: 1; transform: none; } }
+      .coop-opts { display: flex; flex-direction: column; gap: 6px; margin-top: 20px; }
+      .coop-opt {
+        display: flex; align-items: baseline; gap: 10px;
+        text-align: left; padding: 10px 14px; background: rgba(55, 255, 155, 0.06);
+        border: 1px solid var(--line); border-left-width: 3px; color: var(--ink);
+        font: inherit; font-size: 14px; cursor: pointer; letter-spacing: 0.3px;
+        transition: background 0.12s, border-color 0.12s, transform 0.12s;
+      }
+      .coop-opt:hover { background: rgba(55, 255, 155, 0.16); border-color: var(--cy); transform: translateX(3px); }
       .coop-opt:hover { background: rgba(55, 255, 155, 0.16); }
       .coop-opt.ghost { border-style: dashed; color: rgba(234, 255, 243, 0.7); }
       #coopPuzzle { z-index: 13; }
@@ -4160,6 +4190,7 @@
       <span id="coopWave"></span>
       <span id="coopLeft"></span>
       <span id="coopScore"></span>
+      <span id="coopCodes"></span>
     </div>
     <!-- Указатель цели этажа (§18.10): куда идти — шлюз/спуск/копия №7 -->
     <div id="coopGoal" class="hidden">

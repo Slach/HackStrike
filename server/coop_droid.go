@@ -8,15 +8,16 @@ import (
 	"time"
 )
 
-// Дроиды ИИ (ГДД §18.3): записи *player с bot != nil. Сервер — источник
-// истины: путь BFS по сетке этажа, стрельба — бросок точности по
-// дистанции. Дроиды не покидают свой этаж (шахты/лестницы для сетки
-// непроходимы).
+// Дроиды ИИ (ГДД §18.7): записи *player с bot != nil. Сервер — источник
+// истины: путь BFS по навигационной сетке (nav.go — считается из
+// коллайдеров карты), стрельба — бросок точности по дистанции. Дроиды не
+// покидают свой этаж и не заходят в безопасные зоны.
 
 const (
 	coopSightRange  = 24.0
 	coopRepathEvery = 500 * time.Millisecond
 	coopFollowDist  = 3.0 // союзный дроид держится в 3 м от хозяина
+	coopNodeReach   = 0.2 // узел сетки (0,5 м) считается пройденным в 20 см
 )
 
 // droidType — v0-баланс дроидов (§18.3; править через ГДД).
@@ -41,18 +42,31 @@ var droidKinds = []string{"scout", "guard", "tank"}
 
 // droidAI — состояние ИИ и «жизни» дроида.
 type droidAI struct {
-	kind      string
-	floor     int
-	path      []coopCellIdx
-	pathAt    int
-	repathAt  time.Time
-	lastShot  time.Time
-	stunUntil time.Time // ЭМИ-оглушение (§18.6)
-	home      vec3
-	ally      bool   // перепрошит (subvert, §18.7): team 0, слушается хозяина
-	owner     uint64 // хакер, перепрошивший дроида
-	deadAt    time.Time
-	told      bool // код шлюза уже извлечён из памяти
+	kind       string
+	floor      int
+	path       []navPt
+	pathAt     int
+	repathAt   time.Time
+	lastShot   time.Time
+	stunUntil  time.Time // ЭМИ-оглушение (§18.6)
+	home       vec3
+	ally       bool   // перепрошит (subvert, §18.7): team 0, слушается хозяина
+	owner      uint64 // хакер, перепрошивший дроида
+	deadAt     time.Time
+	told       bool   // код шлюза уже извлечён из памяти
+	aiDefender bool   // это ИИ-защитник (§18.10), а не дроид: тела нет
+	chaser     bool   // преследователь погони (§18.11): идёт за носителем через этажи
+	pass       string // §18.6: группа кода шлюза — дроид «носитель пропуска»; смерть отдаёт код команде
+	// анти-застревание: узел, к которому дроид не может подойти физически
+	// (сетка считает опору «накрытой», а корпус в щель не лезет), закрыт
+	// до avoid[n]; stuckAt/stuckPos — с каких пор дроид не сдвигается
+	avoid    map[navPt]time.Time
+	stuckAt  time.Time
+	stuckPos vec3
+	// patrol — маршрут патруля (§18.7): [][x,z] из пропса порта; пока дроид не
+	// увидел цель, ходит по нему; patrolAt — к какому пункту идёт
+	patrol   [][2]float64
+	patrolAt int
 }
 
 // coopHumans — число людей в комнате (дроиды не в счёт).
@@ -70,25 +84,29 @@ func (w *world) coopHumans() int {
 func (w *world) coopPorts(f int) []vec3 {
 	var out []vec3
 	for _, p := range w.m.props {
-		if p.Kind == "droidport" && coopFloorOf(p.Pos[1]) == f {
+		if p.Kind == "droidport" && w.coopFloorOf(p.Pos[1]) == f {
 			out = append(out, vec3(p.Pos))
 		}
 	}
 	return out
 }
 
-// spawnWave — волна этажа (§18.3): размер = база × (0.5 + 0.5·n), n —
-// игроки (1..4); спавн из портов, дальние от игроков первыми. Возвращает
-// число заспавненных дроидов.
+// spawnWave — волна этажа (§18.7): размер = база × (0.5 + 0.5·n), n —
+// игроки (1..4); база и состав — из файла уровня; спавн из портов, дальние
+// от игроков первыми. Возвращает число заспавненных дроидов.
 func (w *world) spawnWave(f int, humans int) int {
-	spec := &coopFloorSpec[f]
+	spec := &w.m.Floors[f].Wave
 	if humans < 1 {
 		humans = 1
 	}
 	if humans > 4 {
 		humans = 4
 	}
-	n := int(math.Round(float64(spec.wave) * (0.5 + 0.5*float64(humans))))
+	n := coopWaveSize(spec.Base, humans)
+	if f >= 5 && w.coopFactoryHeld() {
+		// §18.7: коммутатор цеха (−4) наш — волны глубже вдвое меньше
+		n = (n + 1) / 2
+	}
 	ports := w.coopPorts(f)
 	if len(ports) == 0 || n <= 0 {
 		return 0
@@ -115,10 +133,91 @@ func (w *world) spawnWave(f int, humans int) int {
 		p := ranked[i%len(ranked)].pos
 		// разброс внутри клетки, чтобы волна не стояла в точке
 		p = p.add(vec3{(w.cp.rnd.Float64() - 0.5) * 1.6, 0, (w.cp.rnd.Float64() - 0.5) * 1.6})
-		w.spawnDroid(droidPickKind(spec.mix, w.cp.rnd.Float64()*100), f, p)
+		kind := droidPickKind(spec.Mix, w.cp.rnd.Float64()*100)
+		if i == 0 && w.coopPassNeeded(f) {
+			kind = "guard" // носитель пропуска — заметный: крупнее разведчика
+		}
+		b := w.spawnDroid(kind, f, p)
+		if i == 0 && w.coopPassNeeded(f) {
+			b.bot.pass = w.cp.groups[w.coopNextFloor(f)]
+		}
 	}
 	log.Printf("coop: floor %d wave %d droids", f+1, n)
 	return n
+}
+
+// coopPassNeeded — этаж открывает спуск пропуском (gate:"pass", §18.6), код
+// ещё не известен и живого носителя на этаже нет: первый дроид волны —
+// носитель. Записок у шлюзов больше нет (ревью владельца 2026-12-19
+// «эти записочки это как-то тупо»).
+func (w *world) coopPassNeeded(f int) bool {
+	if f < 0 || f >= len(w.m.Floors) || w.m.Floors[f].Gate != "pass" {
+		return false
+	}
+	g := w.coopNextGroup(f)
+	if g == "" || w.cp.known[g] {
+		return false
+	}
+	for _, pl := range w.players {
+		if pl.bot != nil && pl.alive && pl.bot.pass == g {
+			return false
+		}
+	}
+	return true
+}
+
+// coopPassTick — носитель убит (кем угодно): пропуск поднят — команда
+// узнаёт код шлюза. Смерть носителя бывает в пяти местах (бой, ловушки,
+// бездна), поэтому проверка — одной проходкой по тикам.
+func (w *world) coopPassTick() {
+	for _, pl := range w.players {
+		if pl.bot == nil || pl.alive || pl.bot.pass == "" {
+			continue
+		}
+		g := pl.bot.pass
+		pl.bot.pass = ""
+		if next := w.coopFloorIndexOfGroup(g); next >= 0 {
+			w.coopReveal(g, fmt.Sprintf("ПРОПУСК · КОД ШЛЮЗА %s", w.m.Floors[next].Label))
+			log.Printf("coop: pass %s taken on floor %d", g, w.m.Floors[pl.bot.floor].N)
+			// в кармане носителя подземного этажа — обрывок кода лифта:
+			// «мясной» путь к шахте (записок-обрывков больше нет, §18.6);
+			// носители на −3, −4, −7 дают все три разряда
+			if pl.bot.floor >= 2 {
+				for part := 0; part < 3; part++ {
+					if w.cp.shaftParts&(1<<part) == 0 {
+						w.coopRevealShaft(part, "В КАРМАНЕ НОСИТЕЛЯ · ОБРЫВОК КОДА ЛИФТА")
+						break
+					}
+				}
+			}
+		}
+	}
+}
+
+// coopFloorIndexOfGroup — индекс этажа, на котором стоят двери группы.
+func (w *world) coopFloorIndexOfGroup(g string) int {
+	for f, gr := range w.cp.groups {
+		if gr == g {
+			return f
+		}
+	}
+	return -1
+}
+
+// coopUnlockGroup — механизм шлюза сработал (реле разбито, рубильник
+// включен): команда узнаёт код группы, и двери группы открываются навсегда.
+func (w *world) coopUnlockGroup(g, title string) {
+	if g == "" || w.cp.codes[g] == "" {
+		return
+	}
+	w.coopReveal(g, title)
+	for id, d := range w.cyber.devices {
+		if d.kind == "door" && d.codeGroup == g && (d.locked || !d.open) {
+			d.locked = false
+			d.open = true
+			log.Printf("coop: gate %s open (%s)", id, title)
+		}
+	}
 }
 
 // droidPickKind — тип по процентному составу волны.
@@ -154,7 +253,15 @@ func (w *world) droidEnemyOf(b *player) []*player {
 	var out []*player
 	f := b.bot.floor
 	for _, pl := range w.players {
-		if pl.id == b.id || !pl.alive || pl.team == b.team || coopFloorOf(pl.pos[1]) != f {
+		// преследователь видит цель на любом этаже (погоня §18.11)
+		if pl.id == b.id || !pl.alive || pl.team == b.team || pl.protected(w.now()) || (!b.bot.chaser && w.coopFloorOf(pl.pos[1]) != f) {
+			continue
+		}
+		// безопасная зона — убежище на любом этаже: того, кто в ней, дроид
+		// не обстреливает. Под землёй это клетки лестниц с чекпойнтом —
+		// иначе дроиды вставали в открытом проёме шлюза и убивали игрока в
+		// точке респауна каждые 9 с; на улице — зона эвакуации у спавна
+		if ef := w.coopFloorOf(pl.pos[1]); ef < len(w.m.Floors) && w.coopInSafe(ef, pl.pos[0], pl.pos[2]) {
 			continue
 		}
 		out = append(out, pl)
@@ -168,6 +275,7 @@ func (w *world) droidEnemyOf(b *player) []*player {
 func (w *world) droidTick(b *player, now time.Time) {
 	ai := b.bot
 	typ := droidTypes[ai.kind]
+	w.coopEMPField(b, now)
 	if now.Before(ai.stunUntil) {
 		return
 	}
@@ -193,8 +301,18 @@ func (w *world) droidTick(b *player, now time.Time) {
 		}
 	} else {
 		move = target
+		if move == nil && ai.chaser {
+			move = w.coopHeistTarget() // погоня: за носителем через этажи
+		}
 		if move == nil {
 			move = w.droidNearestHuman(b)
+		}
+		// тревога (§18.7): вне прямой видимости дроид идёт к точке тревоги
+		if move == nil {
+			if spot, ok := w.alarmTarget(ai.floor, now); ok {
+				w.droidMove(b, spot, typ.speed, now)
+				return
+			}
 		}
 	}
 	if target != nil && best <= typ.rng {
@@ -207,7 +325,36 @@ func (w *world) droidTick(b *player, now time.Time) {
 	}
 	if move != nil {
 		w.droidMove(b, move.pos, typ.speed, now)
+		return
 	}
+	// патруль (§18.7): врагов не видно и тревоги нет — по своему маршруту
+	if len(ai.patrol) > 0 {
+		wpt := ai.patrol[ai.patrolAt]
+		if math.Hypot(wpt[0]-b.pos[0], wpt[1]-b.pos[2]) < 0.6 {
+			ai.patrolAt = (ai.patrolAt + 1) % len(ai.patrol)
+			wpt = ai.patrol[ai.patrolAt]
+		}
+		w.droidMove(b, vec3{wpt[0], b.pos[1], wpt[1]}, typ.speed*0.55, now)
+	}
+}
+
+// coopEMPField — враждебный дроид в радиусе действующего ЭМИ-поля (§18.6)
+// оглушён до конца поля, в какой бы момент он ни вошёл.
+func (w *world) coopEMPField(b *player, now time.Time) {
+	if b.team != 1 || b.bot.ally || len(w.cp.empFields) == 0 {
+		return
+	}
+	live := w.cp.empFields[:0]
+	for _, f := range w.cp.empFields {
+		if !now.Before(f.until) {
+			continue // поле погасло
+		}
+		live = append(live, f)
+		if b.pos.sub(f.dev.pos).length() <= empRadius && b.bot.stunUntil.Before(f.until) {
+			b.bot.stunUntil = f.until
+		}
+	}
+	w.cp.empFields = live
 }
 
 // droidNearestHuman — ближайший живой человек на этаже дроида.
@@ -215,7 +362,13 @@ func (w *world) droidNearestHuman(b *player) *player {
 	var best *player
 	bd := math.Inf(1)
 	for _, pl := range w.players {
-		if pl.bot != nil || !pl.alive || coopFloorOf(pl.pos[1]) != b.bot.floor {
+		if pl.bot != nil || !pl.alive || pl.protected(w.now()) || w.coopFloorOf(pl.pos[1]) != b.bot.floor {
+			continue
+		}
+		// игрок в безопасной зоне для дроида не существует: иначе волны
+		// стекаются к выходу с чекпойнта и кемпят там (стрелять не могут, но
+		// встречают всех выходящих). Дроиды замечают вышедшего по видимости
+		if f := w.coopFloorOf(pl.pos[1]); w.coopInSafe(f, pl.pos[0], pl.pos[2]) {
 			continue
 		}
 		if d := pl.pos.sub(b.pos).length(); d < bd {
@@ -225,40 +378,77 @@ func (w *world) droidNearestHuman(b *player) *player {
 	return best
 }
 
-// droidMove — шаг по маршруту к клетке цели: путь BFS по сетке этажа,
-// пересчёт 2 Гц; движение теми же осями/физикой, что у игроков (двери и
-// геометрия — те же коллизии).
+// droidChaseAllow — фильтр преследователя: все этажи (сетка связана
+// лестницами). Клетки лестниц — безопасные зоны этажей, поэтому под землёй
+// преследователям открыты и они; улица и 0-й этаж остаются убежищем
+// (зона эвакуации и спавн — дроид туда не заходит).
+func (w *world) droidChaseAllow(n navPt) bool {
+	f := w.coopFloorOf(n.y())
+	if f < len(w.m.Floors) && w.m.Floors[f].N >= 0 && w.coopInSafe(f, n.x(), n.z()) {
+		return false
+	}
+	return w.navDoorPassable(n)
+}
+
+// droidMove — шаг по маршруту к цели: путь BFS по навигационной сетке
+// (свой этаж, вне безопасных зон), пересчёт 2 Гц; движение теми же осями и
+// физикой, что у игроков (двери и геометрия — те же коллизии). Цель в
+// безопасной зоне или недостижима — дроид идёт к ближней разрешённой точке
+// и ждёт игрока там.
 func (w *world) droidMove(b *player, to vec3, speed float64, now time.Time) {
 	ai := b.bot
-	cell := coopCellOf(to)
-	if len(ai.path) == 0 || !now.Before(ai.repathAt) || ai.path[len(ai.path)-1] != cell {
-		// путь дроида не ведёт в карман прибытия; цель в укрытии — идём к
-		// ближнему входу в него и ждём игрока на границе
-		g := w.cp.grids[ai.floor]
-		ai.path = g.pathBot(coopCellOf(b.pos), cell)
-		if len(ai.path) == 0 {
-			for _, gate := range []coopCellIdx{{8, 6}, {8, 10}} {
-				if ai.path = g.pathBot(coopCellOf(b.pos), gate); len(ai.path) > 0 {
-					break
+	g := w.cp.nav
+	cur, ok := g.nodeNear(b.pos)
+	if !ok {
+		return
+	}
+	if len(ai.path) == 0 || !now.Before(ai.repathAt) {
+		allow := w.droidAllow(ai.floor)
+		if ai.chaser {
+			allow = w.droidChaseAllow // любые этажи, вне безопасных зон
+		}
+		if len(ai.avoid) > 0 {
+			base := allow
+			allow = func(n navPt) bool {
+				if t, bad := ai.avoid[n]; bad && now.Before(t) {
+					return false // физически недостижим — обходим
 				}
+				return base(n)
 			}
 		}
+		ai.path = g.route(cur, to, allow)
 		ai.pathAt = 1
 		ai.repathAt = now.Add(coopRepathEvery)
 	}
 	if len(ai.path) <= 1 {
-		return // пути нет (цель в укрытии) либо дроид уже в клетке цели
+		return // пути нет (стоит на месте)
 	}
 	for ai.pathAt < len(ai.path)-1 {
-		x, z := coopCellCenter(ai.path[ai.pathAt].cx, ai.path[ai.pathAt].cz)
-		if math.Hypot(x-b.pos[0], z-b.pos[2]) > 0.45 {
+		n := ai.path[ai.pathAt]
+		if math.Hypot(n.x()-b.pos[0], n.z()-b.pos[2]) > coopNodeReach {
 			break
 		}
 		ai.pathAt++
 	}
-	wx, wz := coopCellCenter(ai.path[ai.pathAt].cx, ai.path[ai.pathAt].cz)
-	if ai.pathAt == len(ai.path)-1 {
-		wx, wz = to[0], to[2] // последняя точка — сама цель
+	// застрял: секунду не сдвигался, хотя путь есть — следующий узел
+	// физически недостижим, закрыт на 10 с и маршрут перевычисляется
+	if math.Hypot(b.pos[0]-ai.stuckPos[0], b.pos[2]-ai.stuckPos[2]) < 0.05 {
+		if now.Sub(ai.stuckAt) >= time.Second && ai.pathAt < len(ai.path)-1 {
+			if ai.avoid == nil {
+				ai.avoid = map[navPt]time.Time{}
+			}
+			ai.avoid[ai.path[ai.pathAt]] = now.Add(10 * time.Second)
+			ai.path, ai.pathAt, ai.repathAt = nil, 0, time.Time{}
+			ai.stuckAt = now
+			return
+		}
+	} else {
+		ai.stuckAt, ai.stuckPos = now, b.pos
+	}
+	n := ai.path[ai.pathAt]
+	wx, wz := n.x(), n.z()
+	if last := ai.path[len(ai.path)-1]; ai.pathAt == len(ai.path)-1 && last.ix == g.key(to[0], to[2]).ix && last.iz == g.key(to[0], to[2]).iz {
+		wx, wz = to[0], to[2] // цель достижима точно — идём в неё
 	}
 	dx, dz := wx-b.pos[0], wz-b.pos[2]
 	d := math.Hypot(dx, dz)

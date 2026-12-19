@@ -430,6 +430,12 @@ func TestRoomMessageFlow(t *testing.T) {
 	if _, open := <-c1.send; open {
 		t.Fatalf("leave must close the send channel")
 	}
+
+	// Гонка reader/leave (падение стенда-копии 2026-12-19): кадр ушедшего
+	// клиента обслужен ПОСЛЕ leave — раньше ответ паниковал «send on closed
+	// channel» и ронял обе комнаты. Тест падает паникой без защиты.
+	r.handleInput(taggedMessage{from: c1, msg: message{"t": "ping", "c": 43.0}})
+	r.handleInput(taggedMessage{from: c1, msg: message{"t": "input", "keys": map[string]float64{"w": 1}}})
 }
 
 // Drop-политика: переполненный send-канал не блокирует комнату.

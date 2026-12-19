@@ -131,17 +131,28 @@ var deviceStats = map[string]struct {
 	cpu, npu, net float64
 	ram           int
 }{
-	"terminal": {cpu: 0.5, npu: 0, net: 100, ram: 2},
-	"radio":    {cpu: 0.1, npu: 0, net: 20, ram: 1},
-	"switch":   {cpu: 0.2, npu: 0, net: 100, ram: 1},
-	"door":     {cpu: 0.2, npu: 0, net: 100, ram: 1},
-	"gas":      {cpu: 0.2, npu: 0, net: 100, ram: 1},   // §14.2: клапан — контроллер, как дверь
-	"valve":    {cpu: 0.2, npu: 0, net: 100, ram: 1},   // §14.6.1: водяной клапан — контроллер, как газовый
-	"camera":   {cpu: 0.2, npu: 0, net: 100, ram: 1},   // §13.7: сенсор, как switch
-	"srv":      {cpu: 1.0, npu: 1.0, net: 100, ram: 4}, // §16.5: сервер — CPU+NPU станция
-	"keypad":   {cpu: 0.1, npu: 0, net: 10, ram: 1},    // §16.7: клавиатура замка — контроллер
-	"safe":     {cpu: 0.2, npu: 0, net: 100, ram: 1},   // §16.6: NETSAFE — хранилище без NPU (decrypt-станции — SRV/дека)
-	"emp":      {cpu: 0.3, npu: 0, net: 100, ram: 1},   // §18.6: ЭМИ-излучатель — контроллер, как клапан
+	"terminal":  {cpu: 0.5, npu: 0, net: 100, ram: 2},
+	"radio":     {cpu: 0.1, npu: 0, net: 20, ram: 1},
+	"switch":    {cpu: 0.2, npu: 0, net: 100, ram: 1},
+	"door":      {cpu: 0.2, npu: 0, net: 100, ram: 1},
+	"gas":       {cpu: 0.2, npu: 0, net: 100, ram: 1},   // §14.2: клапан — контроллер, как дверь
+	"valve":     {cpu: 0.2, npu: 0, net: 100, ram: 1},   // §14.6.1: водяной клапан — контроллер, как газовый
+	"camera":    {cpu: 0.2, npu: 0, net: 100, ram: 1},   // §13.7: сенсор, как switch
+	"srv":       {cpu: 1.0, npu: 1.0, net: 100, ram: 4}, // §16.5: сервер — CPU+NPU станция
+	"keypad":    {cpu: 0.1, npu: 0, net: 10, ram: 1},    // §16.7: клавиатура замка — контроллер
+	"safe":      {cpu: 0.2, npu: 0, net: 100, ram: 1},   // §16.6: NETSAFE — хранилище без NPU (decrypt-станции — SRV/дека)
+	"emp":       {cpu: 0.3, npu: 0, net: 100, ram: 1},   // §18.6: ЭМИ-излучатель — контроллер, как клапан
+	"breaker":   {cpu: 0.2, npu: 0, net: 100, ram: 1},   // §18.4: рубильник питания — контроллер, как клапан
+	"crusher":   {cpu: 0.2, npu: 0, net: 100, ram: 1},   // §18.8: ловушки — контроллеры, как клапан
+	"trapdoor":  {cpu: 0.2, npu: 0, net: 100, ram: 1},
+	"compactor": {cpu: 0.2, npu: 0, net: 100, ram: 1},
+	"mine":      {cpu: 0.2, npu: 0, net: 100, ram: 1},
+	"turret":    {cpu: 0.2, npu: 0, net: 100, ram: 1},
+	"zap":       {cpu: 0.2, npu: 0, net: 100, ram: 1},
+	"laser":     {cpu: 0.2, npu: 0, net: 100, ram: 1},
+	"emptrap":   {cpu: 0.3, npu: 0, net: 100, ram: 1},
+	"flood":     {cpu: 0.2, npu: 0, net: 100, ram: 1},
+	"drain":     {cpu: 0.2, npu: 0, net: 100, ram: 1}, // §18.8: слив затопляемой камеры
 }
 
 // deviceHalfExtents — корпус устройства для коллизии: [halfW, height,
@@ -165,6 +176,8 @@ func deviceHalfExtents(kind string) vec3 {
 		return vec3{0.17, 1.1, 0.17} // §16.12: пьедестал кнопки лифта — сплошной
 	case "emp":
 		return vec3{0.5, 1.6, 0.4} // §18.6: шкаф-излучатель — непроходим
+	case "breaker":
+		return vec3{0.3, 1.2, 0.12} // §18.4: щиток с рубильником на стене
 	default:
 		return vec3{}
 	}
@@ -193,6 +206,13 @@ type devJob struct {
 	by       uint64
 	team     int
 	progress float64
+
+	// копия с хоста (кооп §18.11): dst != "" — джоба копирования, запущенная
+	// игроком и пережившая его jack-out; mbps — полоса маршрута на старте,
+	// enc — снапшот источника (как у cp деки)
+	dst  string
+	mbps float64
+	enc  bool
 }
 
 // memCapacityByKind — MEM-ёмкость хоста по типу (§16.1, МБ).
@@ -206,7 +226,7 @@ func memCapacityByKind(kind string) int {
 		return 16
 	case "safe": // NETSAFE (итерация 5)
 		return 128
-	case "srv": // SRV1–SRV3 (итерация 3)
+	case "srv": // DOORKEY–SRV3 (итерация 3)
 		return 512
 	default: // дверь/клапан/газ
 		return 8
@@ -230,6 +250,8 @@ type device struct {
 	code       string
 	disabled   bool
 	empReadyAt time.Time
+	sleep      bool // обесточенная турель: стреляет только за хозяина-игрока
+	local      bool // локальный сегмент: доступ только с соседней точки входа
 
 	// mem/items — MEM-хранилище данных (§16.1): ёмкость по типу + лежащие
 	// items. memFree считается динамически (items + активные резервации
@@ -250,17 +272,28 @@ type device struct {
 	safeLevel map[int]int
 	safeAt    map[int]time.Time
 
-	owner         uint64          // владелец trojan (0 = нейтральное)
-	open          bool            // дверь/газ (§14.2): стартует закрытой
-	locked        bool            // §16.7: d3 заперта код-замком (клавиатура)
-	lockedDefault bool            // исходная запертость из карты (сброс на новом матче)
-	keypadFor     string          // §16.7: keypad — id двери, которой управляет
-	gasArmAt      time.Time       // газ (§14.2): момент последнего взвода клапана; нулевой = не взведён
-	gasArmCount   uint64          // газ: счётчик взводов для ключа накопленного долга (resync-устойчив)
-	vulnedBy      map[uint64]bool // хакеры с завершённым vulnscan (M2: навсегда)
-	watcherBy     map[uint64]bool // хакеры с установленным watcher-триггером (§13.1)
-	firewalled    uint64          // хозяин firewall-фильтра точки входа (§13.5; 0 = нет)
-	antivirused   uint64          // хозяин antivirus-процесса (§13.6; 0 = нет)
+	owner         uint64 // владелец trojan (0 = нейтральное)
+	open          bool   // дверь/газ (§14.2): стартует закрытой
+	locked        bool   // §16.7: d3 заперта код-замком (клавиатура)
+	lockedDefault bool   // исходная запертость из карты (сброс на новом матче)
+	// Кооп §18.6: codeLen — длина кода (сам код сервер генерирует на матч),
+	// codeGroup — двери одной группы открываются одним кодом, heldBy — дверь
+	// держит архивная копия до пятнашек. freeze — клавиатура: заморозка
+	// панели после неверного кода (у всех игроков), freezeUntil — до когда.
+	codeLen     int
+	codeGroup   string
+	heldBy      string
+	freeze      time.Duration
+	freezeUntil time.Time
+	// needs (§18.4): рубильник, без питания которого замок/лифт не отвечают.
+	needs       string
+	keypadFor   string          // §16.7: keypad — id двери, которой управляет
+	gasArmAt    time.Time       // газ (§14.2): момент последнего взвода клапана; нулевой = не взведён
+	gasArmCount uint64          // газ: счётчик взводов для ключа накопленного долга (resync-устойчив)
+	vulnedBy    map[uint64]bool // хакеры с завершённым vulnscan (M2: навсегда)
+	watcherBy   map[uint64]bool // хакеры с установленным watcher-триггером (§13.1)
+	firewalled  uint64          // хозяин firewall-фильтра точки входа (§13.5; 0 = нет)
+	antivirused uint64          // хозяин antivirus-процесса (§13.6; 0 = нет)
 
 	// backplane — switch: суммарная шина транзита, МБ/с (§16.3). Все
 	// трансферы/сканы ЧЕРЕЗ свитч делят её по-честному; слабый свитч = узкое
@@ -345,6 +378,10 @@ type liftState struct {
 
 	yHi, yLo, target float64
 	reusable         bool
+	// Кооп §18.4: speed — скорость платформы (арена — liftSpeed), needs —
+	// рубильник питания шахты.
+	speed float64
+	needs string
 }
 
 // firePool — полоса огня (§14.6.1): НЕ сетевое устройство — ни owner/vuln,
@@ -401,7 +438,7 @@ func buildCyber(m *gameMap) *cyberState {
 			// определению — устройства нет). Состояние на world.
 			continue
 		}
-		if p.Kind == "relay" || p.Kind == "bridge" || p.Kind == "pit" || p.Kind == "droidport" || p.Kind == "archive" || p.Kind == "core" {
+		if p.Kind == "relay" || p.Kind == "bridge" || p.Kind == "pit" || p.Kind == "droidport" || p.Kind == "archive" || p.Kind == "core" || p.Kind == "note" || p.Kind == "tape" || p.Kind == "extract" {
 			// Кооп §18: реле (HP, стреляют), мост (платформа), бездна
 			// (объём), дроид-порт, терминал-архив и ядро — физика/декор,
 			// состояние на world.cp; в графе их нет.
@@ -440,13 +477,19 @@ func buildCyber(m *gameMap) *cyberState {
 			// §16.5: встроенный щит ×3 — свойство железа, не программа
 			d.shield = shieldMax
 		}
+		d.needs = p.Needs // §18.4: рубильник питания (шахта лифта)
+		d.sleep = p.Sleep
+		d.local = p.Local
 		if d.kind == "keypad" {
-			d.keypadFor = p.To // §16.7: клавиатура — контроллер своей двери
+			d.keypadFor = p.To                                        // §16.7: клавиатура — контроллер своей двери
+			d.freeze = time.Duration(p.Freeze * float64(time.Second)) // §18.6: заморозка панели
 		}
 		if d.kind == "door" {
 			d.locked = p.Locked
 			d.lockedDefault = p.Locked
-			d.code = p.Code // §18.4: код этой двери (кооп); пусто = глобальный door_key
+			d.code = p.Code // код из карты (кооп §18 рев.: кодов в карте нет — генерирует сервер)
+			d.codeLen = p.CodeLen
+			d.codeGroup = codeGroupOf(p)
 			d.box = aabb{
 				min: vec3{p.Pos[0] - p.Size[0]/2, p.Pos[1], p.Pos[2] - p.Size[2]/2},
 				max: vec3{p.Pos[0] + p.Size[0]/2, p.Pos[1] + p.Size[1], p.Pos[2] + p.Size[2]/2},
@@ -478,6 +521,15 @@ func buildCyber(m *gameMap) *cyberState {
 		}
 		cs.devices[d.id] = d
 		cs.order = append(cs.order, d.id)
+	}
+	// Второй проход по физическим объектам: архив копии №7 держит дверь
+	// (кооп §18.3) — дверь уже в cs.devices.
+	for _, p := range m.props {
+		if p.Kind == "archive" && p.Holds != "" {
+			if d := cs.devices[p.Holds]; d != nil {
+				d.heldBy = p.ID
+			}
+		}
 	}
 	// Второй проход: огонь ссылается на свой клапан (§14.6.1) — клапаны уже
 	// в cs.devices (валидация карты гарантирует существование).
@@ -743,6 +795,12 @@ func (w *world) jackTargetScored(pl *player) (*device, float64) {
 		if d.kind == "keypad" {
 			continue
 		}
+		// обесточенная турель — не точка входа (иначе у терминала она
+		// «ближе» и space начинает дорогой вход в неё вместо джек-ина);
+		// взламывают по сети
+		if d.sleep {
+			continue
+		}
 		r := jackTerminalRadius
 		if d.kind == "radio" {
 			r = d.radius
@@ -1004,6 +1062,16 @@ func (w *world) jackChannelTick(pl *player, dt float64) {
 }
 
 func (w *world) jackin(pl *player, dev *device) {
+	// §18.11: носитель кассеты занят руками — входа нет (как PHYSAFE)
+	if pl.carry {
+		w.denied(pl, "carry", "jackin", dev.id)
+		return
+	}
+	// §18.8: ЭМИ-ловушка выбросила хакера — дека перегружена, входа нет
+	if w.coop && w.now().Before(pl.empBlockUntil) {
+		w.denied(pl, "deck_emp", "jackin", dev.id)
+		return
+	}
 	// Точка входа — тоже сетевое устройство (§6): захвачена хакером ЧУЖОЙ
 	// команды — джек-ин закрыт (contested, §12.5); терминал союзника открыт
 	// (решение 2026-11-17: владение per-player, доступ — по команде, иначе
@@ -1086,6 +1154,9 @@ func (w *world) fireWatchers(dev *device, who *player, ev, prog string) {
 		}
 		w.sendWatcherAlert(owner, dev, who, ev, prog, false)
 		w.relayWatcherAllies(owner, dev, who, ev, prog)
+		if w.coop && owner.bot != nil && owner.bot.aiDefender {
+			w.aiNotice(dev.id, whoID, ev) // ИИ-защитник видит то же, что и его watcher
+		}
 	}
 }
 
@@ -1147,6 +1218,9 @@ func (w *world) jackout(pl *player) {
 	log.Printf("room: player %d jackout", pl.id)
 	pl.jacked = false
 	pl.jackHost = nil
+	if w.coop {
+		w.hostCopyKeep(pl)
+	}
 	pl.progs = nil
 }
 
@@ -1298,7 +1372,7 @@ func (w *world) cpNominal(path []string) float64 {
 // t1 и t2 (решение владельца 2026-11-17: rm честно удаляет навсегда,
 // матч-киллер исключён второй копией; альтернативный путь без ключа —
 // физический перебор d3 с подсказками §16.7). enc:true — код не читаем,
-// decrypt придёт в итерации 4. Дом-door_key SRV1 появится в итерации 3.
+// decrypt придёт в итерации 4. Дом-door_key DOORKEY появится в итерации 3.
 // shieldMax — зарядов встроенного щита SRV (§16.5).
 const shieldMax = 3
 
@@ -1394,8 +1468,8 @@ func doorKeyName(t time.Time) string {
 	return fmt.Sprintf("door_key_%02d_%02d", t.Hour(), t.Minute())
 }
 
-// doorKeyGen — ротация ключа на SRV1 (T=120 с по времени мира, детерминизм):
-// новое поколение → на SRV1 кладётся свежий ключ; старые НЕ удаляются сами
+// doorKeyGen — ротация ключа на DOORKEY (T=120 с по времени мира, детерминизм):
+// новое поколение → на DOORKEY кладётся свежий ключ; старые НЕ удаляются сами
 // (они мусор: код мёртв, MEM занят, чистится rm — choke-стратегия).
 const doorKeyRot = 120 * time.Second
 
@@ -1433,7 +1507,7 @@ func (w *world) doorKeyTick() {
 	}
 	// Решение владельца (плейтест 2026-11-18): старые поколения НЕ удаляем —
 	// за 10-минутный матч их максимум 6 × 60 = 360 МБ ≤ MEM 512. Хакер, не
-	// вскрывший SRV1, не знает, какой ключ валиден (грейс держит только
+	// вскрывший DOORKEY, не знает, какой ключ валиден (грейс держит только
 	// текущий и предыдущий код) — неоднозначность intentional. Чистка — при
 	// старте нового матча (resetDoorKey): именно там был настоящий баг.
 	srv.items = append(srv.items, dataItem{Name: name, MB: 60, Enc: true})
@@ -1462,7 +1536,7 @@ func (w *world) doorKeyTick() {
 	}
 }
 
-// resetDoorKey — новый матч (§16.5): SRV1 чистится от старых поколений,
+// resetDoorKey — новый матч (§16.5): DOORKEY чистится от старых поколений,
 // код перегенерирован, грейс сброшен. Ключи в деках игроков тоже устарели —
 // матч-специфичный лут не переезжает в следующий раунд (плейтест:
 // «не чистятся после 10 минут, в новом раунде»). §16.6: NETSAFE так же
@@ -1645,11 +1719,11 @@ func (w *world) resetCyberMatchState() {
 	log.Printf("room: cyber state reset for new match")
 }
 
-// seedData — стартовые данные матча (§16.1): одно поколение door_key на SRV1.
+// seedData — стартовые данные матча (§16.1): одно поколение door_key на DOORKEY.
 // Код d3 генерится здесь же (doorKeyCode), предыдущий пуст.
 func (w *world) seedData() {
 	if w.doorKeyHost == "" {
-		w.doorKeyHost = "srv1"
+		w.doorKeyHost = "doorkey"
 	}
 	if w.cyber.devices[w.doorKeyHost] == nil {
 		return
@@ -1736,7 +1810,7 @@ func (w *world) handleRun(pl *player, msg message) {
 		// Цель должна быть обнаружена (scanned — туман войны portscan'а) И
 		// оставаться достижимой по текущей сети — достижимость per-player:
 		// чужой firewall на транзитном устройстве отрезает цель (§13.5).
-		if !ok || !pl.scanned[devID] || !w.reachableFor(pl.jackHost.id, pl)[devID] {
+		if !ok || !pl.scanned[devID] || !w.reachableFor(pl.jackHost.id, pl)[devID] || w.localOnlyBlocked(dev, pl) {
 			w.denied(pl, "too_far", prog, devID)
 			return
 		}
@@ -1828,7 +1902,7 @@ func (w *world) handleCp(pl *player, srcID, dstID, dataName, prog string) {
 		}
 	} else {
 		d, ok := w.cyber.devices[srcID]
-		if !ok || !pl.scanned[srcID] || d.owner != pl.id {
+		if !ok || !pl.scanned[srcID] || d.owner != pl.id || w.localOnlyBlocked(d, pl) {
 			w.dataDenied(pl, "not_owner", prog, dataName)
 			return
 		}
@@ -1857,7 +1931,7 @@ func (w *world) handleCp(pl *player, srcID, dstID, dataName, prog string) {
 	var dstDev *device
 	if !dstDeck {
 		d, ok := w.cyber.devices[dstID]
-		if !ok || !pl.scanned[dstID] || d.owner != pl.id {
+		if !ok || !pl.scanned[dstID] || d.owner != pl.id || w.localOnlyBlocked(d, pl) {
 			w.dataDenied(pl, "not_owner", prog, dataName)
 			return
 		}
@@ -2004,7 +2078,7 @@ func (w *world) handleDecrypt(pl *player, hostID, dataName string) {
 		return
 	}
 	dev, ok := w.cyber.devices[hostID]
-	if !ok || !pl.scanned[hostID] || !w.reachableFor(pl.jackHost.id, pl)[hostID] {
+	if !ok || !pl.scanned[hostID] || !w.reachableFor(pl.jackHost.id, pl)[hostID] || w.localOnlyBlocked(dev, pl) {
 		w.dataDenied(pl, "too_far", "decrypt", dataName)
 		return
 	}
@@ -2056,9 +2130,24 @@ func (w *world) devJobTick() {
 		if len(dev.jobs) == 0 {
 			continue
 		}
-		rate := srvDecryptMbps / float64(len(dev.jobs))
+		w.copyJobTick(dev)
+		if len(dev.jobs) == 0 {
+			continue
+		}
+		// джобы копирования (dst != "") ведёт copyJobTick — в NPU-очередь
+		// расшифровки они не входят
+		npu := 0
+		for _, j := range dev.jobs {
+			if j.dst == "" {
+				npu++
+			}
+		}
+		rate := srvDecryptMbps / float64(npu)
 		var finished []*devJob
 		for _, j := range dev.jobs {
+			if j.dst != "" {
+				continue
+			}
 			j.progress += rate * tickDT
 			if w.tick%jobReportEvery == 0 {
 				w.sendJob(j, dev)
@@ -2077,6 +2166,106 @@ func (w *world) devJobTick() {
 			w.finishDecrypt(dev, j)
 		}
 	}
+}
+
+// localOnlyBlocked — устройство локального сегмента (флаг local, ядро)
+// недоступно, пока точка входа хакера не в его сегменте: подключена к
+// ядру напрямую или к его коммутатору (t-8 → sw-8 → ai_core). Скан такое
+// устройство не раскрывает, программы отвечают too_far. ИИ (вход sw-8) —
+// свой, ему открыто.
+func (w *world) localOnlyBlocked(d *device, pl *player) bool {
+	if d == nil || !d.local || pl.jackHost == nil {
+		return false
+	}
+	for _, n := range w.cyber.neighbors(d.id) {
+		if n == pl.jackHost.id {
+			return false
+		}
+		for _, m := range w.cyber.neighbors(n) {
+			if m == pl.jackHost.id {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// hostCopyKeep — кооп §18.11: копирование С ХОСТА (cp/mv с троянового
+// устройства) при jack-out'е не теряется, а остаётся джобой на хосте-
+// источнике — как decrypt на SRV (§16.4 «джоба живёт на хосте»). Джекнутый
+// не стреляет; соло-хакер у ядра погибал раньше конца копирования
+// (e2e 2026-12-04/05: 2 из 15 попыток). Теперь хватает запустить и выйти.
+// Смерть хакера джобу в деку отменяет (MEM деки стёрта).
+func (w *world) hostCopyKeep(pl *player) {
+	for _, p := range pl.progs {
+		if (p.prog != "cp" && p.prog != "mv") || p.dev == "deck" {
+			continue
+		}
+		src := w.cyber.devices[p.dev]
+		if src == nil {
+			continue
+		}
+		done := float64(p.mb)
+		if p.work > 0 && p.progress < p.work {
+			done = done * (p.progress / p.work)
+		}
+		src.jobs = append(src.jobs, &devJob{
+			id: p.id, data: p.data, mb: p.mb, by: pl.id, team: pl.team,
+			progress: done, dst: p.dst, mbps: p.mbps, enc: p.enc,
+		})
+		log.Printf("coop: copy %s->%s keeps running on %s after jackout (%.0f MB done)", p.dev, p.dst, p.dev, done)
+	}
+}
+
+// copyJobTick — джобы копирования на хосте: полоса фиксирована на старте;
+// отменяются сменой владельца источника (§16.2) или гибелью/уходом
+// приёмника-деки. Прогресс — команде 1 Гц (job).
+func (w *world) copyJobTick(dev *device) {
+	var kept []*devJob
+	for _, j := range dev.jobs {
+		if j.dst == "" {
+			kept = append(kept, j)
+			continue
+		}
+		owner, ok := w.players[j.by]
+		receiver := w.cyber.devices[j.dst]
+		cancel := !ok || dev.owner != j.by || (j.dst != "deck" && (receiver == nil || receiver.owner != j.by))
+		if j.dst == "deck" && (!owner.alive) {
+			cancel = true
+		}
+		if cancel {
+			if ok {
+				w.sendTo(j.by, message{"t": "denied", "reason": "cp_cancel", "dev": dev.id})
+			}
+			log.Printf("coop: host copy %s->%s cancelled", dev.id, j.dst)
+			continue
+		}
+		j.progress += j.mbps * tickDT
+		if w.tick%jobReportEvery == 0 {
+			w.sendJob(j, dev)
+		}
+		if j.progress < float64(j.mb) {
+			kept = append(kept, j)
+			continue
+		}
+		// финиш: item (или POSIX-снапшот, если источник rm'нут mid-job)
+		it := dataItem{Name: j.data, MB: j.mb, Enc: j.enc}
+		for _, x := range dev.items {
+			if x.Name == j.data {
+				it = x
+			}
+		}
+		if j.dst == "deck" {
+			if !deckHasItem(owner, j.data) {
+				owner.items = append(owner.items, it)
+			}
+		} else if receiver != nil && !hostHasItem(receiver, j.data) {
+			receiver.items = append(receiver.items, it)
+			w.resendScanFor(receiver.id)
+		}
+		log.Printf("coop: host copy %s->%s %s finished (%d MB)", dev.id, j.dst, j.data, j.mb)
+	}
+	dev.jobs = kept
 }
 
 // finishDecrypt — «либо прошло, либо нет» (§16.4): item на хосте →
@@ -2300,7 +2489,7 @@ func (w *world) handleCtrl(pl *player, msg message) {
 		}
 		return
 	}
-	ctrl := dev.kind == "door" || dev.kind == "gas" || dev.kind == "valve"
+	ctrl := dev.kind == "door" || dev.kind == "gas" || dev.kind == "valve" || dev.kind == "breaker" || dev.kind == "drain" || trapKinds[dev.kind]
 	owner := dev.owner == pl.id
 	if w.coop && ok && dev.kind == "emp" {
 		// §18.6: ЭМИ доступен и союзникам владельца — режим командный
@@ -2342,6 +2531,9 @@ func (w *world) handleCtrl(pl *player, msg message) {
 		return
 	}
 	dev.open = !dev.open // snap.props разнесёт всем (§12.5)
+	if dev.kind == "breaker" && w.coop {
+		w.coopEv("power", map[string]any{"id": dev.id, "on": dev.open, "by": pl.id})
+	}
 	if dev.kind == "gas" {
 		// §14.2: взвод ставит телеграф-таймер и обнуляет накопленный долг
 		// (close→open рестартит телеграф); снятие гасит мгновенно.
@@ -2384,6 +2576,10 @@ func (w *world) handleEnter(pl *player, msg message) {
 	} else if at.kind != "door" {
 		return
 	}
+	if dev.needs != "" && !w.deviceOn(dev.needs) {
+		w.dataDenied(pl, "power", "enter", devID) // §18.4: замок без питания не отвечает
+		return
+	}
 	// §16.7: код общий для всех запертых дверей хранилища (d3–d6) — один
 	// door_key; идея на будущее — разные коды внутри дубликатов door_key.
 	if !pl.alive || pl.jacked {
@@ -2393,7 +2589,10 @@ func (w *world) handleEnter(pl *player, msg message) {
 	}
 	dp := at.pos.sub(pl.pos)
 	dp[1] = 0
-	if dp.length() > jackTerminalRadius+0.5 {
+	// высота тоже: с этажа выше (на лестнице/через проём) горизонталь до
+	// клавиатуры мала, а вводить код «сквозь плиту» нельзя (e2e ловил:
+	// код шлюза принимался стоя на середине марша этажом выше)
+	if dp.length() > jackTerminalRadius+0.5 || math.Abs(at.pos[1]-pl.pos[1]) > 3.0 {
 		w.dataDenied(pl, "too_far", "enter", "")
 		return
 	}
@@ -2405,10 +2604,16 @@ func (w *world) handleEnter(pl *player, msg message) {
 	if !flood {
 		pl.enterAt = now
 	}
+	// Кооп §18.6: замороженная панель (после неверного кода) не принимает
+	// ввод и не даёт подсказок — перебор не ускоряется толпой.
+	if at.freeze > 0 && now.Before(at.freezeUntil) {
+		w.sendTo(pl.id, message{"t": "code", "dev": devID, "ok": false, "frozen": int(math.Ceil(at.freezeUntil.Sub(now).Seconds()))})
+		return
+	}
 	code := str(msg, "code")
-	// Кооп §18.9: дверь здания держит архивная копия — ни код, ни перебор
-	// не работают, пока не пройден её тест (панель так и говорит).
-	if w.coop && dev.code == "" && dev.id == "exit0" && w.cp != nil && !w.cp.dlg.passed {
+	// Кооп §18.3: дверь Архива держит копия №7 — ни код, ни перебор не
+	// работают, пока не пройден её тест (панель так и говорит).
+	if w.coop && dev.heldBy != "" && w.cp != nil && !w.cp.dlg.passed {
 		w.sendTo(pl.id, message{"t": "code", "dev": devID, "ok": false, "held": 1})
 		return
 	}
@@ -2422,6 +2627,9 @@ func (w *world) handleEnter(pl *player, msg message) {
 		// ЗАКРЫВАЕТ и запирает дверь (плейтест: «пишет ОТКРЫТО, а дверь на
 		// самом деле закрывается — путаница»; клиент отвечает «ПРАВИЛЬНО»).
 		w.sendTo(pl.id, message{"t": "code", "dev": devID, "ok": true, "open": dev.open})
+		if w.coop && w.cp != nil && dev.codeLen > 0 {
+			w.cp.known[dev.codeGroup] = true // верный ввод = команда знает код (HUD)
+		}
 		log.Printf("room: player %d entered valid code on %s (open=%v)", pl.id, devID, dev.open)
 		return
 	}
@@ -2434,8 +2642,20 @@ func (w *world) handleEnter(pl *player, msg message) {
 	// prev-секретом («лучшее из двух») давало «1/4 на своём месте» против
 	// кода, которого игрок никогда не видел (плейтест 2026-11-26 «цифры
 	// подходят от других дверей»).
-	match := hintMatch(w.doorKeyCode, code)
-	w.sendTo(pl.id, message{"t": "code", "dev": devID, "ok": false, "match": match})
+	secret := dev.code
+	if secret == "" {
+		secret = w.doorKeyCode
+	}
+	match := hintMatch(secret, code)
+	// rev 2026-11-30 (фидбек Антон п.6а): маска разрядов — клиент
+	// подсвечивает угаданные цифры на их местах; текст «N/4» рядом.
+	// На флуд выше маска не отдаётся — спам не должен кормить инфой.
+	reply := message{"t": "code", "dev": devID, "ok": false, "match": match, "mask": hintMask(secret, code)}
+	if at.freeze > 0 {
+		at.freezeUntil = now.Add(at.freeze) // §18.6: панель заморожена целиком
+		reply["freeze"] = int(at.freeze / time.Second)
+	}
+	w.sendTo(pl.id, reply)
 	log.Printf("room: player %d wrong code on %s (N/4=%d)", pl.id, devID, match)
 	w.fireWatchers(dev, pl, "code", "")
 }
@@ -2458,6 +2678,17 @@ func hintMatch(secret, code string) int {
 		}
 	}
 	return n
+}
+
+// hintMask — маска разрядов (§16.7, rev 2026-11-30): mask[i]=true, если
+// i-я цифра кода угадана и стоит на своей позиции. Клиент подсвечивает
+// эти позиции в паде — игрок видит прогресс, а не читает «N/4».
+func hintMask(secret, code string) []bool {
+	mask := make([]bool, len(code))
+	for i := range mask {
+		mask[i] = i < len(secret) && code[i] == secret[i]
+	}
+	return mask
 }
 
 // computeNetFactors — сетевой фактор прогресса каждой активной программы на
@@ -2638,6 +2869,12 @@ func (w *world) completeProgram(pl *player, p *program) {
 		}
 		for id := range pl.scanned {
 			if !reach[id] {
+				delete(pl.scanned, id)
+			}
+		}
+		// локальный сегмент (ядро): с чужой точки входа не раскрывается
+		for id := range pl.scanned {
+			if w.localOnlyBlocked(w.cyber.devices[id], pl) {
 				delete(pl.scanned, id)
 			}
 		}
@@ -3340,10 +3577,17 @@ func (cs *cyberState) snapProps(now time.Time) []any {
 			"x": round3(d.pos[0]), "y": round3(d.pos[1]), "z": round3(d.pos[2]),
 		}
 		switch d.kind {
-		case "door", "gas", "valve": // §14.2/§14.6.1: клапаны несут open, как дверь
+		case "door", "gas", "valve", "breaker": // §14.2/§14.6.1/§18.4: клапаны и рубильник несут open
 			m["open"] = d.open
 			if d.disabled {
 				m["disabled"] = true // §18.5: обезврежено реле
+			}
+		case "drain":
+		case "crusher", "trapdoor", "compactor", "mine", "turret", "zap", "laser", "emptrap", "flood":
+			// §18.8: ловушка — включена (open) и не обезврежена; фазы — в coop-срезе
+			m["open"] = d.open
+			if d.disabled {
+				m["disabled"] = true
 			}
 		case "emp": // §18.6: остаток перезарядки, сек (0 = готов)
 			left := d.empReadyAt.Sub(now).Seconds()
@@ -3423,6 +3667,11 @@ func (w *world) movePlayer(pl *player, dt float64) {
 
 // takeSafe — space у сейфа (любой класс); несущий ×0.5 и без джек-ина.
 func (w *world) takeSafe(pl *player) {
+	// пауза между матчами: сейф извлечён, брать нельзя — иначе носильщик
+	// таскает «уже сданный» сейф до рестарта (плейтест 2026-11-29)
+	if !w.matchActive {
+		return
+	}
 	w.physafe.carrier = pl.id
 	pl.carry = true
 	w.broadcast(message{"t": "extract", "team": pl.team, "by": pl.id, "stage": "taken"})
@@ -3487,6 +3736,13 @@ func (w *world) physafeTick(dt float64) {
 	if !w.physafePresent {
 		return
 	}
+	// Вне активного матча сейф заморожен: иначе бот у сейфа на базе берёт
+	// его снова → канал → WIN → endMatch двигает matchRestartAt — пауза
+	// между матчами никогда не кончается, matchend спамится клиенту
+	// (плейтест 2026-11-29, «WIN каждые 12 с»).
+	if !w.matchActive {
+		return
+	}
 	// сейф едет с носителем (плейтест «сейф не двигается вместе со мной»):
 	// позиция = позиция носителя каждый тик — уезжает в snap.props
 	if w.physafe.carrier != 0 {
@@ -3535,11 +3791,19 @@ func (w *world) physafeTick(dt float64) {
 	}
 	if w.physafe.chProgress >= work {
 		team := w.physafe.chTeam
+		// матч кончился: сейф извлечён — глушим автостарт на базе целиком
+		// ДО endMatch (иначе его cancelSafeChannel пошлёт «канал прерван»
+		// поверх победы). Сброс одного chKind недостаточен: несущий остаётся
+		// в зоне базы, канал перезапускается каждые 12 с, каждый WIN двигает
+		// matchRestartAt вперёд — новый матч не наступает никогда
+		// (плейтест 2026-11-29, «WIN каждые 12 с в логах»).
+		if c, ok := w.players[w.physafe.chBy]; ok {
+			c.carry = false
+		}
+		w.physafe.carrier = 0
+		w.physafe.chKind = ""
 		w.broadcast(message{"t": "extract", "team": team, "stage": "win"})
 		w.endMatch(team, "extract")
-		// канал закрыт: матч кончился, автостарт на базе не должен
-		// сработать в том же тике со старым состоянием
-		w.physafe.chKind = ""
 		log.Printf("room: team %d extracted the physafe — WIN", team)
 	}
 }
@@ -3560,13 +3824,16 @@ func (w *world) liftTick() {
 		if l.reusable {
 			// Кооп §18.2: многоразовый лифт едет к цели в любую сторону
 			if l.top < l.target {
-				l.top = math.Min(l.target, l.top+liftSpeed*tickDT)
+				l.top = math.Min(l.target, l.top+l.speed*tickDT)
 			} else {
-				l.top = math.Max(l.target, l.top-liftSpeed*tickDT)
+				l.top = math.Max(l.target, l.top-l.speed*tickDT)
 			}
 			if l.top == l.target {
 				l.moving = false
 				log.Printf("room: lift %s arrived at %.1f", l.id, l.top)
+				if w.coop {
+					w.coopLiftArrived(l)
+				}
 			}
 			continue
 		}
@@ -3589,7 +3856,13 @@ func (w *world) liftTick() {
 			if math.Abs(pl.pos[0]-l.x) > l.half+playerHalf || math.Abs(pl.pos[2]-l.z) > l.half+playerHalf {
 				continue
 			}
-			if pl.pos[1] >= l.top-0.15 && pl.pos[1] <= l.top+0.4 {
+			// Окно «на платформе» — с запасом на ход за тик: экспресс 6 м/с
+			// уходит на 20 см/тик, фиксированные 15 см оставляли райдера внизу.
+			step := l.speed * tickDT
+			if step == 0 {
+				step = liftSpeed * tickDT
+			}
+			if pl.pos[1] >= l.top-step-0.05 && pl.pos[1] <= l.top+0.4 {
 				pl.pos[1] = l.top
 				pl.vy = 0
 				pl.grounded = true
@@ -3641,6 +3914,30 @@ func (w *world) pressLiftButton(pl *player, btnID string) {
 		l := &w.lifts[i]
 		if l.id != btn.To {
 			continue
+		}
+		if w.coop && l.needs != "" && !w.deviceOn(l.needs) {
+			w.dataDenied(pl, "power", "liftbtn", btnID) // §18.4: шахта без питания
+			return
+		}
+		if btn.Call {
+			// §18.4: кнопка вызова у шахты — подогнать кабину к этажу кнопки.
+			// Работает, только если код шахты уже вводили (матч помнит).
+			if l.moving {
+				w.dataDenied(pl, "moving", "liftbtn", btnID)
+				return
+			}
+			if math.Abs(l.top-btn.Pos[1]) < 0.1 {
+				w.dataDenied(pl, "here", "liftbtn", btnID)
+				return
+			}
+			if !w.cp.known[coopShaftGroup] {
+				w.dataDenied(pl, "locked", "liftbtn", btnID)
+				return
+			}
+			l.target = btn.Pos[1]
+			l.moving = true
+			log.Printf("room: player %d called lift %s to %.1f", pl.id, l.id, l.target)
+			return
 		}
 		if btn.OnPlatform {
 			// Кооп §18.2 (решение владельца): кнопка стоит на платформе —
@@ -3706,7 +4003,8 @@ func (w *world) enterPhysafe(pl *player, msg message) {
 			w.sendTo(pl.id, message{"t": "code", "dev": "physafe", "ok": false, "match": -1})
 			return
 		}
-		w.sendTo(pl.id, message{"t": "code", "dev": "physafe", "ok": false, "match": hintMatch(w.safeCode, code)})
+		// маска — та же механика §16.7 на обеих клавиатурах (d3 и PHYSAFE)
+		w.sendTo(pl.id, message{"t": "code", "dev": "physafe", "ok": false, "match": hintMatch(w.safeCode, code), "mask": hintMask(w.safeCode, code)})
 		return
 	}
 	// всегда отвечаем — молчание вешает пад на «ПРОВЕРКА…»
@@ -3763,3 +4061,10 @@ func (w *world) raycastAll(origin, dir vec3) (vec3, bool) {
 }
 
 // --- нож и кабели ---------------------------------------------------------
+
+// deviceOn — включён ли контроллер (рубильник питания); false — выключен
+// или такого устройства нет.
+func (w *world) deviceOn(id string) bool {
+	d := w.cyber.devices[id]
+	return d != nil && d.open && !d.disabled
+}

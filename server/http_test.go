@@ -8,11 +8,10 @@ import (
 )
 
 // /api/map отдаёт ровно встроенную карту (bytes-в--bytes), /healthz — ok;
-// ?mode=coop — карту «Firebird.ai» (§18.2), тоже проходящую валидатор.
+// ?mode=coop — файл уровня firebird_ai.json (§18.2), тоже проходящий валидатор.
 func TestHTTPMapAndHealthz(t *testing.T) {
 	r := newRoom(mustParseEmbeddedMap(t))
-	coopMap, coopGrids := mustBuildCoopMap()
-	srv := httptest.NewServer(newHTTPMux(r, newCoopRoom(coopMap, coopGrids)))
+	srv := httptest.NewServer(newHTTPMux(r, newCoopRoom(mustParseCoopMap(t))))
 	defer srv.Close()
 	client := srv.Client()
 
@@ -48,7 +47,10 @@ func TestHTTPMapAndHealthz(t *testing.T) {
 	if err != nil {
 		t.Fatalf("served coop map must parse: %v", err)
 	}
-	if cm.Mode != "coop" || len(cm.Floors) != coopFloors {
+	if string(coopBody) != string(firebirdAIJSON) {
+		t.Fatalf("/api/map?mode=coop body differs from embedded firebird_ai.json")
+	}
+	if cm.Mode != "coop" || len(cm.Floors) != 10 {
 		t.Fatalf("coop map mode=%q floors=%d", cm.Mode, len(cm.Floors))
 	}
 

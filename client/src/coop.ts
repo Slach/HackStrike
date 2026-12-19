@@ -255,7 +255,7 @@ export class CoopUI {
     lines.replaceChildren()
     msg.lines.forEach((line, i) => {
       const p = document.createElement('p')
-      p.textContent = `> ${line}`
+      p.textContent = line
       p.style.animationDelay = `${i * 0.25}s`
       lines.append(p)
     })
@@ -270,7 +270,7 @@ export class CoopUI {
       opts.append(b)
     }
     if (msg.options.length > 0) {
-      for (const o of msg.options) button(o.id, o.text, false)
+      for (const [i, o] of msg.options.entries()) button(o.id, `${i + 1}. ${o.text}`, false)
     } else if (msg.next !== undefined && msg.next !== '') {
       button('__go', t('coop.continue'), true)
     }
@@ -379,7 +379,8 @@ export class CoopUI {
         this.toast(t('coop.empPulse', { hit: ev.hit ?? '' }), 4500)
         break
       case 'secret':
-        this.toast(ev.text ?? t('coop.secret'), 12000)
+        // код найден (носитель, реле, рубильник) — крупная плашка, дольше
+        this.toast(ev.text ?? t('coop.secret'), 20000, ev.code !== undefined)
         break
       case 'relay':
         this.toast(t('coop.relayDestroyed'), 5000)
@@ -429,6 +430,7 @@ export class CoopUI {
     set('coopLeft', c.left > 0 ? t('coop.hudDroids', { n: c.left }) : '')
     set('coopWave', c.wave > 0 ? t('coop.hudWave', { n: c.wave }) : '')
     set('coopScore', t('coop.hudScore', { kills: c.kills, losses: c.losses }))
+    set('coopCodes', knownCodes(c.codes))
   }
 
   /** Цель этажа — строка под именем (из события floor). */
@@ -467,13 +469,27 @@ export class CoopUI {
     this.setModal(false)
   }
 
-  private toast(text: string, ms: number): void {
+  private toast(text: string, ms: number, code = false): void {
     const box = must('coopToasts')
     const t = document.createElement('div')
-    t.className = 'coop-toast'
+    t.className = code ? 'coop-toast code' : 'coop-toast'
     t.textContent = text
     box.append(t)
     while (box.children.length > 4) box.firstElementChild?.remove()
     window.setTimeout(() => t.remove(), ms)
   }
+}
+
+/** §18.6: строка известных команде кодов шлюзов («КОД −1: 4271 · КОД −2: …»).
+ *  Группа floorK — шлюзы на этаже −K (носитель на этаже выше даёт код
+ *  шлюза вниз); код лифта (shaft) не входит — он в HUD с «?» по разрядам. */
+export function knownCodes(codes: Record<string, string>): string {
+  const out: string[] = []
+  const groups = Object.keys(codes)
+    .filter((g) => /^floor\d+$/.test(g))
+    .sort((a, b) => Number(a.slice(5)) - Number(b.slice(5)))
+  for (const g of groups) {
+    out.push(t('coop.hudCode', { label: `−${g.slice(5)}`, code: codes[g] ?? '' }))
+  }
+  return out.join('  ·  ')
 }

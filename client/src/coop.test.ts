@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { parseServerMessage } from './net'
 import {
+  knownCodes,
   type AABB,
   INTRO_LINES,
   relayRayT,
@@ -107,6 +108,14 @@ describe('coop protocol frames', () => {
     expect(msg.players[0]?.droid).toBe('tank')
     expect(msg.players[0]?.stun).toBe(true)
     expect(msg.players[0]?.ally).toBe(true)
+    // §18.6: носитель пропуска и механизм этажа — в срезе
+    const pass = parseServerMessage({
+      t: 'snap', tick: 1, now: 2, scores: [0, 0], timeLeft: 1,
+      players: [{ id: 9, name: 'd', team: 1, cls: 'heavy', hp: 100, alive: true, droid: 'guard', pass: true }],
+      coop: { floor: 1, label: '1', wave: 1, keyKnown: false, gate: 'pass' },
+    })
+    expect(pass !== null && pass.t === 'snap' && pass.players[0]?.pass).toBe(true)
+    expect(pass !== null && pass.t === 'snap' && pass.coop?.gate).toBe('pass')
     // dead присутствует только у разбитого реле (парсер хранит поля лишь когда они есть)
     expect(msg.props.map((p) => [p.kind, p.cd ?? null, p.dead ?? null])).toEqual([['relay', null, null], ['emp', 12, null], ['bridge', null, null]])
   })
@@ -200,5 +209,14 @@ describe('heist toasts (§18.11)', () => {
     // стадии из server/coop_heist.go — рассинхрон значит «тихое» событие на HUD
     const stages = ['copied', 'decrypted', 'lost', 'tape_taken', 'tape_dropped', 'tape_lost', 'chase', 'channel', 'broken', 'win']
     for (const st of stages) expect(HEIST_TOAST[st], st).toBeTruthy()
+  })
+})
+
+describe('knownCodes — строка кодов шлюзов в HUD (§18.6)', () => {
+  it('группы floorK → этаж −K, по порядку, без кода лифта', () => {
+    expect(knownCodes({ shaft: '123456', floor3: '9012', floor1: '4271' })).toBe(
+      'CODE −1: 4271  ·  CODE −3: 9012',
+    )
+    expect(knownCodes({})).toBe('')
   })
 })

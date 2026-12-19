@@ -96,8 +96,10 @@ func (m *gameMap) moveAxis(pl *player, axis int, delta float64, blocked blockFn)
 	}
 	// Верх самого высокого препятствия, которое дорастаем до autostep.
 	// Двери сюда не смотрим: они 3 м высотой, autostep на них не сработает.
+	// Старт — минус бесконечность: ноль ломал подъём на подземных лестницах
+	// (ступень с верхом ниже 0 не «выше» нуля — баг-репорт «хром», ГДД §11).
 	newBox := playerBoxAt(target)
-	step := 0.0
+	step := math.Inf(-1)
 	for i := range m.Colliders {
 		c := &m.Colliders[i]
 		if !boxesOverlap(newBox, aabb{vec3(c.Min), vec3(c.Max)}) {
@@ -107,7 +109,7 @@ func (m *gameMap) moveAxis(pl *player, axis int, delta float64, blocked blockFn)
 			step = top
 		}
 	}
-	if step == 0 {
+	if math.IsInf(step, -1) {
 		return
 	}
 	target[1] = step

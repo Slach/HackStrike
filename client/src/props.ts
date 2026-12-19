@@ -12,6 +12,7 @@ import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder'
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode'
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial'
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture'
+import { Texture } from '@babylonjs/core/Materials/Textures/texture'
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color'
 import { Vector3 } from '@babylonjs/core/Maths/math.vector'
 import type { Scene } from '@babylonjs/core/scene'
@@ -65,6 +66,8 @@ export interface MapProp {
   sleep: boolean
   /** sign (§18.2): надпись на панели («Firebird.ai», «СПУСК −N»), пусто — без текста. */
   text: string
+  /** sign (§18.3): картинка-ассет (логотип на стене) вместо `text`. */
+  img: string
   /** door (§18.6): длина кода замка — пад строит столько разрядов (арена — 4). */
   codeLen: number
   /** Ловушки (§18.8): style — вариант («steam», «zap», «auto»). */
@@ -115,6 +118,7 @@ function parseMapProps(raw: readonly unknown[]): MapProp[] {
       onPlatform: r.onPlatform === true,
       sleep: r.sleep === true,
       text: typeof r.text === 'string' ? r.text : '',
+      img: typeof r.img === 'string' && r.img.startsWith('/assets/') ? r.img : '',
       style: typeof r.style === 'string' ? r.style : '',
       codeLen: typeof r.codeLen === 'number' && Number.isInteger(r.codeLen) && r.codeLen >= 1 && r.codeLen <= 8 ? r.codeLen : 4,
       points: Array.isArray(r.points)
@@ -337,7 +341,9 @@ export class PropsView {
 
   static build(scene: Scene, map: GameMap): PropsView {
     const view = new PropsView(scene)
-    for (const prop of parseMapProps(map.props)) {
+    const props = parseMapProps(map.props)
+    const propById = new Map(props.map((p) => [p.id, p]))
+    for (const prop of props) {
       switch (prop.kind) {
         case 'terminal':
           view.buildTerminal(prop.id, prop.pos)
@@ -361,7 +367,7 @@ export class PropsView {
           view.buildLiftBtn(prop.id, prop.pos, prop.onPlatform ? prop.to : null)
           break
         case 'keypad':
-          view.buildKeypad(prop.id, prop.pos, prop.to)
+          view.buildKeypad(prop.id, prop.pos, prop.to, propById.get(prop.to ?? ''))
           break
         case 'radio':
           view.buildRadio(prop.id, prop.pos, prop.radius)
@@ -437,7 +443,7 @@ export class PropsView {
         case 'car':
         case 'crate':
         case 'stripe':
-          view.buildStreet(prop.id, prop.kind, prop.pos, prop.size, prop.text)
+          view.buildStreet(prop.id, prop.kind, prop.pos, prop.size, prop.text, prop.img, prop.yaw)
           break
       }
     }
@@ -692,7 +698,15 @@ export class PropsView {
   /** Улица-подъезд (§18.2, ревью владельца «улица пустая, вход не
    *  читается»): декоративные пропсы с текстом из данных карты. Чистый
    *  визуал — коллайдеры стоят на сервере; состояние в снапшот не несёт. */
-  private buildStreet(id: string, kind: PropKind, pos: readonly [number, number, number], size: readonly [number, number, number], text: string): void {
+  private buildStreet(
+    id: string,
+    kind: PropKind,
+    pos: readonly [number, number, number],
+    size: readonly [number, number, number],
+    text: string,
+    img = '',
+    yaw = 0,
+  ): void {
     const box = (name: string, w: number, h: number, d: number, y: number, mat: StandardMaterial, dx = 0, dz = 0): Mesh => {
       const m = MeshBuilder.CreateBox(`prop.${id}.${name}`, { width: w, height: h, depth: d }, this.scene)
       m.position.set(pos[0] + dx, y, pos[2] + dz)
@@ -712,23 +726,36 @@ export class PropsView {
     }
     switch (kind) {
       case 'sign': {
-        // панель + светящийся текст (DynamicTexture) с обеих сторон
+        // панель + светящийся текст (DynamicTexture) или логотип (img) —
+        // по плоскости на каждой стороне панели, чуть выступая над гранью
         const panel = box('panel', size[0], size[1], size[2], pos[1], this.mats.body)
-        const plane = MeshBuilder.CreatePlane(
-          `prop.${id}.text`,
-          { width: size[0] * 0.92, height: size[1] * 0.8, sideOrientation: Mesh.DOUBLESIDE },
-          this.scene,
-        )
-        plane.position.set(pos[0], pos[1], pos[2])
-        const tex = new DynamicTexture(`prop.${id}.tex`, { width: 512, height: 96 }, this.scene, false)
-        tex.drawText(text, 8, 72, 'bold 64px monospace', '#37ff9b', '#04120b', true, true)
         const mat = new StandardMaterial(`prop.${id}.texmat`, this.scene)
+        mat.disableLighting = true
+        let tex: Texture
+        if (img !== '') {
+          // логотип: файл с прозрачностью поверх тёмной панели; альфа — из
+          // самой текстуры (штатный путь Babylon, без ручной отрисовки)
+          tex = new Texture(img, this.scene, false)
+          tex.hasAlpha = true
+          mat.useAlphaFromDiffuseTexture = true
+        } else {
+          const dyn = new DynamicTexture(`prop.${id}.tex`, { width: 512, height: 96 }, this.scene, false)
+          dyn.drawText(text, 8, 72, 'bold 64px monospace', '#37ff9b', '#04120b', true, true)
+          tex = dyn
+        }
         mat.diffuseTexture = tex
         mat.emissiveTexture = tex
-        mat.disableLighting = true
-        plane.material = mat
+        for (const dir of [1, -1]) {
+          const side = MeshBuilder.CreatePlane(`prop.${id}.text${dir > 0 ? '' : '.back'}`, { width: size[0] * 0.92, height: size[1] * 0.8 }, this.scene)
+          // лицевой слой плоскости Вавилон смотрит по локальному −z — у
+          // базовой ориентации (yaw 0) наружу, на юг; отступ от грани панели
+          const off = dir * (size[2] / 2 + 0.02)
+          side.position.set(pos[0] + Math.sin(yaw) * off, pos[1], pos[2] + Math.cos(yaw) * off)
+          side.rotation.y = yaw + (dir > 0 ? Math.PI : 0)
+          side.material = mat
+          side.isPickable = false
+        }
         panel.isPickable = false
-        plane.isPickable = false
         break
       }
       case 'arch':
@@ -933,11 +960,15 @@ export class PropsView {
    *  сетка 3×4 цифровых точек (1–9, 0), а не параллелепипед.
    *  Плоскость клавиатуры — на стену: тонкая подложка разворачивается к
    *  комнате по положению (стена z-плоскости или x-плоскости). */
-  private buildKeypad(id: string, pos: readonly [number, number, number], to: string | null): void {
+  private buildKeypad(id: string, pos: readonly [number, number, number], to: string | null, door?: MapProp): void {
     if (to === null) return
-    // какая ось стены: далеко по z от центра — стена z-плоскости (k3/k4),
-    // далеко по x — x-плоскости (k5/k6)
-    const alongZ = Math.abs(pos[2] - 32) > Math.abs(pos[0] - 32)
+    // какая ось стены: у двери в данных — по её оси (полотно вдоль x → стена
+    // в плоскости z), иначе аренная эвристика «далеко от центра карты»
+    // (баг-репорт владельца 2026-12-19: клавиатура GATEB-3 стояла боком)
+    const alongZ = door !== undefined ? door.axis === 'x' : Math.abs(pos[2] - 32) > Math.abs(pos[0] - 32)
+    // кнопки смотрят ОТ двери — на ту сторону стены, где стоит клавиатура
+    // (игрок подходит к замку с этой же стороны); без двери — от центра карты
+    const away = (v: number): number => (v === 0 ? 1 : Math.sign(v))
     const cx = pos[0]
     const cy = pos[1] + 1.3
     const cz = pos[2]
@@ -965,10 +996,10 @@ export class PropsView {
       const dot = MeshBuilder.CreateSphere(`prop.${id}.k${i}`, { diameter: dotR * 2, segments: 6 }, this.scene)
       const [dx, dy] = keys[i]
       if (alongZ) {
-        const dz = Math.sign(cz - 32) * off
+        const dz = door !== undefined ? away(cz - door.pos[2]) * off : Math.sign(cz - 32) * off
         dot.position.set(cx + dx, cy + dy, cz + dz)
       } else {
-        const ddx = Math.sign(cx - 32) * off
+        const ddx = door !== undefined ? away(cx - door.pos[0]) * off : Math.sign(cx - 32) * off
         dot.position.set(cx + ddx, cy + dy, cz + dx)
       }
       dot.material = this.mats.led
