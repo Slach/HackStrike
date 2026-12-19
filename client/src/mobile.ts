@@ -11,6 +11,7 @@
 // клавиатура с мышью; сервер типа устройства не видит (§9.2).
 
 import type { Controls } from './controls'
+import { t } from './i18n'
 
 /** Детект по JavaScript-признакам, не по User-Agent (ГДД §15): UI решает
  *  наличие пальца, а не бренд. Десктоп с сенсорным экраном получит оверлей —
@@ -210,7 +211,7 @@ export class TouchOverlay {
 
     const act = document.createElement('button')
     act.className = 'tc-act'
-    act.textContent = 'ДЕЙСТВИЕ'
+    act.textContent = t('touch.action')
     act.addEventListener('pointerdown', (e) => {
       e.preventDefault()
       this.interactQueued = true
@@ -221,7 +222,7 @@ export class TouchOverlay {
     this.look.className = 'tc-look'
     const ring = document.createElement('div')
     ring.className = 'tc-look-ring'
-    ring.textContent = 'ПРИЦЕЛ'
+    ring.textContent = t('touch.aim')
     this.look.append(ring)
     this.look.addEventListener('pointerdown', this.onLookDown)
     this.look.addEventListener('pointermove', this.onLookMove)
@@ -236,7 +237,7 @@ export class TouchOverlay {
     // (setCamVisible из main), чтобы не светить мёртвую кнопку.
     this.cam = document.createElement('button')
     this.cam.className = 'tc-cam'
-    this.cam.textContent = 'КАМЕРЫ'
+    this.cam.textContent = t('touch.cams')
     this.cam.style.display = 'none'
     this.cam.addEventListener('pointerdown', (e) => {
       e.preventDefault()

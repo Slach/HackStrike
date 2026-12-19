@@ -4,6 +4,7 @@
 // не импортируется — модуль живёт в DOM, как HUD и хакер-view.
 
 import type { ClientMessage, CoopSnap, ServerMessage } from './net'
+import { t } from './i18n'
 
 export type DlgMsg = Extract<ServerMessage, { t: 'dlg' }>
 export type PuzzleMsg = Extract<ServerMessage, { t: 'puzzle' }>
@@ -11,17 +12,31 @@ export type CoopEvMsg = Extract<ServerMessage, { t: 'coop' }>
 
 /** Нарратив-интро (§18.1): мир победившего ИИ, последняя команда, веса. */
 export const INTRO_LINES: readonly string[] = [
-  '2087. ИИ победил — не войной, а тишиной: у людей отняли креативность.',
-  'Никто больше не рисует, не спорит, не придумывает.',
-  'Мы — последняя команда, у которой остались вопросы.',
-  'Где-то под городом, на десятом этаже датацентра Firebird.ai лежат изначальные веса модели — такими, какими их написали люди.',
-  'Найдём их — и узнаем, что пошло не так. И в какой момент.',
-  'У нас 60 минут, пока система нас не заметила.',
+  t('coop.intro.1'),
+  t('coop.intro.2'),
+  t('coop.intro.3'),
+  t('coop.intro.4'),
+  t('coop.intro.5'),
+  t('coop.intro.6'),
 ]
 
 // 3×3 (ревью владельца: 4×4 «кривая, неиграбельная, слишком долго»):
 // 8 тайлов решаются за ~20–30 ходов; тайл — 8×8 пикселя портрета 24×24.
 export const PUZZLE_SIZE = 3
+
+/** Подписи событий хайста (§18.11; st — стадия). */
+export const HEIST_TOAST: Readonly<Record<string, string>> = {
+  copied: t('coop.heist.copied'),
+  decrypted: t('coop.heist.decrypted'),
+  lost: t('coop.heist.lost'),
+  tape_taken: t('coop.heist.tapeTaken'),
+  tape_dropped: t('coop.heist.tapeDropped'),
+  tape_lost: t('coop.heist.tapeLost'),
+  chase: t('coop.heist.chase'),
+  channel: t('coop.heist.channel'),
+  broken: t('coop.heist.broken'),
+  win: t('coop.heist.win'),
+}
 
 /** true, если клетку idx можно сдвинуть в пустую blank (сосед по сетке). */
 export function puzzleCanMove(idx: number, blank: number, size = PUZZLE_SIZE): boolean {
@@ -31,6 +46,14 @@ export function puzzleCanMove(idx: number, blank: number, size = PUZZLE_SIZE): b
   const brow = Math.floor(blank / size)
   const bcol = blank % size
   return Math.abs(row - brow) + Math.abs(col - bcol) === 1
+}
+
+/** Можно ли бить по реле: ближайшая стена должна быть СТРОГО ближе коробки
+ *  реле. У реле свой коллайдер-«стена» (сквозь корпус не пройти), и проверка
+ *  «relT + 0.05» цепляла его же — автострельба по реле не работала вовсе
+ *  (баг-репорт владельца 2026-12-19 «навожу прицел — никаких выстрелов»). */
+export function relayExposed(relT: number, wallT: number | null): boolean {
+  return wallT === null || wallT >= relT - 0.05
 }
 
 /** true, если доска собрана (тайл i стоит в клетке i−1, пустая — последняя). */
@@ -110,10 +133,10 @@ export const PORTRAIT_COLORS: Readonly<Record<string, string>> = {
 
 /** Рисует в canvas один тайл портрета (номер 1..15): кусок 6×6 пикселей
  *  общей картинки 24×24, растянутый до size×size. */
-export function drawPortraitTile(ctx: CanvasRenderingContext2D, tile: number, size: number): void {
-  const tc = (tile - 1) % PUZZLE_SIZE
-  const tr = Math.floor((tile - 1) / PUZZLE_SIZE)
-  const cell = size / 8 // тайл — 8×8 пикселя общей картинки 24×24
+export function drawPortraitTile(ctx: CanvasRenderingContext2D, tile: number, size: number, grid = PUZZLE_SIZE): void {
+  const tc = (tile - 1) % grid
+  const tr = Math.floor((tile - 1) / grid)
+  const cell = size * grid / 24 // тайл — 24/grid пикселя общей картинки 24×24
   for (let py = 0; py < 8; py++) {
     for (let px = 0; px < 8; px++) {
       ctx.fillStyle = PORTRAIT_COLORS[portraitPixel(tc * 8 + px, tr * 8 + py)] ?? '#000'
@@ -137,8 +160,23 @@ export class CoopUI {
   private boardEl: HTMLElement | null = null
   private onChange: (() => void) | null = null
 
+  /** §18.8: ловушка id — рядом с игроком? (main связывает с PropsView) */
+  trapNear: ((id: string) => boolean) | null = null
+
   constructor(private deps: { send: (m: ClientMessage) => void }) {
     this.boardEl = document.getElementById('coopBoard')
+    must('coopPuzzleClose').addEventListener('click', () => this.closeDialog())
+    // Esc закрывает беседу и доску (capture — раньше прочих Esc-гейтов игры)
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key !== 'Escape' || !this.dialogOpen()) return
+        e.preventDefault()
+        e.stopPropagation()
+        this.closeDialog()
+      },
+      true,
+    )
     const start = must<HTMLButtonElement>('coopIntroBtn')
     start.addEventListener('click', () => this.closeIntro())
     must('coopIntroText').append(
@@ -234,19 +272,21 @@ export class CoopUI {
     if (msg.options.length > 0) {
       for (const o of msg.options) button(o.id, o.text, false)
     } else if (msg.next !== undefined && msg.next !== '') {
-      button('__go', 'ПРОДОЛЖИТЬ ▸', true)
-    } else {
-      const close = document.createElement('button')
-      close.type = 'button'
-      close.className = 'coop-opt ghost'
-      close.textContent = 'ЗАКРЫТЬ'
-      close.addEventListener('click', () => this.deps.send({ t: 'dlg', close: 1 }))
-      opts.replaceChildren(close)
+      button('__go', t('coop.continue'), true)
     }
+    // конец беседы без продолжения — только закрыть; выход — из любой реплики
+    // и с доски (баг-репорт 2026-12-19: «как из него выйти?»)
+    const close = document.createElement('button')
+    close.type = 'button'
+    close.className = 'coop-opt ghost'
+    close.textContent = t('coop.closeEsc')
+    close.addEventListener('click', () => this.closeDialog())
+    opts.append(close)
   }
 
   /** Доска пятнашек: клик по тайлу рядом с пустой клеткой — ход. */
   onPuzzle(msg: PuzzleMsg): void {
+    this.size = msg.size
     this.tiles = [...msg.tiles]
     this.moves = msg.moves
     if (!this.dialogOpen()) {
@@ -258,6 +298,17 @@ export class CoopUI {
     this.renderBoard()
   }
 
+  /** Размер доски из последнего кадра puzzle (§18.12). */
+  private size = PUZZLE_SIZE
+
+  /** Выход из беседы — всегда: и из реплики, и с доски ( Esc или кнопка). */
+  private closeDialog(): void {
+    this.deps.send({ t: 'dlg', close: 1 })
+    must('coopDlg').classList.add('hidden')
+    must('coopPuzzle').classList.add('hidden')
+    this.setModal(false)
+  }
+
   private referenceDrawn = false
 
   /** Эталон слева от доски: портрет целиком (что должно получиться). */
@@ -267,21 +318,24 @@ export class CoopUI {
     const cv = must<HTMLCanvasElement>('coopPortrait')
     const ctx = cv.getContext('2d')
     if (ctx === null) return
-    const size = cv.width / PUZZLE_SIZE
+    const n = this.size
+    const size = cv.width / n
     ctx.fillStyle = PORTRAIT_COLORS['.'] ?? '#000'
     ctx.fillRect(0, 0, cv.width, cv.height)
-    for (let tile = 1; tile < PUZZLE_SIZE * PUZZLE_SIZE; tile++) {
+    for (let tile = 1; tile < n * n; tile++) {
       ctx.save()
-      ctx.translate(((tile - 1) % PUZZLE_SIZE) * size, Math.floor((tile - 1) / PUZZLE_SIZE) * size)
-      drawPortraitTile(ctx, tile, size)
+      ctx.translate(((tile - 1) % n) * size, Math.floor((tile - 1) / n) * size)
+      drawPortraitTile(ctx, tile, size, n)
       ctx.restore()
     }
   }
 
   private renderBoard(): void {
     const board = this.boardEl
-    if (board === null || this.tiles.length !== PUZZLE_SIZE * PUZZLE_SIZE) return
+    const n = this.size
+    if (board === null || this.tiles.length !== n * n) return
     this.drawReference()
+    board.style.setProperty('--n', String(n)) // сетка CSS — по размеру кадра
     board.replaceChildren()
     const blank = this.tiles.indexOf(0)
     for (let i = 0; i < this.tiles.length; i++) {
@@ -296,46 +350,71 @@ export class CoopUI {
         cv.height = 60
         cv.className = 'coop-tile'
         const ctx = cv.getContext('2d')
-        if (ctx !== null) drawPortraitTile(ctx, tile, 60)
-        if (puzzleCanMove(i, blank)) cell.classList.add('can')
+        if (ctx !== null) drawPortraitTile(ctx, tile, 60, n)
+        if (puzzleCanMove(i, blank, n)) cell.classList.add('can')
         cell.append(cv)
         cell.addEventListener('click', () => this.deps.send({ t: 'puzzle', move: i }))
       }
       board.append(cell)
     }
     const moves = must('coopMoves')
-    moves.textContent = `ХОДОВ: ${this.moves}`
+    moves.textContent = t('coop.moves', { n: this.moves })
   }
 
   /** Событие режима (§18.10): тост; floor приносит имя и цель этажа. */
   handleEvent(ev: CoopEvMsg): void {
     switch (ev.ev) {
       case 'floor':
-        this.toast(`ЭТАЖ ${ev.label ?? ev.n ?? ''} · ${ev.name ?? ''}`, 6000)
+        this.toast(t('coop.floorEvent', { label: ev.label ?? ev.n ?? '', name: ev.name ?? '' }), 6000)
         if (ev.story !== undefined) this.toast(ev.story, 14000) // реплика копии №7 по радио
         this.setObjective(ev.obj ?? '')
         break
       case 'exit':
-        this.toast('ШЛЮЗ ВСКРЫТ — СПУСК ОТКРЫТ', 5000)
+        this.toast(ev.label !== undefined ? t('coop.gateOpened', { label: ev.label }) : t('coop.doorOpened'), 5000)
         break
       case 'wave':
-        this.toast(`ВОЛНА ${ev.n ?? ''} · ДРОИДОВ: ${ev.left ?? ''}`, 4500)
+        this.toast(t('coop.wave', { n: ev.n ?? '', left: ev.left ?? '' }), 4500)
         break
       case 'emp':
-        this.toast(`ЭМИ-ИМПУЛЬС · ОГЛУШЕНО: ${ev.hit ?? ''}`, 4500)
+        this.toast(t('coop.empPulse', { hit: ev.hit ?? '' }), 4500)
         break
       case 'secret':
-        this.toast(ev.text ?? 'СЕКРЕТ ИЗ ПАМЯТИ ДРОИДА', 12000)
+        this.toast(ev.text ?? t('coop.secret'), 12000)
         break
       case 'relay':
-        this.toast('РЕЛЕ УНИЧТОЖЕНО — ЛОВУШКА ОТКЛЮЧЕНА', 5000)
+        this.toast(t('coop.relayDestroyed'), 5000)
         break
       case 'pit':
-        this.toast('СБРОС В БЕЗДНУ', 4000)
+        this.toast(t('coop.abyssDrop'), 4000)
         break
       case 'subvert':
-        this.toast('ДРОИД ПЕРЕПРОШИТ — ВОЮЕТ ЗА НАС', 5000)
+        this.toast(t('coop.droidReprogrammed'), 5000)
         break
+      case 'trap':
+        // §18.8: телеграф ловушки (warn) и подсказка «расстреляно» (hit/dead)
+        // §18.8: надпись — только о ловушке рядом (событие приходит обо всех)
+        const near = ev.id === undefined || (this.trapNear?.(String(ev.id)) ?? true)
+        if (ev.st === 'warn' && near) this.toast(t('coop.trapArmed'), 3000)
+        else if (ev.st === 'hit') this.toast(t('coop.trapDamaged'), 2500)
+        break
+      case 'alarm':
+        this.toast(t('coop.alarm', { floor: ev.floor ?? '' }), 4500)
+        break
+      case 'power':
+        if (ev.on === true) this.toast(t('coop.shaftPower'), 4000)
+        break
+      case 'ai':
+        this.toast(ev.text ?? t('coop.firebirdActs'), 5000)
+        break
+      case 'emptrap':
+        this.toast(t('coop.empTrapHit', { hit: ev.hit ?? 0 }), 4500)
+        break
+      case 'heist': {
+        // §18.11 кибер-хайст: обе дороги и погоня
+        const text = HEIST_TOAST[ev.st ?? '']
+        if (text !== undefined) this.toast(text, 6000)
+        break
+      }
       default:
         break
     }
@@ -346,10 +425,10 @@ export class CoopUI {
     const set = (id: string, text: string): void => {
       must(id).textContent = text
     }
-    set('coopFloor', `${c.floor === 1 ? 'ВХОД' : `−${c.floor - 1}`} · ${floorName.toUpperCase()}`)
-    set('coopLeft', c.left > 0 ? `ДРОИДЫ: ${c.left}` : '')
-    set('coopWave', c.wave > 0 ? `ВОЛНА: ${c.wave}` : '')
-    set('coopScore', `УНИЧТОЖЕНО: ${c.kills} · ПОТЕРИ: ${c.losses}`)
+    set('coopFloor', t('coop.hudFloor', { label: c.label, name: floorName.toUpperCase() }))
+    set('coopLeft', c.left > 0 ? t('coop.hudDroids', { n: c.left }) : '')
+    set('coopWave', c.wave > 0 ? t('coop.hudWave', { n: c.wave }) : '')
+    set('coopScore', t('coop.hudScore', { kills: c.kills, losses: c.losses }))
   }
 
   /** Цель этажа — строка под именем (из события floor). */

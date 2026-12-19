@@ -498,6 +498,23 @@
       .seg {
         gap: 8px;
       }
+      /* Язык на join: компактная строка сразу под тегом режима */
+      .langSeg {
+        margin-top: -10px;
+        margin-bottom: 14px;
+      }
+      .langSeg .segBtn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+      }
+      .flag {
+        width: 20px;
+        height: 13px;
+        border-radius: 1px;
+        display: block;
+      }
       .segBtn {
         background: transparent;
         border: 1px solid var(--line);
@@ -789,6 +806,9 @@
         font-size: 16px;
         line-height: 1.75;
         white-space: pre-wrap;
+      }
+      #crawlText > span {
+        display: block; /* строка протокола = отдельная строка, иначе спаны склеиваются в поток */
       }
       #crawlText .cl-head {
         color: #37ff9b;
@@ -2343,6 +2363,30 @@
         padding: 4px 12px;
         min-width: 130px;
         text-align: center;
+      }
+      /* rev 2026-11-30 (фидбек Антон п.6а): разряды пада — отдельные ячейки,
+         маска от сервера подсвечивает угаданные «на своём месте» */
+      .codepad-cell {
+        display: inline-block;
+        min-width: 14px;
+      }
+      .codepad-cell.placed {
+        color: #37ff9b;
+        text-shadow: 0 0 8px rgba(55, 255, 155, 0.9);
+        animation: codepad-place 0.4s ease-out;
+      }
+      @keyframes codepad-place {
+        0% {
+          transform: translateY(-10px) scale(1.6);
+          opacity: 0;
+        }
+        60% {
+          transform: translateY(0) scale(1.15);
+          opacity: 1;
+        }
+        100% {
+          transform: translateY(0) scale(1);
+        }
       }
       .codepad-grid {
         display: grid;
@@ -4046,7 +4090,9 @@
         border: 1px solid var(--line); opacity: 0.75;
       }
       .coop-board {
-        display: grid; grid-template-columns: repeat(4, 62px); grid-template-rows: repeat(4, 62px);
+        /* размер доски — из кадра puzzle (3×3), --n ставит renderBoard */
+        --n: 3;
+        display: grid; grid-template-columns: repeat(var(--n), 84px); grid-template-rows: repeat(var(--n), 84px);
         gap: 3px;
       }
       .coop-cell {
@@ -4056,7 +4102,7 @@
       .coop-cell.can { cursor: pointer; border-color: rgba(55, 255, 155, 0.65); }
       .coop-cell.can:hover { background: rgba(55, 255, 155, 0.14); }
       .coop-cell.blank { border-style: dashed; }
-      .coop-tile { width: 58px; height: 58px; image-rendering: pixelated; display: block; }
+      .coop-tile { width: 80px; height: 80px; image-rendering: pixelated; display: block; }
       .coop-toasts {
         position: absolute; left: 50%; bottom: 22vh; transform: translateX(-50%);
         display: flex; flex-direction: column; align-items: center; gap: 6px;
@@ -4068,9 +4114,9 @@
         animation: coopLine 0.25s;
       }
       body.touch .coop-board {
-        grid-template-columns: repeat(4, 52px); grid-template-rows: repeat(4, 52px);
+        grid-template-columns: repeat(var(--n), 64px); grid-template-rows: repeat(var(--n), 64px);
       }
-      body.touch .coop-tile { width: 48px; height: 48px; }
+      body.touch .coop-tile { width: 60px; height: 60px; }
   </style>
   </head>
   <body>
@@ -4151,26 +4197,35 @@
     <div id="loadingScreen" class="overlay">
       <div class="panel loadPanel">
         <h1 class="logo">HACKSTRIKE</h1>
-        <div class="tag">ЗАГРУЗКА РЕСУРСОВ</div>
+        <div class="tag" data-i18n="load.resources">ЗАГРУЗКА РЕСУРСОВ</div>
         <div class="loadBar"><div id="loadFill" class="loadFill"></div></div>
-        <div id="loadStatus" class="dim">ИНИЦИАЛИЗАЦИЯ…</div>
+        <div id="loadStatus" class="dim" data-i18n="load.init">ИНИЦИАЛИЗАЦИЯ…</div>
       </div>
     </div>
 
     <div id="joinScreen" class="overlay">
       <div class="panel">
         <h1 class="logo">HACKSTRIKE</h1>
-        <div class="tag" id="arenaTag">M2 // КИБЕР-БАЗИС</div>
-        <div class="tag hidden" id="coopTag">СПУСК // КООП 1–4 · 60 МИН</div>
+        <div class="tag" id="arenaTag" data-i18n="join.arenaTag">M2 // КИБЕР-БАЗИС</div>
+        <div class="tag hidden" id="coopTag" data-i18n="join.coopTag">СПУСК // КООП 1–4 · 60 МИН</div>
+        <!-- Язык интерфейса: выбор запоминается (localStorage), по умолчанию
+             подсказка User-Agent (i18n/detectLang). Флаги — inline SVG: эмодзи
+             флагов не рисуются на Windows. -->
+        <div class="joinRow seg langSeg" id="langSeg" role="group" data-i18n-aria-label="join.langAria">
+          <button type="button" data-lang="ru" class="segBtn">
+            <svg class="flag" viewBox="0 0 24 16" aria-hidden="true"><rect width="24" height="5.33" fill="#fff" /><rect y="5.33" width="24" height="5.33" fill="#1c4fa1" /><rect y="10.66" width="24" height="5.34" fill="#d52b1e" /></svg>РУС</button>
+          <button type="button" data-lang="en" class="segBtn">
+            <svg class="flag" viewBox="0 0 24 16" aria-hidden="true"><rect width="24" height="16" fill="#012169" /><path d="M0 0 24 16M24 0 0 16" stroke="#fff" stroke-width="3.2" /><path d="M0 0 24 16M24 0 0 16" stroke="#c8102e" stroke-width="1.6" /><path d="M12 0v16M0 8h24" stroke="#fff" stroke-width="5.4" /><path d="M12 0v16M0 8h24" stroke="#c8102e" stroke-width="3.2" /></svg>EN</button>
+        </div>
         <!-- Режим комнаты (ГДД §18.1): арена или кооп «СПУСК»; живёт в ссылке
              ?mode=coop, поэтому приглашённые попадают в ту же комнату -->
         <div class="joinRow seg" id="modeSeg">
-          <button type="button" data-mode="arena" class="segBtn on">АРЕНА 4×4</button>
-          <button type="button" data-mode="coop" class="segBtn">КООП «СПУСК»</button>
+          <button type="button" data-mode="arena" class="segBtn on" data-i18n="join.modeArena">АРЕНА 4×4</button>
+          <button type="button" data-mode="coop" class="segBtn" data-i18n="join.modeCoop">КООП «СПУСК»</button>
         </div>
-        <div id="coopBlurb" class="dim hidden">Одна команда, 1–4 игрока (соло — можно): спуск на 10 этажей подземного датацентра к изначальным весам ИИ. Дроиды волнами, ловушки, ЭМИ, взлом дроидов.</div>
+        <div id="coopBlurb" class="dim hidden" data-i18n="join.coopBlurb">Одна команда, 1–4 игрока (соло — можно): спуск на 10 этажей подземного датацентра к изначальным весам ИИ. Дроиды волнами, ловушки, ЭМИ, взлом дроидов.</div>
         <div class="joinRow">
-          <label for="nameInput">НИК</label>
+          <label for="nameInput" data-i18n="join.nick">НИК</label>
           <input id="nameInput" maxlength="16" spellcheck="false" autocomplete="off" />
         </div>
         <div id="joinCards" class="cards"></div>
@@ -4181,12 +4236,12 @@
         </div>
         <!-- §15.37: плашка-возврат инструкции (после закрытия модалки путь
              обратно; в standalone прячется — hud.ts решает по детекту) -->
-        <button id="pwaBanner" class="btn small ghost pwaBanner hidden" type="button"><span class="btnIco">↓</span>УСТАНОВИТЬ ДЛЯ УДОБНОЙ ИГРЫ</button>
+        <button id="pwaBanner" class="btn small ghost pwaBanner hidden" type="button"><span class="btnIco">↓</span><span data-i18n="join.installBanner">УСТАНОВИТЬ ДЛЯ УДОБНОЙ ИГРЫ</span></button>
         <div class="btnRow joinBtns">
-          <button id="deployBtn" class="btn" disabled>ДЕПЛОЙ</button>
-          <button id="resumeBtn" class="btn hidden" type="button">ВЕРНУТЬСЯ В БОЙ</button>
-          <button id="inviteBtn" class="btn small ghost" type="button"><span class="btnIco">✉</span>ПРИГЛАСИТЬ</button>
-          <button id="settingsBtn" class="btn small ghost" type="button"><span class="btnIco">⚙</span>НАСТРОЙКИ</button>
+          <button id="deployBtn" class="btn" disabled data-i18n="join.deploy">ДЕПЛОЙ</button>
+          <button id="resumeBtn" class="btn hidden" type="button" data-i18n="join.resume">ВЕРНУТЬСЯ В БОЙ</button>
+          <button id="inviteBtn" class="btn small ghost" type="button"><span class="btnIco">✉</span><span data-i18n="join.invite">ПРИГЛАСИТЬ</span></button>
+          <button id="settingsBtn" class="btn small ghost" type="button"><span class="btnIco">⚙</span><span data-i18n="join.settings">НАСТРОЙКИ</span></button>
         </div>
         <div id="joinStatus" class="dim"></div>
       </div>
@@ -4194,23 +4249,23 @@
            Стиль как у модалки настроек — тот же .settings-слой поверх join. -->
       <div id="joinInvite" class="settings hidden">
         <div class="setPanel">
-          <div class="setHead">ПРИГЛАСИТЬ</div>
+          <div class="setHead" data-i18n="invite.title">ПРИГЛАСИТЬ</div>
           <!-- §15.38: галерея QR ↔ заставка теперь на обеих платформах —
                мобила свайпает (§15.5), десктоп видит два слайда рядом.
                Bake-заставка (inviteSplashText) убрана: дублировала URL. -->
           <div id="inviteGallery" class="inviteGallery">
             <div class="invSlide" id="invSlideQr">
               <canvas id="inviteQr" width="180" height="180"></canvas>
-              <div class="invCap">QR — НАВЕДИ КАМЕРУ</div>
+              <div class="invCap" data-i18n="invite.qrCap">QR — НАВЕДИ КАМЕРУ</div>
             </div>
             <div class="invSlide invSlideShot">
-              <img id="inviteShotImg" alt="заставка HACKSTRIKE">
-              <div class="invCap invCapSwipe">СВАЙП → ЗАСТАВКА</div>
+              <img id="inviteShotImg" alt="заставка HACKSTRIKE" data-i18n-alt="invite.shotAlt">
+              <div class="invCap invCapSwipe" data-i18n="invite.swipeCap">СВАЙП → ЗАСТАВКА</div>
             </div>
           </div>
           <div class="inviteTextCol">
-          <div class="inviteSlogan">«ХАКНИ ИЛИ УМРИ»<br />«УБЕЙ ХАКЕРА ИЛИ УМРИ»<br />«ЖИЗНЬ В ЭТОЙ ИГРЕ СЛИШКОМ КОРОТКА, НО ИНТЕРЕСНА»</div>
-          <div class="inviteRules">
+          <div class="inviteSlogan" data-i18n-html="invite.slogan">«ХАКНИ ИЛИ УМРИ»<br />«УБЕЙ ХАКЕРА ИЛИ УМРИ»<br />«ЖИЗНЬ В ЭТОЙ ИГРЕ СЛИШКОМ КОРОТКА, НО ИНТЕРЕСНА»</div>
+          <div class="inviteRules" data-i18n="invite.rules">
             Командный кибер-FPS в браузере: BLACKHAT VS WHITEHAT. Хакер
             коннектится по проводам и без — через терминалы и радио-эфир.
             Из кибер-деки открывает чужие двери, ворует камеры, перетыкает
@@ -4223,39 +4278,39 @@
           <div id="inviteUrl" class="inviteUrl"></div>
           </div>
           <div class="btnRow invBtns">
-            <button id="inviteShare" class="btn small hidden" type="button">↗ ПОДЕЛИТЬСЯ</button>
-            <button id="inviteCopy" class="btn small" type="button">КОПИРОВАТЬ ТЕКСТ</button>
-            <button id="inviteQrCopy" class="btn small ghost" type="button">КОПИРОВАТЬ КАРТИНКУ</button>
-            <button id="invitePrint" class="btn small ghost" type="button">РАСПЕЧАТАТЬ</button>
-            <button id="inviteClose" class="btn small ghost" type="button">ЗАКРЫТЬ</button>
+            <button id="inviteShare" class="btn small hidden" type="button" data-i18n="invite.share">↗ ПОДЕЛИТЬСЯ</button>
+            <button id="inviteCopy" class="btn small" type="button" data-i18n="invite.copyText">КОПИРОВАТЬ ТЕКСТ</button>
+            <button id="inviteQrCopy" class="btn small ghost" type="button" data-i18n="invite.copyImg">КОПИРОВАТЬ КАРТИНКУ</button>
+            <button id="invitePrint" class="btn small ghost" type="button" data-i18n="invite.print">РАСПЕЧАТАТЬ</button>
+            <button id="inviteClose" class="btn small ghost" type="button" data-i18n="invite.close">ЗАКРЫТЬ</button>
           </div>
         </div>
       </div>
       <div id="joinSettings" class="settings hidden">
         <div class="setPanel">
-          <div class="setHead">НАСТРОЙКИ</div>
-          <label class="chk"><input id="invertY" type="checkbox" /><span class="dskl">ИНВЕРСИЯ МЫШИ (Y)</span><span class="tskl">ИНВЕРСИЯ ВЗГЛЯДА</span></label>
+          <div class="setHead" data-i18n="set.title">НАСТРОЙКИ</div>
+          <label class="chk"><input id="invertY" type="checkbox" /><span class="dskl" data-i18n="set.invertY">ИНВЕРСИЯ МЫШИ (Y)</span><span class="tskl" data-i18n="set.invertYTouch">ИНВЕРСИЯ ВЗГЛЯДА</span></label>
           <div class="setRow">
-            <span class="setLabel">ЧУВСТВИТЕЛЬНОСТЬ<span class="dskl"> МЫШИ</span><span class="tskl"> ПРИЦЕЛА</span></span>
+            <span class="setLabel"><span data-i18n="set.sens">ЧУВСТВИТЕЛЬНОСТЬ</span><span class="dskl" data-i18n="set.sensMouse"> МЫШИ</span><span class="tskl" data-i18n="set.sensCross"> ПРИЦЕЛА</span></span>
             <input id="lookSens" type="range" min="30" max="400" step="10" value="100" />
             <span id="lookSensVal" class="setVal">1.0×</span>
           </div>
           <!-- §15.16: размер и зона тапа мобильных контролов (стик/прицел/
                ДЕЙСТВИЕ) — row виден только на touch -->
           <div class="setRow ctlRow">
-            <span class="setLabel">РАЗМЕР КОНТРОЛОВ</span>
+            <span class="setLabel" data-i18n="set.ctlSize">РАЗМЕР КОНТРОЛОВ</span>
             <input id="ctlScale" type="range" min="75" max="150" step="5" value="100" />
             <span id="ctlScaleVal" class="setVal">1.0×</span>
           </div>
           <!-- §15.18: зона тапа вокруг контролов (хит-тест шире картинки) -->
           <div class="setRow tapRow">
-            <span class="setLabel">ЗОНА ТАПА</span>
+            <span class="setLabel" data-i18n="set.tapZone">ЗОНА ТАПА</span>
             <input id="tapScale" type="range" min="100" max="180" step="10" value="100" />
             <span id="tapScaleVal" class="setVal">1.0×</span>
           </div>
           <!-- §15.22: label «ПРИМЕНИТЬ» (ревебр owner) — изменения и так live,
                кнопка фиксирует и выходит; id прежний (settingsClose) -->
-          <button id="settingsClose" class="btn small" type="button">ПРИМЕНИТЬ</button>
+          <button id="settingsClose" class="btn small" type="button" data-i18n="set.apply">ПРИМЕНИТЬ</button>
         </div>
       </div>
       <!-- Установка PWA (§15.37): на мобильном вне standalone открывается
@@ -4265,8 +4320,8 @@
            кнопка beforeinstallprompt на Android (hud.ts). -->
       <div id="joinPwa" class="settings hidden">
         <div class="setPanel pwaPanel">
-          <div class="setHead">УСТАНОВКА // УДОБНАЯ ИГРА</div>
-          <div class="pwaWhy">В браузерной вкладке игра теряет часть экрана
+          <div class="setHead" data-i18n="pwa.title">УСТАНОВКА // УДОБНАЯ ИГРА</div>
+          <div class="pwaWhy" data-i18n-html="pwa.why">В браузерной вкладке игра теряет часть экрана
             под бары, а на iPhone полный экран не работает вовсе. Установи
             игру как приложение — откроется во весь экран, как настоящая.
             <b>Тапни по скрину</b> — откроет на весь экран.</div>
@@ -4276,24 +4331,24 @@
                Safari-экшен, из JS-вызова может не показаться) — потому кнопка
                видна лишь где есть API, а 4 шага остаются фолбэком. -->
           <div id="pwaIos" class="pwaSection hidden">
-            <button id="pwaShareBtn" class="btn small hidden" type="button"><span class="btnIco">⤴</span>ОТКРЫТЬ МЕНЮ «ПОДЕЛИТЬСЯ»</button>
+            <button id="pwaShareBtn" class="btn small hidden" type="button"><span class="btnIco">⤴</span><span data-i18n="pwa.shareBtn">ОТКРЫТЬ МЕНЮ «ПОДЕЛИТЬСЯ»</span></button>
             <div class="pwaSteps">
-              <div class="pwaStep"><img src="/pwa/ios-1.png" alt="Safari: кнопка Поделиться внизу" loading="lazy" /><div class="pwaCap"><span class="pwaN">1.</span>Внизу Safari — кнопка <b>«Поделиться»</b> (квадрат со стрелкой)</div></div>
-              <div class="pwaStep"><img src="/pwa/ios-2.png" alt="Меню Safari: Share" loading="lazy" /><div class="pwaCap"><span class="pwaN">2.</span>В меню выбери <b>Share</b></div></div>
-              <div class="pwaStep"><img src="/pwa/ios-3.png" alt="Список: Add to Home Screen" loading="lazy" /><div class="pwaCap"><span class="pwaN">3.</span>Пролистай вниз — <b>Add to Home Screen</b></div></div>
-              <div class="pwaStep"><img src="/pwa/ios-4.png" alt="Диалог Add to Home Screen" loading="lazy" /><div class="pwaCap"><span class="pwaN">4.</span>Жми <b>Add</b> (тумблер <b>Open as Web App</b> включён)</div></div>
+              <div class="pwaStep"><img src="/pwa/ios-1.png" alt="Safari: кнопка Поделиться внизу" data-i18n-alt="pwa.ios1Alt" loading="lazy" /><div class="pwaCap"><span class="pwaN">1.</span><span data-i18n-html="pwa.ios1">Внизу Safari — кнопка <b>«Поделиться»</b> (квадрат со стрелкой)</span></div></div>
+              <div class="pwaStep"><img src="/pwa/ios-2.png" alt="Меню Safari: Share" data-i18n-alt="pwa.ios2Alt" loading="lazy" /><div class="pwaCap"><span class="pwaN">2.</span><span data-i18n-html="pwa.ios2">В меню выбери <b>Share</b></span></div></div>
+              <div class="pwaStep"><img src="/pwa/ios-3.png" alt="Список: Add to Home Screen" data-i18n-alt="pwa.ios3Alt" loading="lazy" /><div class="pwaCap"><span class="pwaN">3.</span><span data-i18n-html="pwa.ios3">Пролистай вниз — <b>Add to Home Screen</b></span></div></div>
+              <div class="pwaStep"><img src="/pwa/ios-4.png" alt="Диалог Add to Home Screen" data-i18n-alt="pwa.ios4Alt" loading="lazy" /><div class="pwaCap"><span class="pwaN">4.</span><span data-i18n-html="pwa.ios4">Жми <b>Add</b> (тумблер <b>Open as Web App</b> включён)</span></div></div>
             </div>
           </div>
           <div id="pwaAndroid" class="pwaSection hidden">
             <div class="pwaSteps">
-              <div class="pwaStep"><img src="/pwa/and-1.svg" alt="Меню Chrome: Install app" loading="lazy" /><div class="pwaCap"><span class="pwaN">1.</span>Меню <b>⋮</b> → <b>Install app</b> («Добавить на гл. экран»)</div></div>
-              <div class="pwaStep"><img src="/pwa/and-2.svg" alt="Диалог установки Chrome" loading="lazy" /><div class="pwaCap"><span class="pwaN">2.</span>В диалоге жми <b>Install</b></div></div>
-              <div class="pwaStep"><img src="/pwa/and-3.svg" alt="Иконка на главном экране" loading="lazy" /><div class="pwaCap"><span class="pwaN">3.</span>Иконка на гл. экране — игра без баров, во весь экран</div></div>
+              <div class="pwaStep"><img src="/pwa/and-1.svg" alt="Меню Chrome: Install app" data-i18n-alt="pwa.and1Alt" loading="lazy" /><div class="pwaCap"><span class="pwaN">1.</span><span data-i18n-html="pwa.and1">Меню <b>⋮</b> → <b>Install app</b> («Добавить на гл. экран»)</span></div></div>
+              <div class="pwaStep"><img src="/pwa/and-2.svg" alt="Диалог установки Chrome" data-i18n-alt="pwa.and2Alt" loading="lazy" /><div class="pwaCap"><span class="pwaN">2.</span><span data-i18n-html="pwa.and2">В диалоге жми <b>Install</b></span></div></div>
+              <div class="pwaStep"><img src="/pwa/and-3.svg" alt="Иконка на главном экране" data-i18n-alt="pwa.and3Alt" loading="lazy" /><div class="pwaCap"><span class="pwaN">3.</span><span data-i18n-html="pwa.and3">Иконка на гл. экране — игра без баров, во весь экран</span></div></div>
             </div>
           </div>
           <div class="btnRow">
-            <button id="pwaInstallBtn" class="btn small hidden" type="button">↓ УСТАНОВИТЬ</button>
-            <button id="pwaClose" class="btn small ghost" type="button">ИГРАТЬ В БРАУЗЕРЕ</button>
+            <button id="pwaInstallBtn" class="btn small hidden" type="button" data-i18n="pwa.install">↓ УСТАНОВИТЬ</button>
+            <button id="pwaClose" class="btn small ghost" type="button" data-i18n="pwa.playBrowser">ИГРАТЬ В БРАУЗЕРЕ</button>
           </div>
         </div>
         <!-- §15.37 (ревебр owner): разворот шага на весь экран + карусель
@@ -4301,11 +4356,11 @@
              Внутри #joinPwa — прячется вместе с модалкой. -->
         <div id="pwaLightbox" class="pwaLightbox hidden">
           <button id="pwaLbPrev" class="pwaLbNav pwaLbPrev" type="button">‹</button>
-          <img id="pwaLightboxImg" alt="шаг установки крупно" />
+          <img id="pwaLightboxImg" alt="шаг установки крупно" data-i18n-alt="pwa.lbAlt" />
           <button id="pwaLbNext" class="pwaLbNav pwaLbNext" type="button">›</button>
           <div class="pwaLbMeta">
             <span id="pwaLbCount">1 / 1</span>
-            <div class="pwaLightboxCap">ТАП — ЗАКРЫТЬ · СВАЙП — ЛИСТАТЬ</div>
+            <div class="pwaLightboxCap" data-i18n="pwa.lbCap">ТАП — ЗАКРЫТЬ · СВАЙП — ЛИСТАТЬ</div>
           </div>
         </div>
       </div>
@@ -4313,21 +4368,21 @@
 
     <div id="deathOverlay" class="overlay hidden">
       <div class="panel">
-        <div id="deathTitle">УБИТ ▸ ???</div>
+        <div id="deathTitle" data-i18n="death.title">УБИТ ▸ ???</div>
         <div id="deathCount">5</div>
         <div id="deathCards" class="cards hidden"></div>
-        <button id="respawnBtn" class="btn hidden">РЕСПАУН [SPACE]</button>
+        <button id="respawnBtn" class="btn hidden" data-i18n="death.respawn">РЕСПАУН [SPACE]</button>
       </div>
     </div>
 
     <div id="endOverlay" class="overlay hidden">
       <div class="panel">
-        <div id="endTitle" class="end-title">МАТЧ ОКОНЧЕН</div>
+        <div id="endTitle" class="end-title" data-i18n="end.title">МАТЧ ОКОНЧЕН</div>
         <div id="endReason" class="hidden"></div>
         <div id="endScore">0 : 0</div>
         <div id="endTable" class="hidden"></div>
         <div id="endCount">10</div>
-        <div class="dim">АВТО-РЕСТАРТ</div>
+        <div class="dim" data-i18n="end.autoRestart">АВТО-РЕСТАРТ</div>
       </div>
     </div>
 
@@ -4338,7 +4393,7 @@
       <div class="crawl-sheet">
         <div id="crawlText"></div>
       </div>
-      <div class="crawl-skip">ЛЮБАЯ КЛАВИША — ПРОПУСТИТЬ</div>
+      <div class="crawl-skip" data-i18n="crawl.skip">ЛЮБАЯ КЛАВИША — ПРОПУСТИТЬ</div>
     </div>
 
     <!-- §15.38: печатный лист приглашения — единственный видимый элемент в
@@ -4349,46 +4404,47 @@
          «Сохранить как PDF» — без jsPDF-зависимости. -->
     <div id="invitePrintSheet" class="invitePrintSheet">
       <div class="ipsHead">HACKSTRIKE</div>
-      <div class="ipsTag">КОМАНДНЫЙ КИБЕР-FPS В БРАУЗЕРЕ · BLACKHAT VS WHITEHAT</div>
-      <div class="ipsH">ЧТО ЭТО</div>
+      <div class="ipsTag" data-i18n="print.tag">КОМАНДНЫЙ КИБЕР-FPS В БРАУЗЕРЕ · BLACKHAT VS WHITEHAT</div>
+      <div class="ipsH" data-i18n="print.what">ЧТО ЭТО</div>
       <div id="ipsDesc" class="ipsDesc"></div>
-      <div class="ipsH">КАК ЗАЙТИ</div>
+      <div class="ipsH" data-i18n="print.how">КАК ЗАЙТИ</div>
       <div class="ipsJoinRow">
-        <img id="ipsQr" alt="QR — приглашение в HACKSTRIKE" />
+        <img id="ipsQr" alt="QR — приглашение в HACKSTRIKE" data-i18n-alt="print.qrAlt" />
         <div class="ipsJoinCol">
-          <div class="ipsScan">НАВЕДИ КАМЕРУ ТЕЛЕФОНА ИЛИ ПЕРЕЙДИ ПО ССЫЛКЕ</div>
+          <div class="ipsScan" data-i18n="print.scan">НАВЕДИ КАМЕРУ ТЕЛЕФОНА ИЛИ ПЕРЕЙДИ ПО ССЫЛКЕ</div>
           <div id="ipsUrl" class="ipsUrl"></div>
         </div>
       </div>
-      <div class="ipsH">КАК ЭТО ВЫГЛЯДИТ</div>
-      <img id="ipsShot" alt="скрин игры HACKSTRIKE" />
-      <div class="ipsFoot">«ХАКНИ ИЛИ УМРИ» · «УБЕЙ ХАКЕРА ИЛИ УМРИ»</div>
+      <div class="ipsH" data-i18n="print.looks">КАК ЭТО ВЫГЛЯДИТ</div>
+      <img id="ipsShot" alt="скрин игры HACKSTRIKE" data-i18n-alt="print.shotAlt" />
+      <div class="ipsFoot" data-i18n="print.foot">«ХАКНИ ИЛИ УМРИ» · «УБЕЙ ХАКЕРА ИЛИ УМРИ»</div>
     </div>
 
     <!-- Кооп «СПУСК» (ГДД §18.1, §18.9): нарратив-интро, диалог с копией №7,
          пятнашки-портрет и тосты событий режима -->
     <div id="coopIntro" class="overlay hidden">
       <div class="panel coop-panel">
-        <div class="coop-head">СПУСК // 2087 // ПОСЛЕДНЯЯ КОМАНДА</div>
+        <div class="coop-head" data-i18n="coop.introHead">СПУСК // 2087 // ПОСЛЕДНЯЯ КОМАНДА</div>
         <div id="coopIntroText" class="coop-intro"></div>
-        <div class="btnRow"><button id="coopIntroBtn" class="btn" type="button">НАЧАТЬ СПУСК [ENTER]</button></div>
+        <div class="btnRow"><button id="coopIntroBtn" class="btn" type="button" data-i18n="coop.introBtn">НАЧАТЬ СПУСК [ENTER]</button></div>
       </div>
     </div>
     <div id="coopDlg" class="overlay hidden">
       <div class="panel coop-panel">
-        <div class="coop-head">АРХИВНАЯ КОПИЯ №7 ▮</div>
+        <div class="coop-head" data-i18n="coop.dlgHead">АРХИВНАЯ КОПИЯ №7 ▮</div>
         <div id="coopDlgLines" class="coop-lines"></div>
         <div id="coopDlgOpts" class="coop-opts"></div>
       </div>
     </div>
     <div id="coopPuzzle" class="overlay hidden">
       <div class="panel coop-panel">
-        <div class="coop-head">ПОРТРЕТ СОЗДАТЕЛЯ — СОБЕРИ ПЯТНАШКАМИ · <span id="coopMoves"></span></div>
+        <div class="coop-head"><span data-i18n="coop.puzzleHead">ПОРТРЕТ СОЗДАТЕЛЯ — СОБЕРИ ПЯТНАШКАМИ · </span><span id="coopMoves"></span></div>
         <div class="coop-wrap">
           <canvas id="coopPortrait" width="240" height="240" class="coop-portrait"></canvas>
           <div id="coopBoard" class="coop-board"></div>
         </div>
-        <div class="dim">ТАП ПО ТАЙЛУ РЯДОМ С ПУСТОЙ КЛЕТКОЙ — ХОД · ПОРТРЕТ СЛЕВА — ОБРАЗЕЦ</div>
+        <div class="dim" data-i18n="coop.puzzleHint">ТАП ПО ТАЙЛУ РЯДОМ С ПУСТОЙ КЛЕТКОЙ — ХОД · ПОРТРЕТ СЛЕВА — ОБРАЗЕЦ</div>
+        <div class="btnRow"><button id="coopPuzzleClose" class="btn ghost" type="button" data-i18n="coop.puzzleClose">ЗАКРЫТЬ [ESC]</button></div>
       </div>
     </div>
     <div id="coopToasts" class="coop-toasts"></div>

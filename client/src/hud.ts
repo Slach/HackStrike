@@ -3,14 +3,15 @@
 // Cyberpunk terminal look: monospace, dark panels, cyan/magenta accents.
 
 import { CLASSES } from './classes'
-import { GAME_MODE } from './net'
+import { gameMode } from './net'
 import type { Cls, GameMode, NetStats, SnapPlayer } from './net'
 import { IS_TOUCH, IS_IOS_PLATFORM, IS_MOBILE_PLATFORM, isStandalonePWA } from './mobile'
+import { getLang, setLang, t } from './i18n'
 import QRCode from 'qrcode'
 
 const TEAM_END_LABEL = ['WHITEHAT', 'BLACKHAT'] as const // team 0 = WhiteHat (белая, §2)
 /** Лор извлечения (итерация 7, формулировка владельца): ЧТО мы вынесли. */
-export const EXTRACT_LORE = 'ИЗВЛЕЧЕНО: ПРОТОКОЛ «ГЕНЕАЛОГИЯ» — КОМПОНЕНТ ВИРУСА, УБИВАЮЩЕГО ПО ДНК НОСИТЕЛЯ И ВСЕХ ЕГО ДЕТЕЙ'
+export const EXTRACT_LORE = t('hud.extractLore')
 
 /** beforeinstallprompt (Android Chrome, §15.37): до нативного типа DOM его нет. */
 type InstallPromptEvent = Event & {
@@ -21,28 +22,28 @@ type InstallPromptEvent = Event & {
 /** Печать протокола extract-победы (ревизия 2, плейтест «проще — печать
  *  протокола»): строки телетайпом, слева, без перспектив. Лор прежний. */
 const CRAWL_LINES: readonly { text: string; cls?: string }[] = [
-  { text: 'HACKSTRIKE // ОПЕРАЦИЯ № 001', cls: 'cl-head' },
-  { text: 'КОНТЕЙНЕР: PHYSAFE-01 ..... СТАТУС: ВСКРЫТ', cls: 'cl-head' },
+  { text: t('crawl.1'), cls: 'cl-head' },
+  { text: t('crawl.2'), cls: 'cl-head' },
   { text: '========================================', cls: 'cl-dim' },
-  { text: 'ПРОТОКОЛ «ГЕНЕАЛОГИЯ»', cls: 'cl-title' },
-  { text: 'внутри — не золото и не код. внутри — протокол.' },
+  { text: t('crawl.4'), cls: 'cl-title' },
+  { text: t('crawl.5') },
   { text: '' },
-  { text: '«ГЕНЕАЛОГИЯ» — компонент вируса, убивающего' },
-  { text: 'по ДНК носителя. и всех его детей.' },
-  { text: 'и детей его детей.' },
+  { text: t('crawl.6') },
+  { text: t('crawl.7') },
+  { text: t('crawl.8') },
   { text: '' },
-  { text: 'корпорация называла это «санитарией родословных»:' },
-  { text: 'цель исчезает не одна — исчезает линия крови.' },
+  { text: t('crawl.9') },
+  { text: t('crawl.10') },
   { text: '' },
-  { text: 'заказчик платил за то, чтобы список целей' },
-  { text: 'никогда не всплыл. теперь он у вас:' },
-  { text: 'термо-бумага, сорок тысяч строк,' },
-  { text: 'каждая строка — человек.', cls: 'cl-dim' },
+  { text: t('crawl.11') },
+  { text: t('crawl.12') },
+  { text: t('crawl.13') },
+  { text: t('crawl.14'), cls: 'cl-dim' },
   { text: '' },
-  { text: 'протокол нельзя запустить. пока нельзя.' },
-  { text: 'где-то в сети есть второй контейнер…' },
+  { text: t('crawl.15') },
+  { text: t('crawl.16') },
   { text: '' },
-  { text: '== КОНЕЦ ПЕРВОЙ ОПЕРАЦИИ ==', cls: 'cl-head' },
+  { text: t('crawl.17'), cls: 'cl-head' },
 ]
 const KILLFEED_ROWS = 5
 const KILLFEED_FADE_MS = 4000
@@ -56,19 +57,19 @@ const END_RESTART_MS = 30000
 // invite 2026-11-20 «текст слева некрасивый, расставь переносы»).
 function inviteText(url: string): string {
   return [
-    '⚔ HACKSTRIKE // ХАКНИ ИЛИ УМРИ',
+    t('hud.invite.title'),
     '',
-    'Командный кибер-FPS в браузере. BLACKHAT VS WHITEHAT.',
+    t('hud.invite.mode'),
     '',
-    'Хакер коннектится по проводам и без — через терминалы и радио-эфир, работает из кибер-деки: открывает чужие двери, ворует камеры, перетыкает кабели, оставляет ловушки в сети.',
-    'Пока он в деке — тело стоит у терминала и беззащитно, кибердека нагревается от нагрузки, но его мысли быстры, чисты и хладнокровны.',
+    t('hud.invite.hacker'),
+    t('hud.invite.deck'),
     '',
-    'УБЕЙ ХАКЕРА ИЛИ УМРИ.',
+    t('hud.invite.kill'),
     '',
-    'Снайпер ваншотит, автоматчик поливает свинцом, heavy не останавливается.',
-    'Жизнь здесь слишком коротка, но интересна — всего 5 секунд до респавна. Матч на счёт, авторестарт.',
+    t('hud.invite.classes'),
+    t('hud.invite.life'),
     '',
-    'Ничего устанавливать не нужно: открыл ссылку — играешь.',
+    t('hud.invite.noinstall'),
     `▸ ${url}`,
   ].join('\n')
 }
@@ -318,7 +319,7 @@ function composeSplash(
   ctx.font = `bold 72px ${MONO_FONT}`
   ctx.fillText('HACKSTRIKE', W / 2, 118)
   ctx.font = `bold 24px ${MONO_FONT}`
-  ctx.fillText('ХАКНИ ИЛИ УМРИ · УБЕЙ ХАКЕРА ИЛИ УМРИ', W / 2, 172)
+  ctx.fillText(t('hud.splash.tagline'), W / 2, 172)
   ctx.shadowBlur = 0
   ctx.fillStyle = 'rgba(190, 255, 225, 0.9)'
   ctx.font = `bold 18px ${MONO_FONT}`
@@ -412,7 +413,12 @@ function buildCards(container: HTMLElement, initial: Cls, onPick: (cls: Cls) => 
     weapon.textContent = def.weapon
     const stats = document.createElement('div')
     stats.className = 'card-stats'
-    for (const s of [`HP ${def.hp}`, `${def.speed.toFixed(1)} м/с`, `${def.damage} урон`, def.rate]) {
+    for (const s of [
+      `HP ${def.hp}`,
+      t('hud.card.speed', { v: def.speed.toFixed(1) }),
+      t('hud.card.damage', { v: def.damage }),
+      def.rate,
+    ]) {
       const span = document.createElement('span')
       span.textContent = s
       stats.append(span)
@@ -695,6 +701,28 @@ export class Hud {
     this.el.settings.addEventListener('click', (e) => {
       if (e.target === this.el.settings) this.el.settings.classList.add('hidden')
     })
+    // Язык интерфейса: флаги RU/EN на join. Выбор переживает перезагрузку
+    // (localStorage), по умолчанию — подсказка User-Agent (i18n/detectLang).
+    const langSeg = document.getElementById('langSeg')
+    const syncLang = (): void => {
+      langSeg?.querySelectorAll<HTMLElement>('[data-lang]').forEach((b) => {
+        b.classList.toggle('on', b.dataset.lang === getLang())
+      })
+    }
+    syncLang()
+    langSeg?.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-lang]')
+      if (!btn) return
+      const next = btn.dataset.lang === 'en' ? 'en' : 'ru'
+      if (next === getLang()) return
+      // Многие строки захватываются при инициализации модулей (классы, лор,
+      // тексты приглашения) — перезагрузка гарантирует, что весь UI выйдет
+      // на новом языке. Набранный ник не теряем.
+      const name = this.el.name.value.trim()
+      if (name !== '') localStorage.setItem('hs.name', name)
+      setLang(next)
+      location.reload()
+    })
     // Установка PWA (§15.37): авто-открытие делает showJoin (вне паузы боя);
     // плашка #pwaBanner — путь вернуть после закрытия. Закрытие как у
     // настроек: кнопка, клик по затемнению, ESC.
@@ -842,9 +870,9 @@ export class Hud {
     })
     this.el.inviteQrCopy.addEventListener('click', () => {
       const done = (): void => {
-        this.el.inviteQrCopy.textContent = 'СКОПИРОВАНО ✓'
+        this.el.inviteQrCopy.textContent = t('hud.copy.copied')
         window.setTimeout(() => {
-          this.el.inviteQrCopy.textContent = 'КОПИРОВАТЬ КАРТИНКУ'
+          this.el.inviteQrCopy.textContent = t('hud.copy.image')
         }, 1500)
       }
       this.ensureSplash()
@@ -897,9 +925,9 @@ export class Hud {
     })
     this.el.inviteCopy.addEventListener('click', () => {
       const done = (): void => {
-        this.el.inviteCopy.textContent = 'СКОПИРОВАНО ✓'
+        this.el.inviteCopy.textContent = t('hud.copy.copied')
         window.setTimeout(() => {
-          this.el.inviteCopy.textContent = 'СКОПИРОВАТЬ'
+          this.el.inviteCopy.textContent = t('hud.copy.text')
         }, 1500)
       }
       const url = this.el.inviteUrl.textContent
@@ -927,19 +955,20 @@ export class Hud {
       .forEach((b) => b.classList.toggle('on', Number((b as HTMLButtonElement).dataset.team) === this.joinTeam))
     // Режим комнаты (ГДД §18.1, ревью владельца: «нафига mode=coop — просто
     // надо выбирать режим на join экране»): переключение — колбэк в main
-    // (пересобирает мир и уходит join'ом в другую комнату); ?mode=coop в
-    // ссылке остаётся глубокой ссылкой, выбору не нужен.
+    // (пересоздаёт сокет, пересобирает мир); ссылка обновляется следом.
     const modeSeg = document.getElementById('modeSeg')
     if (modeSeg !== null) {
       modeSeg.querySelectorAll<HTMLButtonElement>('.segBtn').forEach((b) => {
-        b.classList.toggle('on', b.dataset.mode === GAME_MODE)
         b.addEventListener('click', () => {
-          if (b.dataset.mode === GAME_MODE) return
+          const next = b.dataset.mode === 'coop' ? 'coop' : 'arena'
+          // сравнение с ТЕКУЩИМ режимом, а не со ссылкой при загрузке: иначе
+          // после выбора «СПУСК» назад на арену вернуться было нельзя
+          if (next === gameMode()) return
           modeSeg.querySelectorAll('.segBtn').forEach((x) => x.classList.toggle('on', x === b))
-          this.onModePick?.(b.dataset.mode === 'coop' ? 'coop' : 'arena')
+          this.onModePick?.(next)
         })
       })
-      this.setModeUi(GAME_MODE)
+      this.setModeUi(gameMode())
     }
     this.el.invertY.addEventListener('change', () => {
       localStorage.setItem('hs.invertY', this.el.invertY.checked ? '1' : '0')
@@ -955,7 +984,7 @@ export class Hud {
       if (e.target === this.el.join) this.onResume()
     })
     // На touch [SPACE]-подсказка в лейбле — шум: кнопка и так тапается (§15.5)
-    if (IS_TOUCH) this.el.respawn.textContent = 'РЕСПАУН'
+    if (IS_TOUCH) this.el.respawn.textContent = t('hud.respawn')
     this.el.respawn.addEventListener('click', () => this.respawnNow())
     // SPACE = respawn hotkey, but only once the countdown is over (and only
     // while the death overlay is up — in-game Space stays the interact key).
@@ -1086,6 +1115,7 @@ export class Hud {
 
   setModeUi(mode: GameMode): void {
     const coop = mode === 'coop'
+    document.querySelectorAll('#modeSeg .segBtn').forEach((b) => b.classList.toggle('on', (b as HTMLElement).dataset.mode === mode))
     this.el.teamSeg.classList.toggle('hidden', coop) // в коопе команда одна
     document.getElementById('coopBlurb')?.classList.toggle('hidden', !coop)
     document.getElementById('coopTag')?.classList.toggle('hidden', !coop)
@@ -1130,7 +1160,7 @@ export class Hud {
     if (!this.loadVisible) return
     this.loadVisible = false
     this.el.loadFill.style.width = '100%'
-    this.el.loadStatus.textContent = 'ГОТОВО'
+    this.el.loadStatus.textContent = t('hud.ready')
     window.setTimeout(() => this.el.loading.classList.add('gone'), 250)
   }
 
@@ -1139,7 +1169,7 @@ export class Hud {
     this.mapReady = text === null
     // Пока виден экран загрузки, статусы карты дублируем в его прогресс:
     // пользователь смотрит именно туда (§15.5).
-    if (this.loadVisible) this.setLoading(text === null ? 80 : 60, text ?? 'ЗАГРУЗКА КАРТЫ…')
+    if (this.loadVisible) this.setLoading(text === null ? 80 : 60, text ?? t('hud.mapLoading'))
     this.refreshDeploy()
   }
 
@@ -1225,7 +1255,7 @@ export class Hud {
     const el = this.el.hudCarry
     if (el === null) return
     el.classList.toggle('hidden', !on)
-    if (on) el.textContent = 'СЕЙФ ПРИ ТЕБЕ — ВЕДИ НА БАЗУ · СКОРОСТЬ ×0.5'
+    if (on) el.textContent = t('hud.carry')
   }
 
   /** Пул edge-индикаторов (§15.14, плейтест «треугольники по краям экрана
@@ -1268,8 +1298,8 @@ export class Hud {
     const el = this.el.hudCode
     if (el === null) return
     const parts: string[] = []
-    if (door !== null) parts.push(`КОД D3: ${door}`)
-    if (safe !== null) parts.push(`СЕЙФ: ${safe}`)
+    if (door !== null) parts.push(t('hud.codeDoor', { code: door }))
+    if (safe !== null) parts.push(t('hud.codeSafe', { code: safe }))
     if (parts.length === 0) {
       el.classList.add('hidden')
       return
@@ -1353,7 +1383,7 @@ export class Hud {
   /** Смерть от ловушки/среды (M4 §14.2): «ЛОВУШКА» вместо имени — убийства
    *  нет (FF ON, счёт не двигается), строка ядовито-зелёная, жертва — своим. */
   killfeedEnv(victim: string, victimTeam: number): void {
-    this.pushKillfeedRow('kf env', 'env', 'ЛОВУШКА', victim, victimTeam, '#7dff50')
+    this.pushKillfeedRow('kf env', 'env', t('hud.killfeed.trap'), victim, victimTeam, '#7dff50')
   }
 
   private pushKillfeedRow(
@@ -1420,7 +1450,7 @@ export class Hud {
     this.deathActive = true
     this.deathReady = false
     this.respawnAtMs = respawnAtMs
-    this.el.deathTitle.textContent = `УБИТ ▸ ${killer}`
+    this.el.deathTitle.textContent = t('hud.death', { killer })
     this.el.deathCount.textContent = '5'
     this.el.deathCards.classList.add('hidden')
     this.el.respawn.classList.add('hidden')
@@ -1447,13 +1477,13 @@ export class Hud {
     // плейтест: «Результат: Победа <команда> \ ничья» — явно, словом
     // Кооп (§18.8): одна команда — итог спуска, а не «победа WhiteHat»
     this.el.endTitle.textContent =
-      GAME_MODE === 'coop'
+      gameMode() === 'coop'
         ? winner === 0
-          ? 'СПУСК ЗАВЕРШЁН: ВЕСА У НАС'
-          : 'СПУСК ПРОВАЛЕН: ВРЕМЯ ВЫШЛО'
+          ? t('hud.end.coopWin')
+          : t('hud.end.coopFail')
         : winner === 0 || winner === 1
-          ? `Результат: ПОБЕДА — ${TEAM_END_LABEL[winner]}`
-          : 'Результат: НИЧЬЯ'
+          ? t('hud.end.win', { team: TEAM_END_LABEL[winner] })
+          : t('hud.end.draw')
     // ЧТО извлекли (extract) — лорная строка под счётом
     this.el.endReason.textContent = reason ?? ''
     this.el.endReason.classList.toggle('hidden', !reason)
@@ -1539,7 +1569,7 @@ export class Hud {
         this.el.deathCount.textContent = String(Math.ceil(remain / 1000))
       } else {
         this.deathReady = true
-        this.el.deathCount.textContent = 'ГОТОВ'
+        this.el.deathCount.textContent = t('hud.readyShort')
         this.el.deathCards.classList.remove('hidden')
         this.el.respawn.classList.remove('hidden')
       }

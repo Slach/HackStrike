@@ -12,7 +12,8 @@
 
 import { IS_TOUCH } from './mobile'
 import { osName } from './platform'
-import { GAME_MODE } from './net'
+import { gameMode } from './net'
+import { t } from './i18n'
 import type {
   CamSeen,
   ClientMessage,
@@ -39,10 +40,10 @@ type RadarMsg = Extract<ServerMessage, { t: 'radar' }>
 // Secure Attention Sequence и до страницы не доходит, там CTRL+ALT+⌫ («kill X»).
 // ОС за сессию не меняется — выбираем один раз при загрузке модуля.
 const EXIT_HINT = {
-  windows: 'ВЫХОД: CTRL+ALT+⌫',
-  macos: 'ВЫХОД: CMD+ALT+DEL',
-  linux: 'ВЫХОД: CTRL+ALT+DEL',
-  other: 'ВЫХОД: CTRL/CMD+ALT+DEL',
+  windows: t('hv.exitHint.windows'),
+  macos: t('hv.exitHint.macos'),
+  linux: t('hv.exitHint.linux'),
+  other: t('hv.exitHint.other'),
   // ключи обязаны покрывать OsName целиком — иначе noImplicitAny уронит сборку
 }[osName()]
 
@@ -75,48 +76,55 @@ export interface HackViewDeps {
 }
 
 const DENIED_TEXT: Readonly<Record<string, string>> = {
-  ram_full: 'RAM ПОЛНА — ОСТАНОВИ ПРОГРАММУ',
-  not_vulned: 'НЕТ УЯЗВИМОСТИ — СНАЧАЛА VULNSCAN',
-  not_owner: 'НЕ ВЛАДЕЛЕЦ',
-  enemy_team: 'УСТРОЙСТВО ЗАХВАЧЕНО ДРУГОЙ КОМАНДОЙ',
-  not_jacked: 'НЕ В СЕТИ',
-  no_los: 'НЕТ ПРЯМОЙ ВИДИМОСТИ',
-  too_far: 'СЛИШКОМ ДАЛЕКО',
-  bad_target: 'НЕВЕРНАЯ ЦЕЛЬ',
-  antivirus: 'ANTIVIRUS — УСТАНОВКА TROJAN ОТБИТА',
+  ram_full: t('hv.denied.ramFull'),
+  not_vulned: t('hv.denied.notVulned'),
+  not_owner: t('hv.denied.notOwner'),
+  enemy_team: t('hv.denied.enemyTeam'),
+  not_jacked: t('hv.denied.notJacked'),
+  no_los: t('hv.denied.noLos'),
+  too_far: t('hv.denied.tooFar'),
+  bad_target: t('hv.denied.badTarget'),
+  antivirus: t('hv.denied.antivirus'),
   // §13.5 (плейтест M4): скан упёрся в чужой фильтр — скан не отменён,
   // но за хостом из dev ничего нового не открыто.
-  firewall_scan: 'СКАН УПОРСЯ В FIREWALL',
+  firewall_scan: t('hv.denied.firewallScan'),
   // §16.4: decrypt требует нейромодуля — терминалы/свитчи/двери не умеют.
-  npu: 'НУЖЕН NPU — DECRYPT ТОЛЬКО НА ДЕКЕ ИЛИ SRV',
+  npu: t('hv.denied.npu'),
   // плейтест «не смешивать»: dup = уже скопировано (cp/mv), decrypted =
   // уже расшифровано (decrypt), in_progress = расшифровка уже летит
-  dup: 'УЖЕ СКОПИРОВАНО',
-  decrypted: 'УЖЕ РАСШИФРОВАНО',
-  in_progress: 'УЖЕ РАСШИФРОВЫВАЕТСЯ',
+  dup: t('hv.denied.dup'),
+  decrypted: t('hv.denied.decrypted'),
+  in_progress: t('hv.denied.inProgress'),
   // Кооп (ГДД §18)
-  no_target: 'НЕТ ЦЕЛИ — НУЖЕН ОГЛУШЁННЫЙ ДРОИД РЯДОМ (ЭМИ)',
-  cooldown: 'ПЕРЕЗАРЯДКА',
-  disabled: 'ОБЕЗВРЕЖЕНО — РЕЛЕ УНИЧТОЖЕНО',
-  held: 'ЗАМОК ДЕРЖИТ АРХИВНАЯ КОПИЯ — ГОВОРИТЕ С НЕЙ',
+  no_target: t('hv.denied.noTarget'),
+  cooldown: t('hv.denied.cooldown'),
+  disabled: t('hv.denied.disabled'),
+  held: t('hv.denied.held'),
 }
 
 // Только сетевые устройства: fire (M4 §14.6.1) — не девайс, в деку не попадает
 // (его контроллер — клапан), поэтому в словаре подписи fire нет (тип CyberKind
 // это и сторожит).
 const KIND_LABEL: Readonly<Record<CyberKind, string>> = {
-  terminal: 'ТЕРМИНАЛ',
-  radio: 'РАДИО-ТОЧКА',
+  terminal: t('hv.kind.terminal'),
+  radio: t('hv.kind.radio'),
   switch: 'SWITCH',
-  door: 'ДВЕРЬ',
-  camera: 'КАМЕРА',
-  cable: 'КАБЕЛЬ',
-  gas: 'ГАЗ',
-  valve: 'КЛАПАН',
-  srv: 'СЕРВЕР',
-  keypad: 'КЛАВИАТУРА',
+  door: t('hv.kind.door'),
+  camera: t('hv.kind.camera'),
+  cable: t('hv.kind.cable'),
+  gas: t('hv.kind.gas'),
+  valve: t('hv.kind.valve'),
+  breaker: t('hv.kind.breaker'), // кооп §18.4: питание шахты лифта
+  turret: t('hv.kind.turret'), // кооп §18.8: ловушки-контроллеры
+  zap: t('hv.kind.zap'),
+  flood: t('hv.kind.flood'),
+  drain: t('hv.kind.drain'),
+  emptrap: t('hv.kind.emptrap'),
+  compactor: t('hv.kind.compactor'),
+  srv: t('hv.kind.srv'),
+  keypad: t('hv.kind.keypad'),
   safe: 'NETSAFE',
-  emp: 'ЭМИ', // кооп §18.6
+  emp: t('hv.kind.emp'), // кооп §18.6
 }
 
 const PROG_LABEL: Readonly<Record<string, string>> = {
@@ -160,10 +168,14 @@ const DOCK_PROGS: readonly (readonly [string, RunProg])[] = IS_TOUCH
 const DOCK_PROGS_COOP: readonly [string, RunProg] = IS_TOUCH ? ['SUBVERT', 'subvert'] : ['8 SUBVERT', 'subvert']
 
 /** Программы слэш-палитры (ГДД §13.3) — порядок = порядок ряда хоткеев 1..6
- *  (в коопе + 8 SUBVERT). */
-const PALETTE_PROGS: readonly RunProg[] = GAME_MODE === 'coop'
-  ? ['portscan', 'vulnscan', 'trojan', 'watcher', 'firewall', 'antivirus', 'subvert']
-  : ['portscan', 'vulnscan', 'trojan', 'watcher', 'firewall', 'antivirus']
+ *  (в коопе + 8 SUBVERT). Функция, не константа: режим выбирается на
+ *  join-экране уже после загрузки модуля (§18.1) — константа навсегда
+ *  оставалась по ссылке при загрузке, и в коопе не было SUBVERT. */
+function paletteProgs(): readonly RunProg[] {
+  return gameMode() === 'coop'
+    ? ['portscan', 'vulnscan', 'trojan', 'watcher', 'firewall', 'antivirus', 'subvert']
+    : ['portscan', 'vulnscan', 'trojan', 'watcher', 'firewall', 'antivirus']
+}
 
 /** Шелл-команда данных (§16.2): `data [host] ls|cp|rm …` — клиентский
  *  парсер поверх wire-программ cp/rm; ls рендерится в палитре. */
@@ -181,6 +193,8 @@ const KIND_ALIAS: Readonly<Record<string, PropKind>> = {
   gas: 'gas', // M4 §14.2: фильтр палитры по kind и по-русски
   газ: 'gas',
   valve: 'valve', // M4 §14.6.1: водяной клапан
+  breaker: 'breaker', // кооп §18.4: рубильник питания шахты
+  рубильник: 'breaker',
   клапан: 'valve',
 }
 
@@ -469,7 +483,7 @@ export class HackView {
   private netmapBoxes: HTMLElement[] = []
   /** Табы управляемых устройств (двери + газ/вода клапаны): точечное обновление
    *  статуса/кнопки без перестройки DOM. kind нужен для подписи статуса. */
-  private doorRefs: { dev: string; kind: 'door' | 'gas' | 'valve' | 'emp' | 'bridge'; status: HTMLElement; btn: HTMLButtonElement; bridge?: { id: string; yIn: number } }[] = []
+  private doorRefs: { dev: string; kind: 'door' | 'gas' | 'valve' | 'emp' | 'bridge' | 'breaker'; status: HTMLElement; btn: HTMLButtonElement; bridge?: { id: string; yIn: number } }[] = []
   /** Кооп (§18.6/§18.2): перезарядка ЭМИ и высота мостов из snap.props;
    *  bridges — какие switch управляют мостами (данные карты); levelNames —
    *  подписи ярусов неткарты снизу вверх (B10…B1), step — шаг этажа. */
@@ -641,14 +655,14 @@ export class HackView {
     // увидеть (иначе «нажал 2 и ничего не произошло»).
     for (const d of msg.devices) {
       if (d.vulned && !this.vulned.has(d.id)) {
-        this.toast(`УЯЗВИМОСТЬ НАЙДЕНА: ${d.id.toUpperCase()} — TROJAN [3]`)
+        this.toast(t('hv.vulnFound', { id: d.id.toUpperCase() }))
       }
     }
     this.vulned = new Map([...next].filter(([, d]) => d.vulned === true).map(([id]) => [id, true] as const))
     // Обратная связь watcher'а (§13.1): установка видна на карте и тостом.
     for (const d of msg.devices) {
       if (d.watched === true && !this.watched.has(d.id)) {
-        this.toast(`WATCHER АКТИВЕН: ${d.id.toUpperCase()}`)
+        this.toast(t('hv.watcherActive', { id: d.id.toUpperCase() }))
       }
     }
     this.watched = new Map([...next].filter(([, d]) => d.watched === true).map(([id]) => [id, true] as const))
@@ -678,7 +692,7 @@ export class HackView {
       if (d.owner !== null && d.owner === this.myId && !this.tabs.some((t) => t.dev === d.id)) {
         this.tabs.push({ key: `dev:${d.id}`, dev: d.id })
         if (this._active) {
-          this.toast(`ЗАХВАЧЕНО: ${d.id.toUpperCase()} (${KIND_LABEL[d.kind]}) — F${this.tabs.length - 1}`)
+          this.toast(t('hv.captured', { id: d.id.toUpperCase(), kind: KIND_LABEL[d.kind], n: this.tabs.length - 1 }))
         }
       }
     }
@@ -735,7 +749,7 @@ export class HackView {
     // прогрессбара» — вторую не плодим); карточки нет (rm или рассинхрон) —
     // создаём готовую красную.
     if (msg.prog === 'cp' || msg.prog === 'mv' || msg.prog === 'rm') {
-      const base = DENIED_TEXT[msg.reason] ?? `ОТКАЗАНО: ${msg.reason}`
+      const base = DENIED_TEXT[msg.reason] ?? t('hv.denied.generic', { reason: msg.reason })
       const r =
         msg.prog === 'rm'
           ? undefined
@@ -748,10 +762,14 @@ export class HackView {
       }
       return
     }
-    const base = DENIED_TEXT[msg.reason] ?? `ОТКАЗАНО: ${msg.reason}`
+    const base = DENIED_TEXT[msg.reason] ?? t('hv.denied.generic', { reason: msg.reason })
     // firewall_scan несёт хост с фильтром (§13.5) — показываем, ГДЕ упёрся
     // и что с этим делать (плейтест M4: тост без действия бесполезен).
-    this.toast(msg.dev !== undefined ? `${base} (${msg.dev.toUpperCase()}) — НУЖЕН TROJAN НА ХОСТЕ` : base)
+    this.toast(
+      msg.dev !== undefined
+        ? t('hv.denied.firewallAction', { base, dev: msg.dev.toUpperCase() })
+        : base,
+    )
   }
 
   /** Карточка отказа data-операции: бар полный красный, мигает (§16.2). */
@@ -760,13 +778,13 @@ export class HackView {
     const row = el('div', 'cprow')
     row.append(
       txt('span', 'cptitle', `${prog.toUpperCase()} ${key.toUpperCase()} ✗`),
-      txt('span', 'cpdst', 'ОТКАЗ'),
+      txt('span', 'cpdst', t('hv.denied.short')),
     )
     const bar = el('div', 'cpbar')
     const fill = el('div', 'cpbar-fill')
     fill.style.width = '100%'
     bar.append(fill)
-    const base = DENIED_TEXT[reason] ?? `ОТКАЗАНО: ${reason}`
+    const base = DENIED_TEXT[reason] ?? t('hv.denied.generic', { reason })
     const status = txt('div', 'cpstatus', base)
     wrap.append(row, bar, status)
     this.toasts.append(wrap)
@@ -837,7 +855,7 @@ export class HackView {
     for (const p of props) {
       // газ (M4 §14.2) и водяной клапан (§14.6.1) — то же поле open,
       // тот же механизм таб-панели, что у двери
-      if ((p.kind !== 'door' && p.kind !== 'gas' && p.kind !== 'valve') || p.open === undefined) continue
+      if ((p.kind !== 'door' && p.kind !== 'gas' && p.kind !== 'valve' && p.kind !== 'breaker') || p.open === undefined) continue
       if (this.valveOpen.get(p.id) !== p.open) {
         this.valveOpen.set(p.id, p.open)
         changed = true
@@ -871,7 +889,7 @@ export class HackView {
       const on = pose.patrol
       if (ref.patrolBtn.classList.contains('on') !== on) {
         ref.patrolBtn.classList.toggle('on', on)
-        ref.patrolBtn.textContent = on ? 'АВТОПАТРУЛЬ ●' : 'АВТОПАТРУЛЬ ○'
+        ref.patrolBtn.textContent = on ? t('hv.cam.patrolOn') : t('hv.cam.patrolOff')
       }
     }
   }
@@ -976,14 +994,14 @@ export class HackView {
       const pane0 = this.panes[this.activePane]
       const tab0 = this.tabs.find((t) => t.key === pane0?.tabKey)
       const dev0 = tab0?.dev !== null && tab0?.dev !== undefined ? this.devices.get(tab0.dev) : undefined
-      if (dev0 !== undefined && (dev0.kind === 'door' || dev0.kind === 'gas' || dev0.kind === 'valve')) {
+      if (dev0 !== undefined && (dev0.kind === 'door' || dev0.kind === 'gas' || dev0.kind === 'valve' || dev0.kind === 'breaker')) {
         e.preventDefault()
         if (dev0.owner === this.myId) {
           this.deps.send({ t: 'ctrl', dev: dev0.id, action: 'toggle' })
         } else {
           // Не-владелец: молчаливый пробел выглядел как «клавиша мертва»
           // (плейтест M4) — явно говорим, почему и что делать.
-          this.toast(`${dev0.id.toUpperCase()}: НЕ ВЛАДЕЛЕЦ — НУЖЕН TROJAN`)
+          this.toast(t('hv.notOwnerNeedTrojan', { dev: dev0.id.toUpperCase() }))
         }
       }
       return
@@ -1022,7 +1040,7 @@ export class HackView {
     } else if (e.code === 'Digit6') {
       e.preventDefault()
       this.runProgAt('antivirus', tabDev)
-    } else if (e.code === 'Digit8' && GAME_MODE === 'coop') {
+    } else if (e.code === 'Digit8' && gameMode() === 'coop') {
       e.preventDefault()
       this.runProgAt('subvert', tabDev)
     } else if (e.code === 'Digit7') {
@@ -1033,7 +1051,7 @@ export class HackView {
 
   private split(dir: 'h' | 'v'): void {
     if (this.panes.length >= MAX_PANES) {
-      this.toast('МАКСИМУМ 4 ПАНЕЛИ')
+      this.toast(t('hv.maxPanes'))
       return
     }
     if (this.panes.length === 1) this.splitDir = dir
@@ -1065,7 +1083,7 @@ export class HackView {
     const pane = this.panes[this.activePane]
     const tab = this.tabs.find((t) => t.key === pane.tabKey)
     if (tab === undefined || tab.dev === null) {
-      this.toast('ДЕКА НЕ ЗАКРЫВАЕТСЯ')
+      this.toast(t('hv.deckNotClosable'))
       return
     }
     this.tabs = this.tabs.filter((t) => t !== tab)
@@ -1101,7 +1119,7 @@ export class HackView {
     const needDev = prog !== 'portscan' && prog !== 'subvert' // subvert цель выбирает сервер (§18.7)
     const target = dev ?? this.target
     if (needDev && target === null) {
-      this.toast('ВЫБЕРИТЕ ЦЕЛЬ НА КАРТЕ СЕТИ')
+      this.toast(t('hv.pickTarget'))
       return
     }
     if (dev !== null) this.target = dev
@@ -1114,8 +1132,12 @@ export class HackView {
       this.scanCardStart(prog, needDev && target !== null ? target : '')
       return
     }
-    const devSuffix = needDev && target !== null ? ` → ${target.toUpperCase()}` : ''
-    this.toast(`ЗАПУЩЕНО: ${PROG_LABEL[prog] ?? prog}${devSuffix}`)
+    const progLabel = PROG_LABEL[prog] ?? prog
+    this.toast(
+      needDev && target !== null
+        ? t('hv.startedTarget', { prog: progLabel, dev: target.toUpperCase() })
+        : t('hv.started', { prog: progLabel }),
+    )
   }
 
   /** Карточка скана: полоса с % (deck 2 Гц, поле pct) и ETA — portscan
@@ -1125,7 +1147,15 @@ export class HackView {
     const row = el('div', 'cprow')
     row.append(
       txt('span', 'cptitle', `${PROG_LABEL[prog as RunProg] ?? prog.toUpperCase()}${dev === '' ? '' : ` · ${dev.toUpperCase()}`}`),
-      txt('span', 'cpdst', dev === '' ? 'ПОИСК СЕТИ' : prog === 'vulnscan' || prog === 'portscan' ? 'СКАНИРОВАНИЕ' : 'УСТАНОВКА'),
+      txt(
+        'span',
+        'cpdst',
+        dev === ''
+          ? t('hv.scan.searchNet')
+          : prog === 'vulnscan' || prog === 'portscan'
+            ? t('hv.scan.scanning')
+            : t('hv.scan.installing'),
+      ),
     )
     const bar = el('div', 'cpbar')
     const fill = el('div', 'cpbar-fill')
@@ -1149,7 +1179,7 @@ export class HackView {
         r.missed = 0
         r.fill.style.width = `${Math.round(p.pct * 100)}%`
         const eta = Math.ceil(p.etaMs / 1000)
-        r.status.textContent = `${Math.round(p.pct * 100)}% · ${eta} С`
+        r.status.textContent = t('hv.scan.status', { pct: Math.round(p.pct * 100), eta })
         continue
       }
       r.missed += 1
@@ -1158,12 +1188,12 @@ export class HackView {
       if (r.seen) {
         r.wrap.classList.add('ok')
         r.fill.style.width = '100%'
-        r.status.textContent = 'ГОТОВО ✓'
+        r.status.textContent = t('hv.done')
         this.fadeCard(r.wrap, 1300)
       } else {
         r.wrap.classList.add('fail')
         r.fill.style.width = '100%'
-        r.status.textContent = 'ОТКАЗ НА СТАРТЕ'
+        r.status.textContent = t('hv.failedAtStart')
         this.fadeCard(r.wrap, 2200)
       }
     }
@@ -1200,15 +1230,26 @@ export class HackView {
   }
 
   private dataHostLabel(host: string): string {
-    if (host === 'deck') return 'ДЕКА'
+    if (host === 'deck') return t('hv.deck')
     const d = this.devices.get(host)
     return `${host.toUpperCase()} ${d !== undefined ? KIND_LABEL[d.kind] : ''}`.trim()
   }
 
   private dataHostMem(host: string): string {
-    if (host === 'deck') return this.deckMemUsed > 0 || this.deckMemCap > 0 ? `${this.deckMemUsed}/${this.deckMemCap} МБ` : ''
+    if (host === 'deck') return this.deckMemUsed > 0 || this.deckMemCap > 0 ? t('hv.memUsedCap', { used: this.deckMemUsed, cap: this.deckMemCap }) : ''
     const d = this.devices.get(host)
-    return d !== undefined && d.mem !== undefined ? `${d.mem - (d.memFree ?? 0)}/${d.mem} МБ` : ''
+    return d !== undefined && d.mem !== undefined ? t('hv.memUsedCap', { used: d.mem - (d.memFree ?? 0), cap: d.mem }) : ''
+  }
+
+  /** Подпись item'а данных: имя, объём, замок шифрования и код (общий формат
+   *  ls-строк, палитры и инвентаря деки). */
+  private itemLabel(it: DataItem, upper = false): string {
+    return t('hv.itemLabel', {
+      name: upper ? it.n.toUpperCase() : it.n,
+      mb: it.mb,
+      lock: it.enc ? ' 🔒' : '',
+      code: it.code !== undefined ? t('hv.codeSuffix', { code: it.code }) : '',
+    })
   }
 
   /** Все свои источники данных (для резолвции ключа без префикса): дека +
@@ -1248,7 +1289,11 @@ export class HackView {
     if (host !== null) {
       const it = find(this.dataHostItems(host))
       if (it === undefined) {
-        this.toast(`НЕТ «${name.toUpperCase()}» НА ${host === 'deck' ? 'ДЕКЕ' : host.toUpperCase()}`)
+        this.toast(
+          host === 'deck'
+            ? t('hv.data.notOnDeck', { name: name.toUpperCase() })
+            : t('hv.data.notOnHost', { name: name.toUpperCase(), host: host.toUpperCase() }),
+        )
         return null
       }
       return { host, key: it.n }
@@ -1260,10 +1305,10 @@ export class HackView {
     if (pick !== undefined) return { host: pick.host, key: name }
     if (hits.length === 1) return { host: hits[0].host, key: name }
     if (hits.length > 1) {
-      this.toast(`«${name.toUpperCase()}» НА НЕСКОЛЬКИХ ХОСТАХ — УТОЧНИ: DATA <HOST> CP ${name.toUpperCase()}`)
+      this.toast(t('hv.data.multiHost', { name: name.toUpperCase() }))
       return null
     }
-    this.toast(`НЕТ ТАКИХ ДАННЫХ — DATA LS ПОКАЖЕТ СПИСОК`)
+    this.toast(t('hv.data.noneHint'))
     return null
   }
 
@@ -1304,7 +1349,7 @@ export class HackView {
         this.execDataLs(host ?? this.dataCtxHost(), pal.input.value.trim())
         return
       }
-      this.toast('ПОДКОМАНДА: LS / CP / MV / RM / DECRYPT — TAB ПОКАЖЕТ СПИСОК')
+      this.toast(t('hv.data.subHint'))
       return
     }
     const keyTok = a[i + 1]
@@ -1315,7 +1360,7 @@ export class HackView {
       if (rest.length > 0) {
         const dh = this.dataHostAt(rest[0])
         if (dh === null) {
-          this.toast('НЕТ ТАКОГО ХОСТА — TAB ПОКАЖЕТ СПИСОК')
+          this.toast(t('hv.data.noHost'))
           return
         }
         host = dh
@@ -1328,14 +1373,14 @@ export class HackView {
       const h = host ?? this.dataCtxHost()
       const items = this.dataHostItems(h)
       if ((sub === 'cp' || sub === 'mv') && h === 'deck') {
-        this.toast('С ДЕКИ — УКАЖИ ПРИЁМНИК: DATA CP/MV <KEY> <HOST>')
+        this.toast(t('hv.data.needDst'))
         return
       }
       if (items.length === 1) {
         this.sendData(sub, h, items[0].n, 'deck')
         this.pushHistoryClose(pal.input.value.trim())
       } else {
-        this.toast(`УКАЖИ КЛЮЧ — ${items.length === 0 ? 'ДАННЫХ НЕТ' : 'TAB ПОКАЖЕТ СПИСОК'}`)
+        this.toast(items.length === 0 ? t('hv.data.specifyKeyNoItems') : t('hv.data.specifyKey'))
       }
       return
     }
@@ -1353,13 +1398,13 @@ export class HackView {
     if (a[i + 2] !== undefined) {
       const dh = this.dataHostAt(a[i + 2])
       if (dh === null) {
-        this.toast('НЕТ ТАКОГО ПРИЁМНИКА — TAB ПОКАЖЕТ СПИСОК')
+        this.toast(t('hv.data.noDst'))
         return
       }
       dst = dh
     }
     if (dst === src.host) {
-      this.toast('ИСТОЧНИК = ПРИЁМНИК')
+      this.toast(t('hv.data.sameHost'))
       return
     }
     this.sendData(sub === 'mv' ? 'mv' : 'cp', src.host, src.key, dst)
@@ -1371,7 +1416,11 @@ export class HackView {
   private sendData(sub: 'cp' | 'mv' | 'rm' | 'decrypt', src: string, key: string, dst: string | null): void {
     if (sub === 'rm') {
       this.deps.send({ t: 'run', prog: 'rm', dev: src, data: key })
-      this.toast(`RM ${key.toUpperCase()}${src === 'deck' ? ' (ДЕКА)' : ` @${src.toUpperCase()}`}`)
+      this.toast(
+        src === 'deck'
+          ? t('hv.data.rmDeck', { key: key.toUpperCase() })
+          : t('hv.data.rmHost', { key: key.toUpperCase(), host: src.toUpperCase() }),
+      )
       return
     }
     if (sub === 'decrypt') {
@@ -1391,13 +1440,19 @@ export class HackView {
     const wrap = el('div', 'hv-toast hv-cptoast')
     const row = el('div', 'cprow')
     row.append(
-      txt('span', 'cptitle', `${prog.toUpperCase()} ${key.toUpperCase()}${src === 'deck' ? ' · ДЕКА' : ` · ${src.toUpperCase()}`}`),
-      txt('span', 'cpdst', dst === 'deck' ? '→ ДЕКА' : `→ ${dst.toUpperCase()}`),
+      txt(
+        'span',
+        'cptitle',
+        src === 'deck'
+          ? t('hv.cp.titleDeck', { prog: prog.toUpperCase(), key: key.toUpperCase() })
+          : t('hv.cp.titleHost', { prog: prog.toUpperCase(), key: key.toUpperCase(), host: src.toUpperCase() }),
+      ),
+      txt('span', 'cpdst', dst === 'deck' ? t('hv.cp.dstDeck') : t('hv.cp.dstHost', { host: dst.toUpperCase() })),
     )
     const bar = el('div', 'cpbar')
     const fill = el('div', 'cpbar-fill')
     bar.append(fill)
-    const status = txt('div', 'cpstatus', mb > 0 ? `${mb} МБ` : 'ПЕРЕДАЧА…')
+    const status = txt('div', 'cpstatus', mb > 0 ? t('hv.mb', { mb }) : t('hv.transfer'))
     wrap.append(row, bar, status)
     this.toasts.append(wrap)
     this.cpToasts.push({ key: `${prog}:${src}>${dst}/${key}`, prog, dev: src, dst, data: key, mb, wrap, fill, status, missed: 0, seen: false })
@@ -1421,7 +1476,7 @@ export class HackView {
         const mbps = p.mbps ?? 0
         const done = r.mb > 0 ? Math.min(1, (r.mb - left) / r.mb) : 0.15
         r.fill.style.width = `${Math.round(done * 100)}%`
-        r.status.textContent = `${left} МБ · ${Math.round(mbps)} МБ/С`
+        r.status.textContent = t('hv.cp.progress', { left, mbps: Math.round(mbps) })
         continue
       }
       r.missed += 1
@@ -1430,10 +1485,10 @@ export class HackView {
       if (r.seen) {
         r.wrap.classList.add('ok')
         r.fill.style.width = '100%'
-        r.status.textContent = 'ГОТОВО ✓'
+        r.status.textContent = t('hv.done')
         this.fadeCard(r.wrap, 1300)
       } else {
-        this.failCard(r, 'НЕ ЗАПУЩЕНО СЕРВЕРОМ')
+        this.failCard(r, t('hv.notStartedByServer'))
       }
     }
     // DECRYPT-карточки (дека): прогресс из deck-сообщения — ВНЕ цикла по
@@ -1448,7 +1503,7 @@ export class HackView {
   private failCard(r: (typeof this.cpToasts)[number], text: string): void {
     r.wrap.classList.add('fail')
     r.fill.style.width = '100%'
-    r.status.textContent = `ОТКАЗ: ${text}`
+    r.status.textContent = t('hv.failWith', { text })
     this.fadeCard(r.wrap, 2200)
   }
 
@@ -1465,7 +1520,7 @@ export class HackView {
       if (r.dev !== dev) continue
       r.wrap.classList.add('fail')
       r.fill.style.width = '100%'
-      r.status.textContent = 'ОТКАЗ — ПРОГРЕСС ПОТЕРЯН'
+      r.status.textContent = t('hv.progressLost')
       this.cpToasts = this.cpToasts.filter((x) => x !== r)
       this.fadeCard(r.wrap, 2200)
     }
@@ -1487,7 +1542,7 @@ export class HackView {
     const row = el('div', 'cprow')
     row.append(
       txt('span', 'cptitle', `DECRYPT ${data.toUpperCase()}`),
-      txt('span', 'cpdst', `· ${dev === 'deck' ? 'ДЕКА · NPU ×1' : `${dev.toUpperCase()} · NPU ×3`}`),
+      txt('span', 'cpdst', dev === 'deck' ? t('hv.decrypt.npuDeck') : t('hv.decrypt.npuHost', { dev: dev.toUpperCase() })),
     )
     const bar = el('div', 'cpbar')
     const fill = el('div', 'cpbar-fill')
@@ -1528,9 +1583,9 @@ export class HackView {
     rec.fill.style.width = '100%'
     if (ok) {
       rec.pct.textContent = '100%'
-      rec.scr.textContent = '▸ ГОТОВО ✓ — КОД У КОМАНДЫ'
+      rec.scr.textContent = t('hv.decrypt.finished')
     } else {
-      rec.scr.textContent = '▸ ОТКАЗ ✗'
+      rec.scr.textContent = t('hv.decrypt.failed')
     }
     this.jobCards = this.jobCards.filter((x) => x !== rec)
     this.fadeCard(rec.wrap, ok ? 1600 : 2400)
@@ -1691,7 +1746,7 @@ export class HackView {
       // (тап-зона добрана ::after), строка-футер «× ЗАКРЫТЬ» убрана вовсе.
       const x = el('button', 'hv-pal-x')
       x.textContent = '×'
-      x.setAttribute('aria-label', 'закрыть')
+      x.setAttribute('aria-label', t('hv.closeAria'))
       x.addEventListener('click', () => this.closePalette())
       wrap.append(x, list)
       this.root.append(wrap)
@@ -1706,20 +1761,14 @@ export class HackView {
     input.spellcheck = false
     // Enter на экранной клавиатуре = «Поиск» (запуск), не перевод строки (§15.2)
     input.enterKeyHint = 'search'
-    input.placeholder =
-      mode === 'tab'
-        ? 'фильтр устройства — напр. cam2, ENTER ОТКРЫТЬ ТАБ'
-        : 'цель и/или программа — напр. cam1 port · portscan cam1'
+    input.placeholder = mode === 'tab' ? t('hv.pal.tabPlaceholder') : t('hv.pal.runPlaceholder')
     input.addEventListener('input', () => {
       this.paletteSel = -1
       this.paletteLs = null // ручной ввод покидает ls-листинг (§16.2)
       this.updatePalette()
     })
     const hint = el('div', 'hv-pal-hint')
-    hint.textContent =
-      mode === 'tab'
-        ? 'TAB ДОПОЛНИТЬ · ↑↓ ВЫБОР · ENTER ОТКРЫТЬ ТАБ · ESC ЗАКРЫТЬ'
-        : 'TAB ДОПОЛНИТЬ · ↑↓ ВЫБОР · ↑ ИСТОРИЯ · ENTER ВСТАВИТЬ/ЗАПУСК · ESC ЗАКРЫТЬ'
+    hint.textContent = mode === 'tab' ? t('hv.pal.tabHint') : t('hv.pal.runHint')
     wrap.append(input, list, hint)
     this.root.append(wrap)
     this.palette = { wrap, input, list }
@@ -1734,7 +1783,14 @@ export class HackView {
    *  k3o→K. Цифросодержащие id без букв (не бывает в этой карте) — «ПРОЧИЕ». */
   private devGroup(id: string): string {
     const m = /^([a-z]+)/i.exec(id)
+    // «ПРОЧИЕ» — внутренний id группы (ключ сравнения), подпись переводит groupLabel.
     return m !== null ? m[1].toUpperCase() : 'ПРОЧИЕ'
+  }
+
+  /** Подпись группы-чипа: внутренний id группы как есть, «прочие» — переводом
+   *  (логика сравнения остаётся на стабильном id из devGroup). */
+  private groupLabel(g: string): string {
+    return g === 'ПРОЧИЕ' ? t('hv.group.other') : g
   }
 
   /** Уровень устройств палитры-дерева (touch, §15.7): PORTSCAN по всей сети
@@ -1751,8 +1807,8 @@ export class HackView {
     const mkPortscan = (): HTMLElement => {
       const b = el('button', 'hv-pal-cand hv-pal-dev')
       b.append(
-        txt('span', 'hv-pal-name', 'PORTSCAN — ВСЯ СЕТЬ'),
-        txt('span', 'hv-pal-hintc', 'РАЗВЕДКА'),
+        txt('span', 'hv-pal-name', t('hv.tree.portscanAll')),
+        txt('span', 'hv-pal-hintc', t('hv.recon')),
       )
       b.addEventListener('click', () => this.paletteTreeRun('portscan', null))
       return b
@@ -1763,8 +1819,8 @@ export class HackView {
       if (this.deckData.length > 0) {
         const d = el('button', 'hv-pal-cand hv-pal-dev')
         d.append(
-          txt('span', 'hv-pal-name', `ДЕКА: ДАННЫЕ (${this.deckData.length})`),
-          txt('span', 'hv-pal-hintc', `${this.deckMemUsed}/${this.deckMemCap} МБ`),
+          txt('span', 'hv-pal-name', t('hv.tree.deckData', { n: this.deckData.length })),
+          txt('span', 'hv-pal-hintc', t('hv.memUsedCap', { used: this.deckMemUsed, cap: this.deckMemCap })),
         )
         d.addEventListener('click', () => {
           this.paletteDataHost = 'deck'
@@ -1774,7 +1830,7 @@ export class HackView {
       }
     }
     if (all.length === 0) {
-      list.append(txt('div', 'hv-dim', 'СЕТЬ ПУСТА — НАЖМИ PORTSCAN'))
+      list.append(txt('div', 'hv-dim', t('hv.tree.netEmpty')))
       if (this.paletteMode === 'run' && portAtEnd) list.append(mkPortscan())
       return
     }
@@ -1791,7 +1847,7 @@ export class HackView {
       const row = el('div', 'hv-pal-chips')
       for (const g of keys) {
         const c = el('button', 'hv-pal-chip')
-        c.append(txt('span', 'hv-pal-chipn', g), txt('span', 'hv-pal-chipc', String(groups.get(g)!.length)))
+        c.append(txt('span', 'hv-pal-chipn', this.groupLabel(g)), txt('span', 'hv-pal-chipc', String(groups.get(g)!.length)))
         c.addEventListener('click', () => {
           this.paletteGroup = g
           this.updatePalette()
@@ -1799,13 +1855,13 @@ export class HackView {
         row.append(c)
       }
       list.append(row)
-      list.append(txt('div', 'hv-pal-more', 'ГРУППА — ЧИПОМ ВЫШЕ'))
+      list.append(txt('div', 'hv-pal-more', t('hv.tree.groupChip')))
       if (this.paletteMode === 'run' && portAtEnd) list.append(mkPortscan())
       return
     }
     if (keys.length >= 2 && this.paletteGroup !== null && groups.has(this.paletteGroup)) {
       const back = el('button', 'hv-pal-cand hv-pal-back')
-      back.append(txt('span', 'hv-pal-name', '← ВСЕ ГРУППЫ'), txt('span', 'hv-pal-hintc', `${all.length} устр.`))
+      back.append(txt('span', 'hv-pal-name', t('hv.tree.allGroups')), txt('span', 'hv-pal-hintc', t('hv.tree.devCount', { n: all.length })))
       back.addEventListener('click', () => {
         this.paletteGroup = null
         this.updatePalette()
@@ -1830,7 +1886,7 @@ export class HackView {
         if (this.paletteMode === 'tab') {
           this.ensureTab(d.id, true)
           this.closePalette()
-          this.toast(`ТАБ: ${d.id.toUpperCase()}`)
+          this.toast(t('hv.tabOpened', { dev: d.id.toUpperCase() }))
           this.schedule(() => this.render())
           return
         }
@@ -1847,7 +1903,7 @@ export class HackView {
   private paletteTreeProgs(pal: NonNullable<HackView['palette']>, dev: string): void {
     const { list } = pal
     const back = el('button', 'hv-pal-cand hv-pal-back')
-    back.append(txt('span', 'hv-pal-name', '← НАЗАД'), txt('span', 'hv-pal-hintc', 'УСТРОЙСТВА'))
+    back.append(txt('span', 'hv-pal-name', t('hv.back')), txt('span', 'hv-pal-hintc', t('hv.devices')))
     back.addEventListener('click', () => {
       this.paletteDev = null
       this.updatePalette()
@@ -1859,7 +1915,7 @@ export class HackView {
     if (items.length > 0) {
       const dr = el('button', 'hv-pal-cand hv-pal-data')
       dr.append(
-        txt('span', 'hv-pal-name', `ДАННЫЕ (${items.length})`),
+        txt('span', 'hv-pal-name', t('hv.tree.dataN', { n: items.length })),
         txt('span', 'hv-pal-hintc', 'LS / CP / RM'),
       )
       dr.addEventListener('click', () => {
@@ -1868,7 +1924,7 @@ export class HackView {
       })
       list.append(dr)
     }
-    for (const p of PALETTE_PROGS) {
+    for (const p of paletteProgs()) {
       const b = el('button', 'hv-pal-cand')
       b.append(txt('span', 'hv-pal-name', PROG_LABEL[p]), txt('span', 'hv-pal-hintc', this.paletteProgHint(p, d)))
       b.addEventListener('click', () => this.paletteTreeRun(p, dev))
@@ -1878,10 +1934,10 @@ export class HackView {
 
   /** Подсказка готовности программы — тот же смысл, что у второго токена. */
   private paletteProgHint(p: RunProg, d: ScanDevice | undefined): string {
-    if (p === 'portscan') return 'РАЗВЕДКА'
+    if (p === 'portscan') return t('hv.recon')
     if (d === undefined) return '—'
-    if (p === 'trojan' && !d.vulned) return 'СНАЧАЛА VULNSCAN'
-    return 'ГОТОВО'
+    if (p === 'trojan' && !d.vulned) return t('hv.needVulnscan')
+    return t('hv.ready')
   }
 
   private paletteTreeRun(prog: RunProg, dev: string | null): void {
@@ -1895,8 +1951,8 @@ export class HackView {
     const { list } = pal
     const back = el('button', 'hv-pal-cand hv-pal-back')
     back.append(
-      txt('span', 'hv-pal-name', '← НАЗАД'),
-      txt('span', 'hv-pal-hintc', host === 'deck' ? 'КОРЕНЬ' : 'ПРОГРАММЫ'),
+      txt('span', 'hv-pal-name', t('hv.back')),
+      txt('span', 'hv-pal-hintc', host === 'deck' ? t('hv.root') : t('hv.programs')),
     )
     back.addEventListener('click', () => {
       this.paletteDataHost = null
@@ -1907,21 +1963,17 @@ export class HackView {
     list.append(txt('div', 'hv-pal-lshead', `${this.dataHostLabel(host)}${mem !== '' ? ` · MEM ${mem}` : ''}`))
     const items = this.dataHostItems(host)
     if (items.length === 0) {
-      list.append(txt('div', 'hv-dim', 'ДАННЫХ НЕТ'))
+      list.append(txt('div', 'hv-dim', t('hv.noData')))
       return
     }
     for (const it of items) {
       const row = el('div', 'hv-pal-cand hv-pal-item')
       row.append(
-        txt(
-          'span',
-          'hv-pal-name',
-          `${it.n} ${it.mb}МБ${it.enc ? ' 🔒' : ''}${it.code !== undefined ? ` код ${it.code}` : ''}`,
-        ),
+        txt('span', 'hv-pal-name', this.itemLabel(it)),
       )
       const cp = el('button', 'dev-link')
       cp.textContent = 'CP'
-      cp.title = 'копия (источник хранит свой экземпляр)'
+      cp.title = t('hv.copyTitle')
       cp.addEventListener('click', (e) => {
         e.stopPropagation()
         this.paletteDataItem = { host, key: it.n, prog: 'cp' }
@@ -1929,7 +1981,7 @@ export class HackView {
       })
       const mv = el('button', 'dev-link')
       mv.textContent = 'MV'
-      mv.title = 'перенос (item уходит из источника)'
+      mv.title = t('hv.moveTitle')
       mv.addEventListener('click', (e) => {
         e.stopPropagation()
         this.paletteDataItem = { host, key: it.n, prog: 'mv' }
@@ -1965,7 +2017,7 @@ export class HackView {
     if (item === null) return
     const { list } = pal
     const back = el('button', 'hv-pal-cand hv-pal-back')
-    back.append(txt('span', 'hv-pal-name', '← НАЗАД'), txt('span', 'hv-pal-hintc', 'ДАННЫЕ'))
+    back.append(txt('span', 'hv-pal-name', t('hv.back')), txt('span', 'hv-pal-hintc', t('hv.data')))
     back.addEventListener('click', () => {
       this.paletteDataItem = null
       this.updatePalette()
@@ -1974,7 +2026,7 @@ export class HackView {
     list.append(txt('div', 'hv-pal-lshead', `${item.prog.toUpperCase()} ${item.key.toUpperCase()} → ?`))
     if (item.host !== 'deck') {
       const deck = el('button', 'hv-pal-cand hv-pal-dev')
-      deck.append(txt('span', 'hv-pal-name', 'ДЕКА'), txt('span', 'hv-pal-hintc', 'ЭКСФИЛЬТРАЦИЯ'))
+      deck.append(txt('span', 'hv-pal-name', t('hv.deck')), txt('span', 'hv-pal-hintc', t('hv.exfiltration')))
       deck.addEventListener('click', () => {
         this.closePalette()
         this.sendData(item.prog, item.host, item.key, 'deck')
@@ -1990,7 +2042,7 @@ export class HackView {
         txt('span', 'hv-pal-name', `${d.id.toUpperCase()} ${KIND_LABEL[d.kind]}`),
         (() => {
           // §15.28: приёмник cp всегда «свой» — MEM-строка не владелец, не красим
-          const s = txt('span', 'hv-pal-hintc', d.mem !== undefined ? `${d.mem - (d.memFree ?? 0)}/${d.mem} МБ` : this.ownerLabel(d.owner))
+          const s = txt('span', 'hv-pal-hintc', d.mem !== undefined ? t('hv.memUsedCap', { used: d.mem - (d.memFree ?? 0), cap: d.mem }) : this.ownerLabel(d.owner))
           if (d.mem === undefined) s.classList.add(this.palOwnerCls(d.owner))
           return s
         })(),
@@ -2002,7 +2054,7 @@ export class HackView {
       list.append(b)
     }
     if (item.host === 'deck' && owned.length === 0) {
-      list.append(txt('div', 'hv-dim', 'НЕТ СВОИХ ХОСТОВ — CP ТОЛЬКО С ДЕКИ НА ХОСТ'))
+      list.append(txt('div', 'hv-dim', t('hv.tree.noOwnHosts')))
     }
   }
 
@@ -2032,7 +2084,13 @@ export class HackView {
 
   /** Кандидаты-подкоманды data (§16.2). */
   private dataSubCands(q: string, subs: readonly DataSub[] = DATA_SUBS): PalCand[] {
-    const hints: Record<DataSub, string> = { ls: 'ЛИСТИНГ', cp: 'КОПИЯ', mv: 'ПЕРЕНОС', rm: 'УДАЛИТЬ', decrypt: 'NPU-РАСШИФРОВКА' }
+    const hints: Record<DataSub, string> = {
+      ls: t('hv.sub.ls'),
+      cp: t('hv.sub.cp'),
+      mv: t('hv.sub.mv'),
+      rm: t('hv.sub.rm'),
+      decrypt: t('hv.sub.decrypt'),
+    }
     return subs
       .filter((s) => s.startsWith(q) || q === '')
       .map((s) => ({ kind: 'sub' as const, text: s, label: s.toUpperCase(), hint: hints[s] }))
@@ -2047,8 +2105,8 @@ export class HackView {
         kind: 'dev',
         text: 'deck',
         dev: 'deck',
-        label: 'ДЕКА',
-        hint: `${this.deckMemUsed}/${this.deckMemCap} МБ`,
+        label: t('hv.deck'),
+        hint: t('hv.memUsedCap', { used: this.deckMemUsed, cap: this.deckMemCap }),
       })
     }
     // Алиас localhost (плейтест): в списке — только когда его явно пишут,
@@ -2058,8 +2116,8 @@ export class HackView {
         kind: 'dev',
         text: 'localhost',
         dev: 'deck',
-        label: 'ЛОКАЛХОСТ = ДЕКА',
-        hint: `${this.deckMemUsed}/${this.deckMemCap} МБ`,
+        label: t('hv.localhostDeck'),
+        hint: t('hv.memUsedCap', { used: this.deckMemUsed, cap: this.deckMemCap }),
       })
     }
     const devs = [...this.devices.values()]
@@ -2071,7 +2129,7 @@ export class HackView {
         text: d.id,
         dev: d.id,
         label: `${d.id.toUpperCase()} ${KIND_LABEL[d.kind]}`,
-        hint: ownedOnly && d.mem !== undefined ? `${d.mem - (d.memFree ?? 0)}/${d.mem} МБ` : this.ownerLabel(d.owner),
+        hint: ownedOnly && d.mem !== undefined ? t('hv.memUsedCap', { used: d.mem - (d.memFree ?? 0), cap: d.mem }) : this.ownerLabel(d.owner),
         // §15.28: MEM-подсказка приёмника cp — не владение, не красим
         owner: ownedOnly && d.mem !== undefined ? undefined : d.owner,
       })
@@ -2106,8 +2164,8 @@ export class HackView {
           text,
           dev: s.host,
           data: it.n,
-          label: `${it.n.toUpperCase()} ${it.mb}МБ${it.enc ? ' 🔒' : ''}`,
-          hint: s.host === 'deck' ? '@ДЕКА' : `@${s.host.toUpperCase()}`,
+          label: this.itemLabel(it, true),
+          hint: s.host === 'deck' ? t('hv.atDeck') : `@${s.host.toUpperCase()}`,
         })
       }
     }
@@ -2167,7 +2225,7 @@ export class HackView {
       text: it.n,
       dev: host,
       data: it.n,
-      label: `${it.n} ${it.mb}МБ${it.enc ? ' 🔒' : ''}${it.code !== undefined ? ` код ${it.code}` : ''}`,
+      label: this.itemLabel(it),
       hint: 'CP/MV/RM' + (it.enc ? '/🔓' : ''),
     }))
     if (this.paletteSel >= items.length) this.paletteSel = items.length - 1
@@ -2177,11 +2235,11 @@ export class HackView {
     if (!owner) {
       // Доступ — это ошибка, а не подсказка: красным (плейтест: «надо красным
       // показать, что для данных нужен trojan на цели»)
-      pal.list.append(txt('div', 'hv-pal-red', 'ДОСТУП ЗАПРЕЩЁН — НУЖЕН TROJAN НА ЦЕЛИ'))
+      pal.list.append(txt('div', 'hv-pal-red', t('hv.accessDenied')))
       return
     }
     if (items.length === 0) {
-      pal.list.append(txt('div', 'hv-dim', 'ДАННЫХ НЕТ'))
+      pal.list.append(txt('div', 'hv-dim', t('hv.noData')))
       return
     }
     this.paletteCands.forEach((c, i) => {
@@ -2194,7 +2252,7 @@ export class HackView {
       })
       pal.list.append(row)
     })
-    pal.list.append(txt('div', 'hv-pal-more', IS_TOUCH ? 'ТАП ПО СТРОКЕ — CP' : '↑↓ ВЫБОР · ENTER → CP · ESC ЗАКРЫТЬ'))
+    pal.list.append(txt('div', 'hv-pal-more', IS_TOUCH ? t('hv.lsTapHint') : t('hv.lsKeyHint')))
   }
 
   private updatePalette(): void {
@@ -2236,7 +2294,7 @@ export class HackView {
     const progFirst =
       !isTabMode &&
       dq !== '' &&
-      (PALETTE_PROGS.some((p) => p.startsWith(dq)) || DATA_CMD.startsWith(dq)) &&
+      (paletteProgs().some((p) => p.startsWith(dq)) || DATA_CMD.startsWith(dq)) &&
       ![...this.devices.values()].some((d) => this.devMatch(d, dq))
     // Подкоманда данных первым токеном («/cp», «/decrypt» на объекте):
     // forward-форма `cp <ключ> [приёмник]` — грамматика как у хвоста
@@ -2245,7 +2303,7 @@ export class HackView {
     const subFirst =
       !isTabMode && dq !== '' && !progFirst &&
       (DATA_SUBS as readonly string[]).some((s) => s.startsWith(dq)) &&
-      !PALETTE_PROGS.some((p) => p === dq) &&
+      !paletteProgs().some((p) => p === dq) &&
       ![...this.devices.values()].some((d) => this.devMatch(d, dq))
     // reverse-форма (§16.2): первый токен — item активного таба
     // («door_key cp t2» из открытого таба с данными).
@@ -2277,14 +2335,14 @@ export class HackView {
         })
       }
       if (!isTabMode) {
-        for (const p of PALETTE_PROGS) {
-          if (p.startsWith(dq)) cands.push({ kind: 'prog', text: p, prog: p, label: PROG_LABEL[p], hint: 'ПРОГРАММА' })
+        for (const p of paletteProgs()) {
+          if (p.startsWith(dq)) cands.push({ kind: 'prog', text: p, prog: p, label: PROG_LABEL[p], hint: t('hv.program') })
         }
         if (dq === '' || DATA_CMD.startsWith(dq)) {
-          cands.push({ kind: 'datacmd', text: DATA_CMD, label: 'DATA', hint: 'ДАННЫЕ LS/CP/MV/RM/🔓' })
+          cands.push({ kind: 'datacmd', text: DATA_CMD, label: 'DATA', hint: t('hv.dataHint') })
         }
         if (dq === '' || 'decrypt'.startsWith(dq)) {
-          cands.push({ kind: 'decryptcmd', text: 'decrypt', label: 'DECRYPT', hint: 'КЛЮЧ — NPU-ДЖОБА' })
+          cands.push({ kind: 'decryptcmd', text: 'decrypt', label: 'DECRYPT', hint: t('hv.decryptHint') })
         }
         for (const it of revItems) {
           cands.push({
@@ -2292,25 +2350,29 @@ export class HackView {
             text: this.itemText(it.n, activeHost),
             dev: activeHost,
             data: it.n,
-            label: `${it.n.toUpperCase()} ${it.mb}МБ${it.enc ? ' 🔒' : ''}`,
-            hint: activeHost === 'deck' ? '@ДЕКА' : `@${activeHost.toUpperCase()}`,
+            label: this.itemLabel(it, true),
+            hint: activeHost === 'deck' ? t('hv.atDeck') : `@${activeHost.toUpperCase()}`,
           })
         }
       }
     } else if (progFirst && this.paletteTok === 0) {
       // Первый токен (порядок «prog dev»): программы + DATA; Enter уже сейчас
       // выполнит на текущей цели — говорим об этом в подсказке.
-      for (const p of PALETTE_PROGS) {
+      for (const p of paletteProgs()) {
         if (!p.startsWith(dq)) continue
         const hint =
-          this.target !== null ? `ENTER → ${this.target.toUpperCase()}` : p === 'portscan' ? 'ENTER — ВСЯ СЕТЬ' : 'ENTER — ЦЕЛЬ НЕ ВЫБРАНА'
+          this.target !== null
+            ? t('hv.enterTarget', { target: this.target.toUpperCase() })
+            : p === 'portscan'
+              ? t('hv.enterAllNet')
+              : t('hv.enterNoTarget')
         cands.push({ kind: 'prog', text: p, prog: p, label: PROG_LABEL[p], hint })
       }
       if (DATA_CMD.startsWith(dq)) {
-        cands.push({ kind: 'datacmd', text: DATA_CMD, label: 'DATA', hint: 'ENTER — ЛИСТИНГ ТАБА' })
+        cands.push({ kind: 'datacmd', text: DATA_CMD, label: 'DATA', hint: t('hv.enterListing') })
       }
       if ('decrypt'.startsWith(dq)) {
-        cands.push({ kind: 'decryptcmd', text: 'decrypt', label: 'DECRYPT', hint: 'КЛЮЧ — NPU-ДЖОБА' })
+        cands.push({ kind: 'decryptcmd', text: 'decrypt', label: 'DECRYPT', hint: t('hv.decryptHint') })
       }
     } else if (dataMode) {
       // Аргументы data (§16.2): [host] sub key [dst]. Последний токен 'data'
@@ -2326,7 +2388,7 @@ export class HackView {
         // «de…» — и item, и команда decrypt: item-префикс не должен
         // вытеснять команду из списка.
         if ('decrypt'.startsWith(dq)) {
-          cands.push({ kind: 'decryptcmd', text: 'decrypt', label: 'DECRYPT', hint: 'КЛЮЧ — NPU-ДЖОБА' })
+          cands.push({ kind: 'decryptcmd', text: 'decrypt', label: 'DECRYPT', hint: t('hv.decryptHint') })
         }
         for (const it of revItems) {
           cands.push({
@@ -2334,8 +2396,8 @@ export class HackView {
             text: this.itemText(it.n, activeHost),
             dev: activeHost,
             data: it.n,
-            label: `${it.n.toUpperCase()} ${it.mb}МБ${it.enc ? ' 🔒' : ''}`,
-            hint: activeHost === 'deck' ? '@ДЕКА' : `@${activeHost.toUpperCase()}`,
+            label: this.itemLabel(it, true),
+            hint: activeHost === 'deck' ? t('hv.atDeck') : `@${activeHost.toUpperCase()}`,
           })
         }
       } else if (this.paletteTok === 1) {
@@ -2355,7 +2417,7 @@ export class HackView {
       // команда же»): команда остаётся первой, выбор ключа НЕ переписывает
       // строку в reverse. Грамматика и кандидаты — как хвост `data …`
       // (dataCands: ключ → приёмник → готово). Плейтест M5 («rm сам по себе
-      // не префикс имён») и плейтест 2026-11-20 («decrypt — только srv1,
+      // не префикс имён») и плейтест 2026-11-20 («decrypt — только doorkey,
       // хотя door_key уже на деке»): ключи — со всех своих источников.
       const subExact = (DATA_SUBS as readonly string[]).includes(dq)
       if (!subExact) {
@@ -2390,16 +2452,16 @@ export class HackView {
       // Второй токен (порядок «dev prog»): ВСЕ программы для выбранного
       // устройства (+ DATA = листинг его данных), с подсказкой готовности.
       const dev = [...this.devices.values()].find((d) => this.devMatch(d, dq))
-      for (const p of PALETTE_PROGS) {
+      for (const p of paletteProgs()) {
         if (!p.startsWith(pq)) continue
-        let hint = 'ГОТОВО'
-        if (p === 'portscan') hint = 'БЕЗ ЦЕЛИ'
-        else if (p === 'trojan' && dev !== undefined && !dev.vulned) hint = 'СНАЧАЛА VULNSCAN'
+        let hint = t('hv.ready')
+        if (p === 'portscan') hint = t('hv.noTargetShort')
+        else if (p === 'trojan' && dev !== undefined && !dev.vulned) hint = t('hv.needVulnscan')
         cands.push({ kind: 'prog', text: p, prog: p, label: PROG_LABEL[p], hint })
       }
       if (pq === '' || DATA_CMD.startsWith(pq)) {
         const n = dev !== undefined ? this.dataHostItems(dev.id).length : this.deckData.length
-        cands.push({ kind: 'datacmd', text: DATA_CMD, dev: dev?.id, label: 'DATA', hint: n > 0 ? `ДАННЫЕ (${n})` : 'ДАННЫЕ LS/CP/MV/RM/🔓' })
+        cands.push({ kind: 'datacmd', text: DATA_CMD, dev: dev?.id, label: 'DATA', hint: n > 0 ? t('hv.tree.dataN', { n }) : t('hv.dataHint') })
       }
     }
     // Плейтест 2026-11-20 («vulnscan cam2 cam2 cam2 cam2…», тот же класс, что
@@ -2407,7 +2469,7 @@ export class HackView {
     // набран ТОЧНО — он не кандидат, иначе правило «единственный кандидат —
     // вставить» дописывает его по кругу вместо Enter = исполнение. Guard —
     // позиции ЗА первым токеном (paletteTok >= 1): там точное совпадение =
-    // аргумент завершён (кейсы «rm dk», «cp dk srv1» — тот же класс, что
+    // аргумент завершён (кейсы «rm dk», «cp dk doorkey» — тот же класс, что
     // «vulnscan cam2 cam2…», вскрыт юнит-тестом). Первый токен не трогаем:
     // там Enter по кандидату = принять дополнение (кейсы «cam → cam2 ␣», «cp → ключ»).
     const lastTok = (tokens[tokens.length - 1] ?? '').toLowerCase()
@@ -2440,10 +2502,10 @@ export class HackView {
           'div',
           'hv-dim',
           complete
-            ? 'КОМАНДА ГОТОВА — ENTER ИСПОЛНИТЬ'
+            ? t('hv.cmdReady')
             : dataMode
-              ? 'ДАННЫХ НЕТ / НУЖЕН TROJAN — DATA LS'
-              : 'НЕТ КАНДИДАТОВ — PORTSCAN [1] РАСКРОЕТ СЕТЬ',
+              ? t('hv.noDataNeedTrojan')
+              : t('hv.noCandidates'),
         ),
       )
     } else if (cands.length > MAX_SHOWN) {
@@ -2503,7 +2565,7 @@ export class HackView {
 
   /** Подсказка кандидата в режиме «таб» (T): владелец или «УЖЕ В ТАБАХ». */
   private tabHint(d: ScanDevice): string {
-    return this.tabs.some((t) => t.dev === d.id) ? 'УЖЕ В ТАБАХ' : this.ownerLabel(d.owner)
+    return this.tabs.some((t) => t.dev === d.id) ? t('hv.alreadyTabbed') : this.ownerLabel(d.owner)
   }
 
   /** Enter: запуск программы с до-поленной целью; кандидат-устройство без
@@ -2545,12 +2607,12 @@ export class HackView {
         devT = m.length === 1 ? m[0].id : (m.find((d) => d.id === tokens[0].toLowerCase())?.id ?? null)
       }
       if (devT === null) {
-        this.toast(tokens.length === 0 ? 'УТОЧНИ УСТРОЙСТВО — TAB ПОКАЖЕТ СПИСОК' : 'НЕТ ТАКОГО УСТРОЙСТВА')
+        this.toast(tokens.length === 0 ? t('hv.specifyDev') : t('hv.noSuchDev'))
         return
       }
       this.ensureTab(devT, true)
       this.closePalette()
-      this.toast(`ТАБ: ${devT.toUpperCase()}`)
+      this.toast(t('hv.tabOpened', { dev: devT.toUpperCase() }))
       this.schedule(() => this.render())
       return
     }
@@ -2569,7 +2631,7 @@ export class HackView {
       const subFirstMode =
         sel.kind === 'item' &&
         (DATA_SUBS as readonly string[]).includes(t0s) &&
-        !PALETTE_PROGS.some((p) => p === t0s) &&
+        !paletteProgs().some((p) => p === t0s) &&
         ![...this.devices.values()].some((d) => this.devMatch(d, t0s))
       if (subFirstMode) {
         pal.input.value = `${t0s} ${sel.text} `
@@ -2595,7 +2657,7 @@ export class HackView {
     if (t0 === 'decrypt') {
       const keyTok = (finalTokens[1] ?? '').toLowerCase()
       if (keyTok === '') {
-        this.toast('УКАЖИ КЛЮЧ — DATA LS ПОКАЖЕТ СПИСОК')
+        this.toast(t('hv.specifyKey'))
         return
       }
       const at = keyTok.indexOf('@')
@@ -2655,13 +2717,13 @@ export class HackView {
         if (finalTokens.length > 2) {
           const dh = this.dataHostAt((finalTokens[2] ?? '').toLowerCase())
           if (dh === null) {
-            this.toast('НЕТ ТАКОГО ПРИЁМНИКА — TAB ПОКАЖЕТ СПИСОК')
+            this.toast(t('hv.data.noDst'))
             return
           }
           dst = dh
         }
         if (dst === src.host) {
-          this.toast('ИСТОЧНИК = ПРИЁМНИК')
+          this.toast(t('hv.data.sameHost'))
           return
         }
         this.sendData(t1 as 'cp' | 'mv', src.host, src.key, dst)
@@ -2700,7 +2762,7 @@ export class HackView {
     // совпадающий с программой и не с устройством, — это «prog dev».
     const progFirst =
       t0 !== '' &&
-      (PALETTE_PROGS.some((p) => p.startsWith(t0)) || DATA_CMD.startsWith(t0)) &&
+      (paletteProgs().some((p) => p.startsWith(t0)) || DATA_CMD.startsWith(t0)) &&
       ![...this.devices.values()].some((d) => this.devMatch(d, t0))
     // Цель: выделенный кандидат-устройство; иначе — токен цели своего
     // порядка (второй в «prog dev», первый в «dev prog»).
@@ -2718,7 +2780,7 @@ export class HackView {
     // программы своего порядка (первый в «prog dev»).
     let pq = progFirst ? t0 : (tokens[1] ?? (tokens[0] ?? ''))
     if (sel !== undefined && sel.kind === 'prog' && sel.prog !== undefined) pq = sel.prog
-    const progs = PALETTE_PROGS.filter((p) => p.startsWith(pq.toLowerCase()))
+    const progs = paletteProgs().filter((p) => p.startsWith(pq.toLowerCase()))
     const prog = progs.find((p) => p === pq.toLowerCase()) ?? progs[0]
     if (prog === undefined) {
       // Программы нет, но устройство есть: цель выбрана — палитру закрываем
@@ -2728,11 +2790,16 @@ export class HackView {
         this.target = dev
         this.panes[this.activePane].tabKey = 'deck'
         this.closePalette()
-        this.toast(`ЦЕЛЬ: ${dev.toUpperCase()} — ${IS_TOUCH ? 'КНОПКИ 1–6 / 7 DATA' : 'ХОТКЕИ 1–6 / 7 DATA'}`)
+        this.toast(
+          t('hv.targetSet', {
+            dev: dev.toUpperCase(),
+            how: IS_TOUCH ? t('hv.targetHowTouch') : t('hv.targetHowKeys'),
+          }),
+        )
         this.schedule(() => this.render())
         return
       }
-      this.toast('НЕТ ТАКОЙ ПРОГРАММЫ — TAB ПОКАЖЕТ СПИСОК')
+      this.toast(t('hv.noSuchProg'))
       return
     }
     if (this.cmdHistory[this.cmdHistory.length - 1] !== raw && raw !== '') {
@@ -2753,14 +2820,14 @@ export class HackView {
   // ── отрисовка ───────────────────────────────────────────────────────────
 
   private tabTitle(tab: Tab): string {
-    if (tab.dev === null) return 'ДЕКА'
+    if (tab.dev === null) return t('hv.deck')
     const d = this.devices.get(tab.dev)
     return `${tab.dev.toUpperCase()} ${d !== undefined ? KIND_LABEL[d.kind] : ''}`.trim()
   }
 
   private ownerLabel(owner: number | null): string {
-    if (owner === null) return 'НЕЙТРАЛЬНО'
-    if (owner === this.myId) return 'ВЫ'
+    if (owner === null) return t('hv.owner.neutral')
+    if (owner === this.myId) return t('hv.owner.you')
     // Ник вместо «ИГРОК #171» (плейтест M4: в чужом узле надо видеть, ЧЕЙ он).
     const name = this.deps.nameOf(owner)
     return (name !== null ? name : `player_${owner}`).toUpperCase()
@@ -2791,9 +2858,10 @@ export class HackView {
 
   /** Firewall чей (§13.5): свой / союзный / чужой — подпись бейджа. */
   private fwLabel(by: number): string {
-    if (by === this.myId) return 'СВОЙ'
+    if (by === this.myId) return t('hv.fw.own')
     const myTeam = this.myId !== null ? this.deps.teamOf(this.myId) : null
-    return myTeam !== null && this.deps.teamOf(by) === myTeam ? 'СОЮЗНИК' : `ВРАГ ${this.deps.nameOf(by) ?? `player_${by}`.toUpperCase()}`
+    if (myTeam !== null && this.deps.teamOf(by) === myTeam) return t('hv.fw.ally')
+    return t('hv.fw.enemy', { name: this.deps.nameOf(by) ?? `player_${by}`.toUpperCase() })
   }
 
   /** Цвет бейджа/ореола firewall (§13.5): свой/союзный голубой, чужой красный. */
@@ -2837,11 +2905,11 @@ export class HackView {
       this.host !== '' ? ` // ${KIND_LABEL[this.hostKind ?? 'terminal']} ${this.host.toUpperCase()}` : ''
     head.append(txt('span', 'hv-title', 'HACKDECK'))
     head.append(txt('span', 'hv-host', hostLabel))
-    head.append(txt('span', 'hv-net', `NET: ${this.netMbps} МБИТ`))
+    head.append(txt('span', 'hv-net', t('hv.netMbit', { mbps: this.netMbps })))
     if (IS_TOUCH) {
       // Джек-аут тапом: Ctrl/Cmd+ALT+DEL на телефоне недоступен (ГДД §15.2).
       const exit = el('button', 'hv-btn hv-exit-btn')
-      exit.textContent = 'ВЫХОД'
+      exit.textContent = t('hv.exit')
       exit.addEventListener('click', () => this.deps.jackout())
       head.append(exit)
     } else {
@@ -2853,7 +2921,7 @@ export class HackView {
     this.tabs.forEach((tab, i) => {
       const chip = el('button', 'hv-chip')
       if (this.panes.some((p) => p.tabKey === tab.key)) chip.classList.add('on')
-      chip.textContent = i === 0 ? 'F1 ДЕКА' : `F${i + 1} ${this.tabTitle(tab)}`
+      chip.textContent = i === 0 ? t('hv.tabDeck') : `F${i + 1} ${this.tabTitle(tab)}`
       chip.addEventListener('click', () => {
         // §15.17 (тап): повторный тап по АКТИВНОМУ табу устройства открывает
         // палитру действий, уже сидящую на этом устройстве, — на тапе из
@@ -2870,7 +2938,7 @@ export class HackView {
       bar.append(chip)
     })
     const plus = el('button', 'hv-chip hv-plus')
-    plus.textContent = '+ ТАБ'
+    plus.textContent = t('hv.newTab')
     plus.addEventListener('click', () => {
       this.menuOpen = !this.menuOpen
       this.schedule(() => this.render())
@@ -2885,9 +2953,7 @@ export class HackView {
     const foot = el('div', 'hv-foot')
     // Хоткей-строка — клавиатурная; на touch она бессмысленна, подсказываем
     // тап-жесты (ГДД §15.2).
-    foot.textContent = IS_TOUCH
-      ? 'ЧИБЫ — ТАБЫ · [ / ] ПАЛИТРА · ВЫХОД — КНОПКА СПРАВА'
-      : 'T ТАБ [ФИЛЬТР] · W ЗАКРЫТЬ · H/V СПЛИТ · F1..F9 ПЕРЕКЛЮЧИТЬ · 1–6 ПРОГРАММЫ · / ПАЛИТРА · CTRL+ALT+DEL ДЖЕК-АУТ'
+    foot.textContent = IS_TOUCH ? t('hv.footTouch') : t('hv.footDesktop')
     main.append(foot)
 
     if (this.menuOpen) main.append(this.buildMenu())
@@ -2943,7 +3009,7 @@ export class HackView {
       b.addEventListener('click', () => (dev !== null ? this.runProgAt(prog, dev) : this.runProg(prog)))
       run.append(b)
     }
-    if (GAME_MODE === 'coop') {
+    if (gameMode() === 'coop') {
       // Кооп §18.7: цель подбирает сервер — суффикс цели не нужен
       const b = el('button', 'hv-btn')
       b.textContent = DOCK_PROGS_COOP[0]
@@ -2952,12 +3018,12 @@ export class HackView {
     }
     // §16.2: одна кнопка данных — палитра с листингом активного таба
     const dataBtn = el('button', 'hv-btn')
-    dataBtn.textContent = IS_TOUCH ? 'ДАННЫЕ' : '7 DATA'
+    dataBtn.textContent = IS_TOUCH ? t('hv.data') : '7 DATA'
     dataBtn.addEventListener('click', () => this.dataEntry())
     run.append(dataBtn)
     // [ / ] — тап-эквивалент клавиши '/' (ГДД §15.2): на мобильнике хоткея нет.
     const slash = el('button', 'hv-btn hv-btn-slash')
-    slash.textContent = IS_TOUCH ? 'ПАЛИТРА' : '/ ПАЛИТРА'
+    slash.textContent = IS_TOUCH ? t('hv.palette') : t('hv.slashBtn')
     slash.addEventListener('click', () => this.openPalette('run', dev))
     run.append(slash)
     return run
@@ -2978,8 +3044,8 @@ export class HackView {
 
     // §16.1: MEM деки — занято/ёмкость + инвентарь данных (живой список)
     const memBox = el('div', 'hv-progs')
-    memBox.append(txt('div', 'hv-dim deck-memlabel', 'MEM ДЕКИ'))
-    const memLine = txt('div', 'prog-name', '0/0 МБ')
+    memBox.append(txt('div', 'hv-dim deck-memlabel', t('hv.deckMem')))
+    const memLine = txt('div', 'prog-name', t('hv.memUsedCap', { used: 0, cap: 0 }))
     memBox.append(memLine)
     const inv = el('div', 'hv-progs')
     memBox.append(inv)
@@ -2999,7 +3065,7 @@ export class HackView {
       txt(
         'div',
         'netmap-hint',
-        IS_TOUCH ? 'ПАН · ЩИПОК — ЗУМ · ТАП ПО УЗЛУ — ЦЕЛЬ' : 'КЛИК ПО УЗЛУ — ВЫБОР ЦЕЛИ СКАНА',
+        IS_TOUCH ? t('hv.netmapHintTouch') : t('hv.netmapHintDesktop'),
       ),
     )
 
@@ -3029,7 +3095,7 @@ export class HackView {
   private targetSuffix(): string {
     // §15.27: на тапе — короткий бейдж цели (ширина плитки), без «ЦЕЛЬ?».
     if (IS_TOUCH) return this.target !== null ? `·${this.target.toUpperCase()}` : ''
-    return this.target !== null ? ` → ${this.target.toUpperCase()}` : ' → ЦЕЛЬ?'
+    return this.target !== null ? ` → ${this.target.toUpperCase()}` : t('hv.targetQuestion')
   }
 
   private buildSpark(key: SparkRef['key'], label: string): HTMLElement {
@@ -3048,7 +3114,7 @@ export class HackView {
   private buildDevicePane(body: HTMLElement, dev: string): void {
     const d = this.devices.get(dev)
     if (d === undefined) {
-      body.append(txt('div', 'hv-dim', `${dev.toUpperCase()} БОЛЬШЕ НЕ В СЕТИ — ПЕРЕСКАН [1]`))
+      body.append(txt('div', 'hv-dim', t('hv.devGone', { dev: dev.toUpperCase() })))
       return
     }
     // Газ (M4 §14.2) и водяной клапан (§14.6.1) — те же управляемые устройства,
@@ -3061,16 +3127,16 @@ export class HackView {
       const status = el('div', 'door-status')
       wrap.append(status)
       const empOwn = el('div', 'door-owner')
-      empOwn.append('ВЛАДЕЛЕЦ: ', this.ownerSpan(d.owner))
+      empOwn.append(t('hv.ownerPrefix'), this.ownerSpan(d.owner))
       wrap.append(empOwn)
       const btn = el('button', 'hv-btn door-toggle')
-      btn.textContent = 'ЭМИ-ИМПУЛЬС'
+      btn.textContent = t('hv.empPulse')
       btn.addEventListener('click', () => this.deps.send({ t: 'ctrl', dev, action: 'toggle' }))
       wrap.append(btn)
       if (d.owner === 0) {
-        wrap.append(txt('div', 'hv-dim', 'НУЖЕН TROJAN: НА ДЕКЕ [2] VULNSCAN → [3] TROJAN'))
+        wrap.append(txt('div', 'hv-dim', t('hv.needTrojan')))
       } else {
-        wrap.append(txt('div', 'hv-dim', 'ДРОИДЫ В РАДИУСЕ 16 М ОГЛУШЕНЫ НА 18 С · ПЕРЕЗАРЯДКА 45 С · ОГЛУШЁННЫЙ = SUBVERT [8]'))
+        wrap.append(txt('div', 'hv-dim', t('hv.empHelp')))
       }
       body.append(wrap)
       this.doorRefs.push({ dev, kind: 'emp', status, btn })
@@ -3086,12 +3152,12 @@ export class HackView {
       const status = el('div', 'door-status')
       wrap.append(status)
       const btn = el('button', 'hv-btn door-toggle')
-      btn.textContent = 'МОСТ: УБРАТЬ / ВЫДВИНУТЬ'
+      btn.textContent = t('hv.bridgeToggle')
       btn.disabled = d.owner !== this.myId
       btn.addEventListener('click', () => this.deps.send({ t: 'ctrl', dev, action: 'toggle' }))
       wrap.append(btn)
       if (d.owner !== this.myId) {
-        wrap.append(txt('div', 'hv-dim', 'НУЖЕН TROJAN НА ЭТОМ SWITCH · УБРАННЫЙ МОСТ — ЛОВУШКА ДЛЯ ДРОИДОВ'))
+        wrap.append(txt('div', 'hv-dim', t('hv.bridgeNeedTrojan')))
       }
       body.append(wrap)
       this.doorRefs.push({ dev, kind: 'bridge', status, btn, bridge: bridgeCtl })
@@ -3099,21 +3165,21 @@ export class HackView {
       if (IS_TOUCH) this.attachPaneDock(body, dev) // §15.31/§15.33
       return
     }
-    if (d.kind === 'door' || d.kind === 'gas' || d.kind === 'valve') {
+    if (d.kind === 'door' || d.kind === 'gas' || d.kind === 'valve' || d.kind === 'breaker') {
       const wrap = el('div', 'door-ui')
       const status = el('div', 'door-status')
       wrap.append(status)
       const doorOwn = el('div', 'door-owner')
-      doorOwn.append('ВЛАДЕЛЕЦ: ', this.ownerSpan(d.owner))
+      doorOwn.append(t('hv.ownerPrefix'), this.ownerSpan(d.owner))
       wrap.append(doorOwn)
       const btn = el('button', 'hv-btn door-toggle')
       // [ПРОБЕЛ] — подсказка клавиатуры; на touch кнопка тапается (§15.2)
-      btn.textContent = d.owner === this.myId && !IS_TOUCH ? 'TOGGLE [ПРОБЕЛ]' : 'TOGGLE'
+      btn.textContent = d.owner === this.myId && !IS_TOUCH ? t('hv.toggleSpace') : 'TOGGLE'
       btn.disabled = d.owner !== this.myId // ctrl валидирует сервер, это только UX
       btn.addEventListener('click', () => this.deps.send({ t: 'ctrl', dev, action: 'toggle' }))
       wrap.append(btn)
       if (d.owner !== this.myId) {
-        wrap.append(txt('div', 'hv-dim', 'НУЖЕН TROJAN: НА ДЕКЕ [2] VULNSCAN → [3] TROJAN'))
+        wrap.append(txt('div', 'hv-dim', t('hv.needTrojan')))
       }
       body.append(wrap)
       this.doorRefs.push({ dev, kind: d.kind, status, btn })
@@ -3139,17 +3205,17 @@ export class HackView {
         const rec = txt('span', 'cam-rec', '● REC')
         bar.append(rec)
         const tags = el('div', 'cam-tags')
-        const empty = txt('div', 'cam-scanline', 'СЕКТОР ЧИСТ')
+        const empty = txt('div', 'cam-scanline', t('hv.sectorClear'))
         stage.append(live, bar, tags, empty)
         wrap.append(stage)
         let time: HTMLElement
         let count: HTMLElement
-        bar.append(txt('span', 'cam-report-status', 'ЗАХВАЧЕНА'))
+        bar.append(txt('span', 'cam-report-status', t('hv.cam.captured')))
         const owner = el('span', 'cam-owner-chip')
-        owner.append('ВЛАДЕЛЕЦ: ', this.ownerSpan(d.owner))
+        owner.append(t('hv.ownerPrefix'), this.ownerSpan(d.owner))
         bar.append(owner)
         time = txt('span', 'cam-report-time', 'T+00:00')
-        count = txt('span', 'cam-report-count', 'ЦЕЛЕЙ: 0')
+        count = txt('span', 'cam-report-count', t('hv.targetsCount', { n: 0 }))
         bar.append(time, count)
         if (this.deps.camLive !== undefined) {
           this.deps.camLive.attach(live, dev)
@@ -3168,16 +3234,16 @@ export class HackView {
         const pose0 = this.camPose.get(dev)
         const on0 = pose0?.patrol === true
         patrolBtn.classList.toggle('on', on0)
-        patrolBtn.textContent = on0 ? 'АВТОПАТРУЛЬ ●' : 'АВТОПАТРУЛЬ ○'
+        patrolBtn.textContent = on0 ? t('hv.cam.patrolOn') : t('hv.cam.patrolOff')
         patrolBtn.addEventListener('click', () => {
           const on = !patrolBtn.classList.contains('on')
           patrolBtn.classList.toggle('on', on)
-          patrolBtn.textContent = on ? 'АВТОПАТРУЛЬ ●' : 'АВТОПАТРУЛЬ ○'
+          patrolBtn.textContent = on ? t('hv.cam.patrolOn') : t('hv.cam.patrolOff')
           this.deps.camLive?.patrol(dev, on)
         })
         const compass = el('div', 'cam-compass')
         compass.append(txt('span', 'cam-compass-mark', '▾'))
-        const hint = txt('span', 'cam-ctl-hint', IS_TOUCH ? 'ВЕДИ ПАЛЬЦЕМ — ПОВОРОТ · ПИНЧ — ЗУМ' : 'DRAG — ПОВОРОТ · КОЛЕСО — ЗУМ')
+        const hint = txt('span', 'cam-ctl-hint', IS_TOUCH ? t('hv.cam.ctlHintTouch') : t('hv.cam.ctlHintDesktop'))
         const zout = el('button', 'cam-zoom')
         zout.type = 'button'
         zout.textContent = '−'
@@ -3274,9 +3340,9 @@ export class HackView {
         this.camRefs.push({ dev, list, time, count, stage, live, tags, empty, compass, patrolBtn })
       } else {
         const camOwn = el('div', 'cam-owner')
-        camOwn.append('ВЛАДЕЛЕЦ: ', this.ownerSpan(d.owner), ' · РАДИУС 12 М + LOS')
+        camOwn.append(t('hv.ownerPrefix'), this.ownerSpan(d.owner), t('hv.cam.radius'))
         wrap.append(camOwn)
-        wrap.append(txt('div', 'hv-dim', 'НУЖЕН TROJAN: НА ДЕКЕ [2] VULNSCAN → [3] TROJAN'))
+        wrap.append(txt('div', 'hv-dim', t('hv.needTrojan')))
       }
       body.append(wrap)
       this.appendWatchPanel(body, dev, d)
@@ -3290,32 +3356,32 @@ export class HackView {
       info.append(r)
     }
     row('ID', d.id.toUpperCase())
-    row('ТИП', KIND_LABEL[d.kind])
+    row(t('hv.rowType'), KIND_LABEL[d.kind])
     // ШИНА (M5 §16.3, итерация 1.5 — плейтест: bw должен быть виден в табах):
     // backplane свитча — суммарная шина транзита, её делят все трансферы.
-    if (d.bp !== undefined) row('ШИНА', `${Math.round(d.bp)} МБ/С`)
+    if (d.bp !== undefined) row(t('hv.rowBus'), t('hv.busMbps', { mbps: Math.round(d.bp) }))
     // MEM (M5 §16.1): ёмкость и свободно (резервации cp учтены сервером).
     if (d.mem !== undefined) {
       // MEM (M5 §16.1): занято/ёмкость — как в шапке ls и на деке (плейтест:
       // «4/64» в формате свободно/всего читалось как «почти пусто», хотя
       // door_key 60 МБ уже лежал там)
-      row('MEM', `${d.mem - (d.memFree ?? 0)}/${d.mem} МБ`)
+      row('MEM', t('hv.memUsedCap', { used: d.mem - (d.memFree ?? 0), cap: d.mem }))
     }
     // Данные (§16.9): листинг — только владельцу (сервер не шлёт чужим);
     // рядом кнопки RSYNC → ДЕКА и RM (chaff-игра §16.2).
     if (d.data !== undefined && d.data.length > 0) {
       const dr = el('div', 'dev-row')
-      dr.append(txt('span', 'dev-k', 'ДАННЫЕ'))
+      dr.append(txt('span', 'dev-k', t('hv.data')))
       const dv = el('span', 'dev-v')
       for (const it of d.data) {
         const line = el('div', 'dev-data-row')
-        line.append(txt('span', 'dev-data-name', `${it.n} ${it.mb}МБ${it.enc ? ' 🔒' : ''}${it.code !== undefined ? ` код ${it.code}` : ''}`))
+        line.append(txt('span', 'dev-data-name', this.itemLabel(it)))
         if (it.enc) {
           // §16.4: decrypt на хосте (SRV NPU ×3 — 6 МБ/с; без NPU сервер
           // ответит denied npu «НУЖЕН NPU»)
           const dc = el('button', 'dev-link')
           dc.textContent = '🔓'
-          dc.title = `decrypt ${it.n} на хосте (NPU)`
+          dc.title = t('hv.decryptTitleHost', { name: it.n })
           dc.addEventListener('click', (e) => {
             e.stopPropagation()
             this.sendDecrypt(d.id, it.n)
@@ -3323,7 +3389,7 @@ export class HackView {
           line.append(dc)
         }
         const rs = el('button', 'dev-link')
-        rs.textContent = '→ ДЕКА'
+        rs.textContent = t('hv.toDeck')
         rs.addEventListener('click', (e) => {
           e.stopPropagation()
           this.sendData('cp', d.id, it.n, 'deck')
@@ -3345,14 +3411,14 @@ export class HackView {
     const ownRow = el('div', 'dev-row')
     const ownVal = this.ownerSpan(d.owner)
     ownVal.classList.add('dev-v') // сетка строки как у остальных dev-row
-    ownRow.append(txt('span', 'dev-k', 'ВЛАДЕЛЕЦ'), ownVal)
+    ownRow.append(txt('span', 'dev-k', t('hv.ownerShort')), ownVal)
     info.append(ownRow)
     // СВЯЗИ — кликабельные чипы (тап и клик, desktop тоже, ГДД §15.7):
     // тап по связи открывает таб устройства. Не-просканированные ссылки
     // остаются тусклым текстом — открыть нечего.
     {
       const r = el('div', 'dev-row')
-      r.append(txt('span', 'dev-k', 'СВЯЗИ'))
+      r.append(txt('span', 'dev-k', t('hv.links')))
       const v = el('span', 'dev-v dev-links')
       if (d.links.length === 0) v.append(txt('span', 'dev-links-none', '—'))
       for (const l of d.links) {
@@ -3363,12 +3429,12 @@ export class HackView {
         const chip = el('button', 'dev-link')
         const mbps = d.net?.find((n) => n.id === l)?.mbps
         chip.textContent = mbps !== undefined ? `${l.toUpperCase()} · ${Math.round(mbps)}` : l.toUpperCase()
-        chip.title = mbps !== undefined ? `Канал ${Math.round(mbps)} МБ/с` : ''
+        chip.title = mbps !== undefined ? t('hv.channelMbps', { mbps: Math.round(mbps) }) : ''
         chip.dataset.link = l // для восстановления фокуса после render()
         chip.addEventListener('click', (e) => {
           e.stopPropagation()
           this.ensureTab(l, true)
-          this.toast(`ТАБ: ${l.toUpperCase()}`)
+          this.toast(t('hv.tabOpened', { dev: l.toUpperCase() }))
           this.schedule(() => this.render())
         })
         v.append(chip)
@@ -3397,7 +3463,7 @@ export class HackView {
       r.append(v)
       info.append(r)
     }
-    info.append(txt('div', 'hv-dim', 'КОНТРОЛЛЕРОВ НЕТ — ЗАГЛУШКА M2'))
+    info.append(txt('div', 'hv-dim', t('hv.noControllers')))
     body.append(info)
     this.appendWatchPanel(body, dev, d)
     // §15.31 (ревебр owner: «и чё, как тут мне теперь сделать vulnscan,
@@ -3415,7 +3481,7 @@ export class HackView {
   private attachPaneDock(body: HTMLElement, dev: string): void {
     const foot = el('div', 'pane-foot')
     const cue = el('button', 'pane-cue')
-    cue.textContent = '⌄ ПРОКРУТИТЬ'
+    cue.textContent = t('hv.scrollCue')
     cue.addEventListener('click', () => body.scrollTo({ top: body.scrollHeight, behavior: 'smooth' }))
     const update = (): void => {
       cue.classList.toggle('cue-hidden', body.scrollHeight - body.clientHeight - body.scrollTop < 8)
@@ -3469,7 +3535,7 @@ export class HackView {
     if (d.watched !== true) return
     const wrap = el('div', 'watch-ui')
     const watchOwn = el('div', 'watch-owner')
-    watchOwn.append('ВЛАДЕЛЕЦ: ', this.ownerSpan(d.owner), ' · WATCHER АКТИВЕН')
+    watchOwn.append(t('hv.ownerPrefix'), this.ownerSpan(d.owner), t('hv.watcherActiveSuffix'))
     wrap.append(watchOwn)
     // §15.32 (ревебр owner: «надо чтобы старое помещалось на экран — журналы
     // через тап раскрывать»): на тапе секции-«пожиратели» — аккордеоны
@@ -3477,10 +3543,10 @@ export class HackView {
     // render, open-атрибут из разметки всё бы раскрыл заново). Desktop —
     // прежние div'ы.
     const mkTitleSpan = (t: string): HTMLElement => txt('span', 'watch-radar-title', t)
-    const softW = this.watchSection('watch-radar', 'СОФТ', null, `${dev}:soft`, true)
+    const softW = this.watchSection('watch-radar', t('hv.watch.soft'), null, `${dev}:soft`, true)
     const soft = softW.sec
     const shead = softW.head
-    if (!IS_TOUCH) shead.append(mkTitleSpan('СОФТ'))
+    if (!IS_TOUCH) shead.append(mkTitleSpan(t('hv.watch.soft')))
     const slist = el('div', 'watch-radar-list')
     if (d.soft !== undefined && d.soft.length > 0) {
       for (const s of d.soft) {
@@ -3492,16 +3558,16 @@ export class HackView {
         slist.append(row)
       }
     } else {
-      slist.append(txt('div', 'hv-dim', 'НЕТ ДАННЫХ (НЕ ВЛАДЕЛЕЦ)'))
+      slist.append(txt('div', 'hv-dim', t('hv.watch.noSoft')))
     }
     soft.append(shead, slist)
     wrap.append(soft)
-    const rcount = txt('span', 'watch-radar-count', 'В СЕТИ: 0')
-    const radarW = this.watchSection('watch-radar', 'СЕТЬ', rcount, `${dev}:net`, false)
+    const rcount = txt('span', 'watch-radar-count', t('hv.watch.inNet', { n: 0 }))
+    const radarW = this.watchSection('watch-radar', t('hv.watch.net'), rcount, `${dev}:net`, false)
     const radar = radarW.sec
     const rhead = radarW.head
     if (!IS_TOUCH) {
-      rhead.append(mkTitleSpan('СЕТЬ'))
+      rhead.append(mkTitleSpan(t('hv.watch.net')))
       rhead.append(rcount)
     }
     const rlist = el('div', 'watch-radar-list')
@@ -3520,10 +3586,10 @@ export class HackView {
     })
     const menu = el('div', 'hv-menu')
     menu.addEventListener('mousedown', (e) => e.stopPropagation())
-    menu.append(txt('div', 'menu-title', 'НОВЫЙ ТАБ — ВЫБЕРИ УСТРОЙСТВО'))
+    menu.append(txt('div', 'menu-title', t('hv.menuTitle')))
     const devs = [...this.devices.values()].sort((a, b) => (a.id < b.id ? -1 : 1))
     if (devs.length === 0) {
-      menu.append(txt('div', 'hv-dim', 'НЕТ ДАННЫХ — ЗАПУСТИ PORTSCAN [1]'))
+      menu.append(txt('div', 'hv-dim', t('hv.menuNoData')))
     }
     for (const d of devs) {
       const b = el('button', 'menu-dev')
@@ -3558,21 +3624,21 @@ export class HackView {
     for (const list of this.progLists) this.fillProgs(list)
     // §16.1: MEM деки + инвентарь (точечно, 2 Гц)
     if (this.deckMemLine !== null) {
-      this.deckMemLine.textContent = `${this.deckMemUsed}/${this.deckMemCap} МБ`
+      this.deckMemLine.textContent = t('hv.memUsedCap', { used: this.deckMemUsed, cap: this.deckMemCap })
     }
     if (this.deckDataBox !== null) {
       this.deckDataBox.replaceChildren()
       if (this.deckData.length === 0) {
-        this.deckDataBox.append(txt('div', 'hv-dim', 'ДАННЫХ НЕТ — 7 DATA / ПАЛИТРА'))
+        this.deckDataBox.append(txt('div', 'hv-dim', t('hv.deckNoData')))
       }
       for (const it of this.deckData) {
         const row = el('div', 'hv-prog')
-        row.append(txt('span', 'prog-name', `${it.n} ${it.mb}МБ${it.enc ? ' 🔒' : ''}${it.code ? ` код ${it.code}` : ''}`))
+        row.append(txt('span', 'prog-name', this.itemLabel(it)))
         if (it.enc) {
           // §16.4: decrypt на деке (NPU ×1, 2 МБ/с) — джоба в списке процессов
           const dc = el('button', 'dev-link')
           dc.textContent = '🔓'
-          dc.title = `decrypt ${it.n} (дека, 2 МБ/с)`
+          dc.title = t('hv.decryptTitleDeck', { name: it.n })
           dc.addEventListener('click', () => {
             this.sendDecrypt('deck', it.n)
           })
@@ -3601,9 +3667,11 @@ export class HackView {
       row.append(txt('span', 'prog-name', `#${p.id} ${name}`))
       if ((p.prog === 'cp' || p.prog === 'mv' || p.prog === 'decrypt') && p.data !== undefined) {
         // §16.9: остаток МБ и скорость трансфера (decrypt — NPU-доля)
-        row.append(txt('span', 'prog-eta', `${p.data} ${p.mbLeft ?? '?'}МБ · ${p.mbps ?? '?'}МБ/с`))
+        row.append(
+          txt('span', 'prog-eta', t('hv.progTransfer', { data: p.data, left: p.mbLeft ?? '?', mbps: p.mbps ?? '?' })),
+        )
       } else {
-        row.append(txt('span', 'prog-eta', `${(p.etaMs / 1000).toFixed(1)}с`))
+        row.append(txt('span', 'prog-eta', t('hv.progEta', { s: (p.etaMs / 1000).toFixed(1) })))
       }
       list.append(row)
     }
@@ -3613,7 +3681,7 @@ export class HackView {
     for (const ref of this.doorRefs) {
       if (ref.kind === 'emp') {
         const cd = this.empCd.get(ref.dev) ?? 0
-        ref.status.textContent = cd > 0 ? `ПЕРЕЗАРЯДКА: ${cd} С` : 'ИЗЛУЧАТЕЛЬ ГОТОВ'
+        ref.status.textContent = cd > 0 ? t('hv.empCooldown', { s: cd }) : t('hv.empReady')
         ref.status.classList.toggle('open', cd <= 0)
         ref.status.classList.toggle('closed', cd > 0)
         if (ref.btn !== null) ref.btn.disabled = cd > 0
@@ -3622,7 +3690,7 @@ export class HackView {
       if (ref.kind === 'bridge' && ref.bridge !== undefined) {
         const y = this.bridgeY.get(ref.bridge.id)
         const out = y !== undefined && y > ref.bridge.yIn + 0.05
-        ref.status.textContent = out ? 'МОСТ УБРАН' : 'МОСТ ВЫДВИНУТ'
+        ref.status.textContent = out ? t('hv.bridgeOut') : t('hv.bridgeIn')
         ref.status.classList.toggle('open', !out)
         ref.status.classList.toggle('closed', out)
         continue
@@ -3631,12 +3699,14 @@ export class HackView {
       // газ (M4 §14.2) / вода (§14.6.1): та же панель, свои подписи статуса
       ref.status.textContent =
         ref.kind === 'gas'
-          ? `КЛАПАН: ${open ? 'ОТКРЫТ' : 'ЗАКРЫТ'}`
+          ? (open ? t('hv.gasOpen') : t('hv.gasClosed'))
           : ref.kind === 'valve'
-            ? `ВОДА: ${open ? 'ИДЁТ' : 'ЗАКРЫТА'}`
-            : open
-              ? 'ОТКРЫТА'
-              : 'ЗАКРЫТА'
+            ? (open ? t('hv.waterOn') : t('hv.waterClosed'))
+            : ref.kind === 'breaker'
+              ? (open ? t('hv.powerOn') : t('hv.powerOff'))
+              : open
+                ? t('hv.doorOpen')
+                : t('hv.doorClosed')
       ref.status.classList.toggle('open', open)
       ref.status.classList.toggle('closed', !open)
       // Обрыв кабеля отрезает и управление (контр-хакинг §6): узел без связей
@@ -3645,7 +3715,7 @@ export class HackView {
       const severed = dev !== undefined && dev.links.length === 0
       if (ref.btn !== null) {
         ref.btn.disabled = severed
-        ref.btn.title = severed ? 'сеть устройства отсечена' : ''
+        ref.btn.title = severed ? t('hv.netSevered') : ''
       }
       ref.status.classList.toggle('severed', severed)
     }
@@ -3667,7 +3737,7 @@ export class HackView {
         const sec = Math.max(0, Math.floor((now - t0) / 1000))
         ref.time.textContent = `T+${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`
       }
-      ref.count.textContent = `ЦЕЛЕЙ: ${seen?.length ?? 0}`
+      ref.count.textContent = t('hv.targetsCount', { n: seen?.length ?? 0 })
       ref.list.replaceChildren()
       ref.tags.replaceChildren()
       // «СЕКТОР ЧИСТ» — ОДИН стейт поверх кадра (плейтест 2026-11-20: был
@@ -3675,16 +3745,19 @@ export class HackView {
       // кадра оверлей скрыт (звать сектор чистым рано), лента — телеметрия.
       ref.empty.classList.toggle('hidden', seen !== undefined && seen.length === 0)
       if (seen === undefined) {
-        ref.list.append(txt('div', 'cam-empty', 'ОЖИДАНИЕ КАДРА…'))
+        ref.list.append(txt('div', 'cam-empty', t('hv.cam.waitingFrame')))
         continue
       }
       if (seen.length === 0) {
         const last = this.camLastContact.get(ref.dev)
         const lastText =
           last !== undefined
-            ? `ПОСЛЕДНИЙ КОНТАКТ: ${last.name.toUpperCase()}, ${Math.max(1, Math.round((now - last.at) / 1000))} С НАЗАД`
-            : 'КОНТАКТОВ НЕ БЫЛО'
-        ref.list.append(txt('div', 'cam-empty-sub', `КАДР 2 Гц · ${lastText}`))
+            ? t('hv.cam.lastContact', {
+                name: last.name.toUpperCase(),
+                s: Math.max(1, Math.round((now - last.at) / 1000)),
+              })
+            : t('hv.cam.noContact')
+        ref.list.append(txt('div', 'cam-empty-sub', t('hv.cam.frameWith', { last: lastText })))
         continue
       }
       this.renderCamTags(ref, seen)
@@ -3732,7 +3805,7 @@ export class HackView {
       tag.style.left = `${Math.min(98, Math.max(2, u * 100))}%`
       tag.style.top = `${Math.min(92, Math.max(4, v * 100))}%`
       tag.style.borderColor = s.team === 1 ? '#ff4d5e' : '#ffffff'
-      tag.textContent = `${s.name} · ${Math.hypot(dx, dy, dz).toFixed(0)}М`
+      tag.textContent = t('hv.cam.tag', { name: s.name, d: Math.hypot(dx, dy, dz).toFixed(0) })
       ref.tags.append(tag)
     }
   }
@@ -3752,9 +3825,11 @@ export class HackView {
       const dy = s.y + 0.9 - cam.y
       const dz = s.z - cam.z
       const dist = Math.sqrt(dx * dx + dy * dy + dz * dz)
-      row.append(txt('span', 'cam-metric', `${dist.toFixed(1)} М`))
+      row.append(txt('span', 'cam-metric', t('hv.cam.distM', { d: dist.toFixed(1) })))
       const az = (Math.atan2(dx, -dz) * 180) / Math.PI
-      row.append(txt('span', 'cam-metric', `АЗ ${String(Math.round((az + 360) % 360)).padStart(3, '0')}°`))
+      row.append(
+        txt('span', 'cam-metric', t('hv.cam.azimuth', { deg: String(Math.round((az + 360) % 360)).padStart(3, '0') })),
+      )
     } else {
       row.append(txt('span', 'cam-metric', '—'))
     }
@@ -3777,20 +3852,20 @@ export class HackView {
   private evText(ev: string, prog?: string): string {
     switch (ev) {
       case 'install':
-        return `УСТАНОВКА ${(prog ?? '').toUpperCase()}`
+        return t('hv.ev.install', { prog: (prog ?? '').toUpperCase() })
       case 'owner':
-        return 'ВЛАДЕЛЕЦ'
+        return t('hv.ownerShort')
       case 'scanhit':
-        return 'УПОР-СКАН'
+        return t('hv.ev.scanhit')
       default:
-        return 'ДЖЕК-ИН' // старые записи без ev трактуются как jackin (§13.2)
+        return t('hv.ev.jackin') // старые записи без ev трактуются как jackin (§13.2)
     }
   }
 
   /** Имя из журнала: своё — «Я» (журнал — история устройства, свои события
    *  тоже пишутся); ник, а меты ещё нет — детерминированный player_N. */
   private logWhoName(who: number): string {
-    if (who === this.myId) return 'Я'
+    if (who === this.myId) return t('hv.ownerMe')
     return this.deps.nameOf(who) ?? `player_${who}`
   }
 
@@ -3804,16 +3879,16 @@ export class HackView {
     let box: HTMLElement
     if (IS_TOUCH) {
       const cnt = txt('span', 'watch-log-count', String(entries.length))
-      const secW = this.watchSection('watch-log', 'ЛОГ СОБЫТИЙ', cnt, `${d.id}:log`, false)
+      const secW = this.watchSection('watch-log', t('hv.watch.log'), cnt, `${d.id}:log`, false)
       box = secW.sec
       box.append(secW.head)
     } else {
       box = el('div', 'watch-log')
-      box.append(txt('div', 'watch-log-title', 'ЛОГ СОБЫТИЙ'))
+      box.append(txt('div', 'watch-log-title', t('hv.watch.log')))
     }
     const list = el('div', 'watch-log-list')
     if (entries.length === 0) {
-      list.append(txt('div', 'watch-empty', 'СОБЫТИЙ НЕТ'))
+      list.append(txt('div', 'watch-empty', t('hv.watch.logEmpty')))
     }
     for (let i = entries.length - 1; i >= 0; i--) {
       const e = entries[i]
@@ -3835,14 +3910,14 @@ export class HackView {
   private updateRadar(): void {
     for (const ref of this.radarRefs) {
       const who = this.radarFeeds.get(ref.dev)
-      ref.count.textContent = `В СЕТИ: ${who?.length ?? 0}`
+      ref.count.textContent = t('hv.watch.inNet', { n: who?.length ?? 0 })
       ref.list.replaceChildren()
       if (who === undefined) {
-        ref.list.append(txt('div', 'watch-empty', 'ОЖИДАНИЕ СРЕЗА…'))
+        ref.list.append(txt('div', 'watch-empty', t('hv.watch.waitingSlice')))
         continue
       }
       if (who.length === 0) {
-        ref.list.append(txt('div', 'watch-empty', 'СЕГМЕНТ ЧИСТ'))
+        ref.list.append(txt('div', 'watch-empty', t('hv.watch.segmentClear')))
         continue
       }
       for (const w of who) {
@@ -3851,7 +3926,7 @@ export class HackView {
         name.style.color = w.team === 1 ? '#ff4d5e' : '#ffffff'
         row.append(name)
         row.append(txt('span', 'watch-radar-cls', w.cls.toUpperCase()))
-        row.append(txt('span', 'watch-radar-host', `ХОСТ ${w.host.toUpperCase()}`))
+        row.append(txt('span', 'watch-radar-host', t('hv.watch.host', { host: w.host.toUpperCase() })))
         ref.list.append(row)
       }
     }
@@ -4192,7 +4267,7 @@ export class HackView {
     }
 
     if (nodes.length === 0) {
-      label(W / 2, H / 2, 'ТУМАН ВОЙНЫ — PORTSCAN [1]', 'svg-dim')
+      label(W / 2, H / 2, t('hv.netmap.fog'), 'svg-dim')
       return svg
     }
 
@@ -4387,13 +4462,14 @@ export class HackView {
       r.setAttribute('stroke', 'rgba(55,255,155,0.28)')
       r.setAttribute('stroke-dasharray', '3 5')
       svg.append(r)
-      const t = svgEl('text')
-      t.setAttribute('x', String(dim.side ? f.bandLeft + 10 : 18))
-      t.setAttribute('y', String(f.bandTop + 12))
-      t.setAttribute('fill', '#4fae8b')
-      t.setAttribute('font-size', String(Math.round(9 * S)))
-      t.textContent = this.levelNames !== null ? (this.levelNames[lv] ?? `B${lv + 1}`) : `Э${lv + 1}`
-      svg.append(t)
+      const tx = svgEl('text')
+      tx.setAttribute('x', String(dim.side ? f.bandLeft + 10 : 18))
+      tx.setAttribute('y', String(f.bandTop + 12))
+      tx.setAttribute('fill', '#4fae8b')
+      tx.setAttribute('font-size', String(Math.round(9 * S)))
+      tx.textContent =
+        this.levelNames !== null ? (this.levelNames[lv] ?? `B${lv + 1}`) : t('hv.netmap.level', { n: lv + 1 })
+      svg.append(tx)
     }
 
     // связи (дедуп по паре); координаты — после declutter. Связь между
@@ -4465,7 +4541,7 @@ export class HackView {
       deck.setAttribute('r', String(6 * S))
       deck.classList.add('svg-deck')
       svg.append(deck)
-      label(deckPos.x, deckPos.y + 18 * S, `ДЕКА·${hostDev.id.toUpperCase()}`, 'svg-label-deck', true)
+      label(deckPos.x, deckPos.y + 18 * S, t('hv.netmap.deckNode', { id: hostDev.id.toUpperCase() }), 'svg-label-deck', true)
     }
 
     // устройства

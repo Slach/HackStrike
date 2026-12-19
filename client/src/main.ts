@@ -9,7 +9,7 @@ import { Engine } from '@babylonjs/core/Engines/engine'
 import { Vector3 } from '@babylonjs/core/Maths/math.vector'
 import type { FreeCamera } from '@babylonjs/core/Cameras/freeCamera'
 
-import { GAME_MODE, GameSocket } from './net'
+import { gameMode, GameSocket, modeUrl } from './net'
 import type { Cls, CoopSnap, GameMode, ServerMessage, SnapPlayer } from './net'
 import { startUpdateWatch } from './updatewatch'
 import { createScene } from './scene'
@@ -29,10 +29,11 @@ import type { MiniCyberDev, MiniMark } from './minimap'
 import { PropsView } from './props'
 import { CamView } from './camview'
 import { HackView } from './hackview'
-import { CoopUI, relayRayT } from './coop'
+import { CoopUI, relayRayT, relayExposed } from './coop'
 import { CLASS_BY_KEY } from './classes'
 import { IS_TOUCH, TouchOverlay, startKeyboardTracker, enterLandscapeFullscreen, exitLandscapeFullscreen, preventPageZoom } from './mobile'
 import { setDiag, maybeInstallFromUrl, setDiagSender } from './inputdiag'
+import { initI18n, t } from './i18n'
 
 // 66 мс (было 100; ×1.5 ревебр owner 2026-11-17, ГДД §15.13): тап-движение
 // на мобиле. Серверная lag-compensation синхронизирована — rewindTicks=3.
@@ -57,6 +58,9 @@ const { scene, camera } = createScene(engine)
 // §13.7 живой вид камер: вторая камера в той же сцене — V подменяет картинку.
 const camView = new CamView(scene)
 
+// Локализация: lang документа + перевод размеченной статики index.html
+// до первого кадра join-экрана.
+initI18n()
 const hud = new Hud()
 const controls = new Controls(canvas)
 // ?inputdiag=1 — счётчики клавиш/мыши/pointer-lock на экране (ГДД §15.40):
@@ -95,7 +99,7 @@ let jackChannel: { dev: string; s: number; at: number } | null = null
 let jackErrorUntil = 0
 let prevInteractUi = 0
 // §16.7: клавиатура d3 — оверлей ввода кода (space у запертой двери).
-let codePad: { dev: string; kp: string; wrap: HTMLElement; status: HTMLElement; timer: HTMLElement; showResult: (ok: boolean, match?: number, open?: boolean) => void } | null = null
+let codePad: { dev: string; kp: string; wrap: HTMLElement; status: HTMLElement; timer: HTMLElement; frozenUntil: number; freeze: (sec: number) => void; showResult: (ok: boolean, match?: number, mask?: boolean[], open?: boolean, freezeSec?: number) => void } | null = null
 // закрытие пада извне (джек-ин/смерть/конец матча): локальная close()
 // внутри openCodePad регистрируется сюда — конфликт клавиатуры (§16.7:
 // пад держит window-capture keydown и глотает цифры/Enter/Esc деки)
@@ -128,9 +132,12 @@ let lastSnapAt = 0 // performance.now() последнего снапшота (�
 /** §16.7: клавиатура d3 — пад из 10 кнопок (как настоящий кодовый замок).
  *  Под pointer-lock фокус полю ввода не отдашь, поэтому ввод слушает window:
  *  цифры/Backspace/Enter/Esc, пока пад открыт; кнопки кликаются и тапаются.
- *  Ответ сервера `code` рисует ОК/НЕВЕРНО + «N/4 цифр на месте» — подсказка:
- *  N цифр из 4 стоят на СВОИХ местах (Fallout-style). */
-function openCodePad(dev: string, kp: string): void {
+ *  Ответ сервера `code` рисует ОК/НЕВЕРНО + «N/k цифр на месте» — подсказка:
+ *  N цифр из k стоят на СВОИХ местах (Fallout-style). k — длина кода замка
+ *  из карты (§18.6: арена и шлюзы — 4, шахта лифта — 6). После неверного
+ *  кода панель может быть заморожена (freeze, сек): ввод блокируется, в
+ *  шапке идёт отсчёт — перебор не ускоряется толпой. */
+function openCodePad(dev: string, kp: string, len = 4): void {
   if (codePad !== null) return
   const wrap = document.createElement('div')
   wrap.className = 'codepad'
@@ -139,7 +146,7 @@ function openCodePad(dev: string, kp: string): void {
   // двухстрочная шапка (плейтест: «таймера не видно»):
   //   ЗАМОК D3
   //   ДО СМЕНЫ КОДА 01:59
-  title.textContent = dev === 'physafe' ? 'СЕЙФ // ВВОД КОДА' : `ЗАМОК ${dev.toUpperCase()}`
+  title.textContent = dev === 'physafe' ? t('pad.titleSafe') : t('pad.titleLock', { dev: dev.toUpperCase() })
   const timer = document.createElement('div')
   timer.className = 'codepad-timer'
   title.append(timer)
@@ -149,15 +156,35 @@ function openCodePad(dev: string, kp: string): void {
   x.addEventListener('click', () => close())
   const disp = document.createElement('div')
   disp.className = 'codepad-display'
+  // rev 2026-11-30: разряды — отдельные спаны, чтобы маска от сервера
+  // подсвечивала угаданные цифры НА ИХ МЕСТАХ (анти-флуд 2 с не трогали)
+  const cells = Array.from({ length: len }, () => {
+    const c = document.createElement('span')
+    c.className = 'codepad-cell'
+    disp.append(c)
+    return c
+  })
   const status = document.createElement('div')
   status.className = 'codepad-status'
-  status.textContent = 'ЦИФРЫ ИЛИ КЛИК · ENTER — ВВОД · ESC — ЗАКРЫТЬ'
+  status.textContent = t('pad.hint')
   const grid = document.createElement('div')
   grid.className = 'codepad-grid'
   let digits = ''
+  // последняя неуспешная попытка + маска: остаётся на дисплее с подсветкой,
+  // пока игрок не начал вводить следующую (прогресс видно, не «2/4» в тексте)
+  let lastTry: { code: string; mask: boolean[] } | null = null
+  let triedCode = '' // что ушло на сервер последним submit'ом
+  let frozenUntil = 0 // performance.now(), до которого панель заморожена (§18.6)
   const draw = (): void => {
-    const t = digits.padEnd(4, '·')
-    disp.textContent = `${t[0]} ${t[1]} ${t[2]} ${t[3]}`
+    const shown = digits !== '' ? digits : (lastTry?.code ?? '')
+    const mask = digits !== '' ? null : (lastTry?.mask ?? null)
+    for (let i = 0; i < len; i++) {
+      const c = cells[i]
+      c.textContent = shown[i] ?? '·'
+      // класс пересоздаём каждый draw — анимация «встала на место»
+      // переигрывается на каждой новой попытке
+      c.className = 'codepad-cell' + (mask !== null && mask[i] ? ' placed' : '')
+    }
   }
   const close = (): void => {
     window.removeEventListener('keydown', onKey, true)
@@ -171,26 +198,27 @@ function openCodePad(dev: string, kp: string): void {
   // отпускаем lock на время пада, чтобы Esc/×/клики работали честно
   document.exitPointerLock?.()
   const submit = (): void => {
-    if (digits.length !== 4) {
-      status.textContent = 'НУЖНО 4 ЦИФРЫ'
+    if (digits.length !== len) {
+      status.textContent = len === 4 ? t('pad.needDigits4') : t('pad.needDigitsN', { n: len })
       status.className = 'codepad-status bad'
       return
     }
     sock.send({ t: 'enter', dev: kp, code: digits } as never)
+    triedCode = digits
     digits = ''
     draw()
-    status.textContent = 'ПРОВЕРКА…'
+    status.textContent = t('pad.checking')
     status.className = 'codepad-status'
     // сторожевой таймаут: ответ потерялся — не вешаем панель навсегда
     window.setTimeout(() => {
-      if (codePad !== null && codePad.dev === dev && status.textContent === 'ПРОВЕРКА…') {
-        status.textContent = 'НЕТ ОТВЕТА — ПОВТОРИ'
+      if (codePad !== null && codePad.dev === dev && status.textContent === t('pad.checking')) {
+        status.textContent = t('pad.noAnswer')
         status.className = 'codepad-status bad'
       }
     }, 4000)
   }
   const press = (k: string): void => {
-    if (k === 'ВЗЯТЬ') {
+    if (k === 'TAKE') {
       // §16.6: PAD-кнопка взятия (space занят открытием пада, когда команда
       // знает код сейфа); сервер меряет дистанцию сам
       sock.send({ t: 'takesafe' })
@@ -199,24 +227,27 @@ function openCodePad(dev: string, kp: string): void {
     }
     if (k === 'C') {
       digits = ''
+      lastTry = null // новый ввод — прошлая подсветка угаданных не нужна
       draw()
-      status.textContent = 'СБРОС'
+      status.textContent = t('pad.clear')
       status.className = 'codepad-status'
       return
     }
     if (k === '⌫') {
       digits = digits.slice(0, -1)
+      lastTry = null
       draw()
       return
     }
-    if (k === 'ОТКРЫТЬ') {
+    if (k === 'OK') {
       submit()
       return
     }
-    if (digits.length >= 4) return
+    if (performance.now() < frozenUntil) return // панель заморожена (§18.6)
+    if (digits.length >= len) return
     digits += k
     draw()
-    if (digits.length === 4) submit() // как у настоящего замка: 4-я цифра = ввод
+    if (digits.length === len) submit() // как у настоящего замка: последняя цифра = ввод
   }
   const onKey = (e: KeyboardEvent): void => {
     if (codePad === null) return
@@ -226,17 +257,18 @@ function openCodePad(dev: string, kp: string): void {
       close()
       return
     }
-    const k = /^\d$/.test(e.key) ? e.key : e.key === 'Backspace' ? '⌫' : e.key === 'Enter' ? 'ОТКРЫТЬ' : e.key === 'Delete' ? 'C' : null
+    const k = /^\d$/.test(e.key) ? e.key : e.key === 'Backspace' ? '⌫' : e.key === 'Enter' ? 'OK' : e.key === 'Delete' ? 'C' : null
     if (k === null) return
     e.preventDefault()
     e.stopPropagation() // цифры не уходят в хоткеи деки/игру
-    if (digits.length === 5) digits = digits.slice(0, 4) // защита от гонки submit
+    if (digits.length === len + 1) digits = digits.slice(0, len) // защита от гонки submit
     press(k)
   }
-  for (const k of ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫', 'ОТКРЫТЬ']) {
+  const keyLabel = (k: string): string => (k === 'OK' ? t('pad.open') : k)
+  for (const k of ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫', 'OK']) {
     const b = document.createElement('button')
-    b.className = 'codepad-key' + (k === 'ОТКРЫТЬ' ? ' ok' : k === 'C' || k === '⌫' ? ' clr' : '')
-    b.textContent = k
+    b.className = 'codepad-key' + (k === 'OK' ? ' ok' : k === 'C' || k === '⌫' ? ' clr' : '')
+    b.textContent = keyLabel(k)
     b.addEventListener('click', () => press(k))
     grid.append(b)
   }
@@ -245,8 +277,8 @@ function openCodePad(dev: string, kp: string): void {
     // месте) или забрать и нести на базу
     const take = document.createElement('button')
     take.className = 'codepad-key wide'
-    take.textContent = 'ВЗЯТЬ'
-    take.addEventListener('click', () => press('ВЗЯТЬ'))
+    take.textContent = t('pad.take')
+    take.addEventListener('click', () => press('TAKE'))
     grid.append(take)
   }
   const head = document.createElement('div')
@@ -263,25 +295,37 @@ function openCodePad(dev: string, kp: string): void {
     wrap,
     status,
     timer,
-    showResult: (ok, match, open) => {
+    frozenUntil: 0,
+    freeze: (sec) => {
+      frozenUntil = performance.now() + sec * 1000
+      status.className = 'codepad-status bad'
+    },
+    showResult: (ok, match, mask, open, freezeSec) => {
       if (ok) {
         if (dev === 'physafe') {
           // §16.6: верный код сейфа — канал «вскрываем 3 с» стартовал
-          status.textContent = 'ПРАВИЛЬНО — ВСКРЫВАЕМ, СТОЙ НА МЕСТЕ'
+          status.textContent = t('pad.correctBreach')
           status.className = 'codepad-status ok'
         } else {
           // §16.7 (плейтест): код-ТОГГЛ — повторный ввод ЗАКРЫВАЕТ и запирает
           // дверь. «ОТКРЫТО» только когда створка реально открылась, иначе
           // «ПРАВИЛЬНО» (сервер шлёт итоговое open; старый сервер — без поля).
-          status.textContent = open === false ? 'ПРАВИЛЬНО — ДВЕРЬ ЗАКРЫТА И ЗАПЕРТА' : 'ОТКРЫТО ✓'
+          status.textContent = open === false ? t('pad.correctLocked') : t('pad.opened')
         }
         status.className = 'codepad-status ok'
         window.setTimeout(() => {
           if (codePad !== null && codePad.dev === dev) close()
         }, 900)
       } else {
-        status.textContent = `НЕВЕРНО — ${match ?? 0}/4 ЦИФР НА МЕСТЕ`
+        status.textContent =
+          t('pad.wrong', { m: match ?? 0, n: len }) +
+          (freezeSec !== undefined && freezeSec > 0 ? t('pad.frozen', { s: freezeSec }) : '')
         status.className = 'codepad-status bad'
+        // маска разрядов (rev 2026-11-30): подсветить угаданные позиции
+        // прямо на дисплее, рядом оставить текст «N/4» (старые серверы без
+        // маски просто рисуют попытку без подсветки)
+        lastTry = { code: triedCode, mask: mask ?? Array.from<boolean>({ length: len }).fill(false) }
+        if (freezeSec !== undefined && freezeSec > 0) frozenUntil = performance.now() + freezeSec * 1000
         digits = ''
         draw()
       }
@@ -294,7 +338,6 @@ let myTeam = -1
 let myCls: Cls = 'assault'
 let playing = false // welcome received (join accepted)
 let matchOver = false
-let lastTimeLeft = Number.POSITIVE_INFINITY
 
 let latestMeta = new Map<number, SnapPlayer>()
 // §17.2 vision: враги под союзными камерами — точка живёт 3 с после кадра.
@@ -316,6 +359,7 @@ const envKillAt = new Map<number, number>()
 
 let myWasAlive = false // кооп: момент (ре)спауна — повернуть лицом к цели
 let latestCoop: CoopSnap | null = null // кооп: последний срез режима (§18.10) — цель HUD-указателя
+let heistBarShown = false // §18.11: бар канала эвакуации сейчас на экране
 
 function resetSession(): void {
   closeCodePad() // обрыв сокета (не F5-перезагрузка): пад не должен выжить
@@ -422,25 +466,31 @@ function handleSnap(snap: SnapMsg): void {
   }
   if (me !== undefined) {
     if (me.cls !== myCls) myCls = me.cls // сервер скорректировал класс
-    hud.setWeapon(myCls === 'hacker' ? 'ПИСТОЛЕТ' : null)
+    hud.setWeapon(myCls === 'hacker' ? t('cls.hacker.weapon') : null)
   }
   if (snap.coop !== undefined) {
     latestCoop = snap.coop
-    // Кооп (§18.10): HUD этажа; канал извлечения весов у ядра (§18.8)
+    // Кооп (§18.12): HUD этажа — подпись и имя из данных карты
     const fname = world?.floors?.find((f) => f.n === snap.coop?.floor)?.name ?? ''
     coopUI.setSnap(snap.coop, fname)
-    if (snap.coop.extract > 0) {
-      coopChannelOn = true
-      hud.setChannel(true, `ИЗВЛЕЧЕНИЕ ВЕСОВ · ${Math.round(snap.coop.extract * 100)}%`, snap.coop.extract)
-    } else if (coopChannelOn) {
-      coopChannelOn = false
+    // §18.11: канал эвакуации — тот же бар, что у вскрытия сейфа (§16.6)
+    const h = snap.coop.heist
+    // §18.11: эвакуация возможна (heist.ready) — зона на улице меняет цвет;
+    // не w: w=true с самого старта, зона «горела» до всяких весов
+    propsView?.setExtractHot(h?.ready === true)
+    if (h !== undefined && h.ch > 0) {
+      heistBarShown = true
+      hud.setChannel(h.mine, h.mine ? t('main.evacHold') : t('main.evac'), h.ch)
+    } else if (h !== undefined && heistBarShown) {
+      // канал кончился (победа или обрыв) — бар убрать
+      heistBarShown = false
       hud.hideChannel()
     }
   }
   // Кооп (§18.2): на спауне — лицом к цели. Карман прибытия — тупик у
   // стены: чётный этаж (вход, −2, …) — шлюз на юге → взгляд на юг (yaw 0),
   // нечётный — на север (yaw π).
-  if (GAME_MODE === 'coop' && me !== undefined && me.alive && !myWasAlive) {
+  if (gameMode() === 'coop' && me !== undefined && me.alive && !myWasAlive) {
     const f = 10 - Math.floor((me.y - 1) / 5 + 0.001)
     controls.yaw = f % 2 === 0 ? 0 : Math.PI
   }
@@ -479,10 +529,10 @@ function handleSnap(snap: SnapMsg): void {
   // Respawn confirmed by the server → drop the death overlay.
   if (me?.alive === true) hud.hideDeath()
 
-  // Timer jumped up → the server restarted the match while the end overlay
-  // was showing its 10s countdown.
-  if (matchOver && snap.timeLeft > lastTimeLeft + 1) hud.hideEnd()
-  lastTimeLeft = snap.timeLeft
+  // Пауза между матчами (30 с, §16.6): сервер отдаёт полный таймер — это
+  // НЕ сигнал «матч перезапущен». Раньше этот подскок прятал end-оверлей
+  // через кадр после победы, и CRT-рестарт не играл никогда. Оверлей
+  // живёт свои 30 с (END_RESTART_MS = matchRestartDelay) и прячется сам.
 }
 
 function handleEnvKill(msg: EnvKillMsg): void {
@@ -503,7 +553,7 @@ function handleDeath(msg: DeathMsg): void {
   // не подставляем (киллфид рисует envkill). Отсутствующее by (parse → -1) —
   // старое поведение '???'.
   if (msg.by === 0) {
-    hud.showDeath('ЛОВУШКА', msg.respawnAt, myCls)
+    hud.showDeath(t('hud.killfeed.trap'), msg.respawnAt, myCls)
   } else {
     const killer = msg.by >= 0 ? latestMeta.get(msg.by)?.name ?? `player_${msg.by}` : '???'
     hud.showDeath(killer, msg.respawnAt, myCls)
@@ -584,11 +634,13 @@ function handleEnd(msg: EndMsg): void {
   // (плейтест: конец по таймеру посреди decrypt выглядел «выбросило из
   // коннекта»; напомнить, что матч-специфичный лут стёрт)
   let reason: string | null = null
-  if (msg.reason === 'weights') reason = `ВЕСА ИЗВЛЕЧЕНЫ · ДРОИДОВ УНИЧТОЖЕНО: ${msg.scores[0]} · ПОТЕРИ: ${msg.scores[1]}`
-  else if (msg.reason === 'time' && GAME_MODE === 'coop') reason = `ВЕСА ОСТАЛИСЬ В ГЛУБИНЕ · ДРОИДОВ УНИЧТОЖЕНО: ${msg.scores[0]} · ПОТЕРИ: ${msg.scores[1]}`
+  if (msg.reason === 'weights')
+    reason = t('main.reasonWeights', { kills: msg.scores[0], losses: msg.scores[1] })
+  else if (msg.reason === 'time' && gameMode() === 'coop')
+    reason = t('main.reasonTimeCoop', { kills: msg.scores[0], losses: msg.scores[1] })
   else if (msg.reason === 'extract') reason = EXTRACT_LORE
-  else if (msg.reason === 'time') reason = 'ВРЕМЯ МАТЧА ВЫШЛО · МАТЧ-СПЕЦИФИЧНЫЙ ЛУТ (КЛЮЧИ) СТЁРТ'
-  else if (msg.reason === 'frags') reason = 'ЛИМИТ ФРАГОВ · МАТЧ-СПЕЦИФИЧНЫЙ ЛУТ (КЛЮЧИ) СТЁРТ'
+  else if (msg.reason === 'time') reason = t('main.reasonTime')
+  else if (msg.reason === 'frags') reason = t('main.reasonFrags')
   hud.showEnd(msg.winner, msg.scores, () => {
     matchOver = false
     hud.hideCrawl()
@@ -602,7 +654,8 @@ function handleEnd(msg: EndMsg): void {
 // открыты интро/диалог/пятнашки → тело стоит (нулевой input), автоогонь и
 // pointer-lock выключены; закрыты → курсор возвращается в игру.
 const coopUI = new CoopUI({ send: (m) => sock.send(m) })
-let coopChannelOn = false
+// §18.8: надпись «ловушка активируется» — только о ловушке рядом (до 15 м)
+coopUI.trapNear = (id) => propsView !== null && propsView.trapNear(id, camera.position.x, camera.position.y - EYE_HEIGHT, camera.position.z, 15)
 coopUI.onChangeModal = () => {
   if (coopUI.modal) {
     controls.resetKeys()
@@ -682,7 +735,7 @@ const sock = new GameSocket({
         // §16.6: backoff на сейфе — явное «ждать или идти ногами» (плейтест:
         // «надо показывать в ответе чтобы чувак запомнил что надо ждать»)
         {
-          const text = `BACKOFF ×${msg.mult} — ${msg.prog.toUpperCase()} ${msg.eta} С · ЖДИ ИЛИ JACK-ИН В ${msg.dev.toUpperCase()}`
+          const text = t('main.backoff', { mult: msg.mult, prog: msg.prog.toUpperCase(), eta: msg.eta, dev: msg.dev.toUpperCase() })
           if (hackview.active) hackview.onAlert(text)
           else hud.warn(text)
         }
@@ -691,18 +744,18 @@ const sock = new GameSocket({
         // §16.9 extract (итерация 7): события PHYSAFE — общий телеграф.
         switch (msg.stage) {
           case 'taken':
-            hud.warn(`СЕЙФ ВЗЯТ — КОМАНДА ${msg.team === 0 ? 'WHITEHAT' : 'BLACKHAT'}`)
+            hud.warn(t('main.safeTaken', { team: msg.team === 0 ? 'WHITEHAT' : 'BLACKHAT' }))
             hud.hideChannel()
             break
           case 'channel': {
             // плейтест «нужна анимация с процентами»: постоянный бар с %
             // (1 Гц от сервера, сглаживается CSS transition)
             const mine = msg.team === myTeam
-            hud.setChannel(mine, mine ? 'ВСКРЫВАЕМ СЕЙФ — СТОЙ НА МЕСТЕ' : 'ВРАГ ВСКРЫВАЕТ СЕЙФ!', msg.prog ?? 0)
+            hud.setChannel(mine, mine ? t('main.breachHold') : t('main.breachEnemy'), msg.prog ?? 0)
             break
           }
           case 'broken':
-            hud.warn('КАНАЛ ПРЕРВАН — ПРОГРЕСС ПОТЕРЯН')
+            hud.warn(t('main.channelBroken'))
             hud.hideChannel()
             break
           case 'win':
@@ -757,15 +810,19 @@ const sock = new GameSocket({
         if (codePad !== null && (msg.dev === codePad.kp || msg.dev === codePad.dev)) {
           if (msg.held === true) {
             // Кооп §18.9: шлюз B2 держит архивная копия — панель говорит, куда идти
-            codePad.status.textContent = 'ЗАМОК ДЕРЖИТ АРХИВНАЯ КОПИЯ — ГОВОРИТЕ С НЕЙ (ТЕРМИНАЛ-АРХИВ)'
+            codePad.status.textContent = t('pad.heldByArchive')
             codePad.status.className = 'codepad-status bad'
             break
           }
-          if (msg.match === -1) {
-            codePad.status.textContent = 'СЛИШКОМ ЧАСТО — ПОДОЖДИ 2 С'
+          if (msg.frozen !== undefined) {
+            // §18.6: панель заморожена после неверного кода — без подсказок
+            codePad.freeze(msg.frozen)
+            codePad.status.textContent = t('pad.frozenWait', { s: msg.frozen })
+          } else if (msg.match === -1) {
+            codePad.status.textContent = t('pad.tooOften')
             codePad.status.className = 'codepad-status bad'
           } else {
-            codePad.showResult(msg.ok, msg.match, msg.open)
+            codePad.showResult(msg.ok, msg.match, msg.mask, msg.open, msg.freeze)
           }
         }
         break
@@ -773,21 +830,31 @@ const sock = new GameSocket({
       case 'denied':
         // §16.7: отказ ввода кода (too_far и пр.) — в пад, а не в никуда.
         if (codePad !== null && msg.prog === 'enter') {
-          codePad.status.textContent = msg.reason === 'too_far' ? 'СЛИШКОМ ДАЛЕКО ОТ КЛАВИАТУРЫ' : `ОТКАЗ: ${msg.reason}`
+          // «отказ power» ничего не объяснял (ревью владельца 2026-12-19):
+          // шлюз обесточен — рубильник на 1-м этаже выключен
+          codePad.status.textContent =
+            msg.reason === 'too_far' ? t('pad.tooFar')
+            : msg.reason === 'power' ? t('pad.noPower')
+            : t('pad.denied', { reason: msg.reason })
           codePad.status.className = 'codepad-status bad'
           break
         }
         // §16.6: space у PHYSAFE вне радиуса взятия — «ПОДОЙДИ БЛИЖЕ» на HUD
         // (в мире, hackview молчит)
         if (msg.prog === 'physafe' && msg.reason === 'too_far') {
-          hud.warn('ПОДОЙДИ БЛИЖЕ К СЕЙФУ')
+          hud.warn(t('main.safeCloser'))
+          break
+        }
+        // §18.11: носитель кассеты не джек-ится — руки заняты
+        if (msg.reason === 'carry') {
+          hud.warn(t('main.handsFull'))
           break
         }
         // enemy_team (§12.5, ред. 2026-11-17) приходит ДО джек-ина — деки ещё
         // нет, hackview.onDenied молчит; предупреждение — на HUD.
         if (msg.reason === 'enemy_team') {
           const dev = msg.dev !== undefined ? ` (${msg.dev.toUpperCase()})` : ''
-          hud.warn(`УСТРОЙСТВО ЗАХВАЧЕНО ДРУГОЙ КОМАНДОЙ${dev}`)
+          hud.warn(t('main.devCaptured', { dev }))
         }
         hackview.onDenied(msg)
         break
@@ -803,11 +870,11 @@ const sock = new GameSocket({
         if (msg.relay === true) {
           const evText =
             msg.ev === 'install'
-              ? `УСТАНОВКА ${(msg.prog ?? '').toUpperCase()}`
+              ? t('main.install', { prog: (msg.prog ?? '').toUpperCase() })
               : msg.ev === 'owner'
-                ? 'СМЕНА ВЛАДЕЛЬЦА'
-                : 'ДЖЕК-ИН'
-          text = `WATCHER: ${dev} ← ${whoName} · ${evText}`
+                ? t('main.ownerChange')
+                : t('main.jackin')
+          text = t('main.watcher', { dev, who: whoName, ev: evText })
         } else if (msg.src === 'firewall') {
           text = `F ▸ ${dev} ← ${whoName}`
         } else if (msg.src === 'antivirus') {
@@ -815,8 +882,8 @@ const sock = new GameSocket({
         } else {
           // Хозяин watcher'а: хакерская строка с контекстом события.
           text = `W ▸ ${dev} ← ${whoName}`
-          if (msg.ev === 'install') text += ` ▸ УСТАНОВКА ${(msg.prog ?? '').toUpperCase()}`
-          else if (msg.ev === 'owner') text += ` ▸ ВЛАДЕЛЕЦ`
+          if (msg.ev === 'install') text += t('main.installSuffix', { prog: (msg.prog ?? '').toUpperCase() })
+          else if (msg.ev === 'owner') text += t('main.ownerSuffix')
         }
         if (hackview.active) hackview.onAlert(text)
         else hud.alert(text)
@@ -1085,8 +1152,8 @@ function syncCamOverlay(): void {
     const hint = document.createElement('div')
     hint.className = 'camhud-hint'
     hint.textContent = IS_TOUCH
-      ? 'ПИНЧ — ЗУМ · КРУГ — ПОВОРОТ · СТИК — ВЫЙТИ' // §15.36
-      : 'МЫШЬ — ПОВОРОТ · ←→ — КАМЕРА · ESC — ВЫЙТИ'
+      ? t('cam.hintTouch') // §15.36
+      : t('cam.hintDesktop')
     const x = document.createElement('button')
     x.className = 'camhud-x'
     x.textContent = '×'
@@ -1117,8 +1184,8 @@ function syncCamOverlay(): void {
   }
   // textContent каждый кадр = грязный layout; пишем только по факту смены
   const want = camView.active
-    ? `КАМЕРА ${(camView.currentId ?? '').toUpperCase()}`
-    : 'НЕТ КАМЕР СОЮЗНИКОВ'
+    ? t('cam.label', { id: (camView.currentId ?? '').toUpperCase() })
+    : t('cam.none')
   if (camHud.label.textContent !== want) camHud.label.textContent = want
   camHud.box.classList.toggle('hint', !camView.active)
 }
@@ -1152,7 +1219,7 @@ hud.reapplySens() // конструктор Hud отработал до этой
 hud.onJoin = (name, cls, team) => {
   myCls = cls
   controls.invertY = hud.invertYOn // settings checkbox on the join screen
-  sock.join(name, cls, team, uiMode) // mode выбирает комнату на сервере (§18.1)
+  sock.join(name, cls, team, gameMode()) // mode выбирает комнату на сервере (§18.1)
   // The deploy click is a user gesture: grab the mouse right away, no extra
   // "click to lock" step.
   controls.requestLock()
@@ -1292,21 +1359,35 @@ document.addEventListener(
 
 // Map geometry comes only from the server (GDD invariant: карта — данные).
 hud.showJoin()
-hud.setMapStatus('ЗАГРУЗКА КАРТЫ…')
+hud.setMapStatus(t('hud.mapLoading'))
 // Мир под выбранный на join-экране режим (ГДД §18.1): смена режима —
 // dispose старого мира/пропсов и сборка карты другого режима; join уходит
-// с mode — сервер маршрутизирует в нужную комнату по первому кадру.
-let uiMode: GameMode = GAME_MODE
+// с mode, сокет открыт под ту же комнату (§9.2).
 let worldBuilding = false
+let worldQueued: GameMode | null = null // режим, выбранный пока собирался другой
+let builtMode: GameMode | null = null // режим собранного мира
 
 async function buildWorldFor(mode: GameMode): Promise<void> {
-  if (worldBuilding || playing) return
-  worldBuilding = true
   if (playing) return // (страховка: селектор в паузе заблокирован)
-  hud.setMapStatus('ЗАГРУЗКА КАРТЫ…')
+  if (worldBuilding) {
+    // клик по режиму во время сборки не теряем: новейший выбор соберётся следом
+    worldQueued = mode
+    return
+  }
+  worldBuilding = true
+  // ДЕПЛОЙ недоступен, пока карта ВЫБРАННОГО режима не собрана: иначе join
+  // уходит в одну комнату, а на экране — карта другой
+  hud.setMapStatus(t('hud.mapLoading'))
   if (world !== null) world.dispose()
   if (propsView !== null) propsView.dispose()
-  const map = await fetchMap(mode, (attempt: number) => hud.setMapStatus(`КАРТА НЕДОСТУПНА (ПОПЫТКА ${attempt})…`))
+  builtMode = null // мира на экране нет, пока не соберётся новый
+  const map = await fetchMap(mode, (attempt: number) => hud.setMapStatus(t('main.mapUnavailable', { attempt })))
+  if (playing || mode !== gameMode()) {
+    // играем уже (страховка) или выбор успел измениться — эта сборка не нужна
+    worldBuilding = false
+    drainWorldQueue()
+    return
+  }
   world = MapWorld.build(scene, map)
   propsView = PropsView.build(scene, map) // M2: терминалы/радио/switch/двери/кабели
   // §16.7: space у клавиатуры замка = пад кода (перехват ДО отправки на
@@ -1320,8 +1401,12 @@ async function buildWorldFor(mode: GameMode): Promise<void> {
     const pv = propsView
     const feetY = camera.position.y - EYE_HEIGHT
     const kp = pv.nearestKeypad(camera.position.x, camera.position.z, feetY)
-    if (kp !== null && kp.dist <= 2) {
-      openCodePad(kp.door, kp.id)
+    // Кооп §18.6: записка у клавиатуры (note-entry-s в 0,8 м от pad-entry-s) —
+    // открывается то, что ближе; записку читает сервер (interact), поэтому
+    // здесь не перехватываем
+    const note = gameMode() === 'coop' ? pv.nearestNote(camera.position.x, camera.position.z, feetY) : null
+    if (kp !== null && kp.dist <= 2 && (note === null || note.dist >= kp.dist)) {
+      openCodePad(kp.door, kp.id, kp.len)
       return true
     }
     // §16.6: пад — по ПРИЦЕЛУ, как серверный выбор цели (луч из глаз).
@@ -1344,17 +1429,30 @@ async function buildWorldFor(mode: GameMode): Promise<void> {
       bridges.set(r.to, { id: r.id, yIn: Number(r.pos[1]) })
     }
   }
-  hackview.setCoopMap(bridges, world.floors ?? null)
+  hackview.setCoopMap(bridges, world.floors?.map((f) => ({ y: f.y, name: `${f.label} ${f.name}` })) ?? null)
   minimap = new Minimap(document.getElementById('minimap') as HTMLCanvasElement, world)
   hud.setModeUi(mode)
   hud.setMapStatus(null)
   if (!playing) hud.hideLoading() // мир собран — гасим экран загрузки
   worldBuilding = false
+  builtMode = mode
+  drainWorldQueue()
 }
-void buildWorldFor(uiMode)
+
+function drainWorldQueue(): void {
+  const next = worldQueued
+  worldQueued = null
+  if (next === null || next === builtMode) return
+  void buildWorldFor(next)
+}
+void buildWorldFor(gameMode())
 hud.onModePick = (mode) => {
-  if (playing || mode === uiMode) return
-  uiMode = mode
+  if (playing || mode === gameMode()) return
+  // сокет — под комнату выбранного режима (§9.2): по «первому кадру» сервер
+  // видел ping и сажал в арену (баг-репорт владельца 19.12)
+  sock.setMode(mode)
+  // выбранный режим живёт в ссылке: F5 и приглашение приводят в ту же комнату
+  history.replaceState(null, '', modeUrl(mode, location.href))
   void buildWorldFor(mode)
 }
 
@@ -1461,7 +1559,7 @@ engine.runRenderLoop(() => {
       const carrying = latestMeta.get(myId ?? -1)?.safe === true
       if (carrying) {
         const b = world?.baseOf(myTeam)
-        if (b !== undefined && b !== null) targets.push({ id: 'БАЗА', kind: 'base', x: b.x, y: camera.position.y, z: b.z })
+        if (b !== undefined && b !== null) targets.push({ id: 'BASE', kind: 'base', x: b.x, y: camera.position.y, z: b.z })
       }
       const fwd = camera.getDirection(Vector3.Forward())
       const right = camera.getDirection(Vector3.Right())
@@ -1475,7 +1573,7 @@ engine.runRenderLoop(() => {
       for (const t of targets) {
         // Кооп (§18.2, ревью «мешанина из стрелок»): устройства других
         // этажей — шум (EMP10 с улицы); цели — только текущего этажа
-        if (GAME_MODE === 'coop' && latestCoop !== null && Math.abs(t.y - camera.position.y) > 5.5) continue
+        if (gameMode() === 'coop' && latestCoop !== null && Math.abs(t.y - camera.position.y) > 5.5) continue
         const dx = t.x - camera.position.x
         const dy = t.y - camera.position.y
         const dz = t.z - camera.position.z
@@ -1489,7 +1587,7 @@ engine.runRenderLoop(() => {
       cand.sort((a, b) => a.d2 - b.d2)
       const shown: typeof cand = []
       for (const c of cand) {
-        const always = c.t.kind === 'physafe' || c.t.id === 'БАЗА'
+        const always = c.t.kind === 'physafe' || c.t.id === 'BASE'
         if (shown.length < 6 || always) shown.push(c)
       }
       for (const c of shown.slice(0, 8)) {
@@ -1500,13 +1598,13 @@ engine.runRenderLoop(() => {
         if (len < 1e-6) continue
         const dirX = nx / len
         const dirY = ny / len
-        const t = Math.min((W / 2 - margin) / Math.max(Math.abs(dirX), 1e-6), (H / 2 - margin) / Math.max(Math.abs(dirY), 1e-6))
+        const lim = Math.min((W / 2 - margin) / Math.max(Math.abs(dirX), 1e-6), (H / 2 - margin) / Math.max(Math.abs(dirY), 1e-6))
         const deg = (Math.atan2(dirX, -dirY) * 180) / Math.PI
         items.push({
-          label: c.t.kind === 'safe' ? 'NETSAFE' : c.t.id.toUpperCase(),
+          label: c.t.kind === 'safe' ? 'NETSAFE' : c.t.id === 'BASE' ? t('nav.base') : c.t.id.toUpperCase(),
           color: NAV_COLOR[c.t.kind] ?? '#cfeeff',
-          left: W / 2 + dirX * t,
-          top: H / 2 + dirY * t,
+          left: W / 2 + dirX * lim,
+          top: H / 2 + dirY * lim,
           deg,
         })
       }
@@ -1521,15 +1619,22 @@ engine.runRenderLoop(() => {
   {
     let goal: { x: number; y: number; z: number; label: string } | null = null
     const coop = latestCoop
-    if (GAME_MODE === 'coop' && playing && alive && !hackview.active && !camView.active && coop !== null && world?.floors) {
+    if (gameMode() === 'coop' && playing && alive && !hackview.active && !camView.active && coop !== null && world?.floors) {
+      // (§18.12): код следующего шлюза не известен — к записке (на 0-м —
+      // наверх, на 1-й); известен или шлюз открыт — к выходу с этажа.
       const fl = world.floors.find((x) => x.n === coop.floor)
-      if (!coop.exit && coop.floor === 1) {
-        const a = propsView?.navTargets().find((t) => t.kind === 'archive')
-        if (a !== undefined) goal = { x: a.x, y: a.y, z: a.z, label: 'КОПИЯ №7 — ДИАЛОГ' }
-      } else if (!coop.exit && fl?.goal !== undefined) {
-        goal = { x: fl.goal[0], y: fl.goal[1], z: fl.goal[2], label: 'ШЛЮЗ — ВСКРЫТЬ' }
-      } else if (fl?.down !== undefined) {
-        goal = { x: fl.down[0], y: fl.down[1], z: fl.down[2], label: 'СПУСК ВНИЗ' }
+      if (!coop.keyKnown && !coop.exit && fl?.key !== undefined) {
+        goal = { x: fl.key[0], y: fl.key[1], z: fl.key[2], label: fl.n === 0 ? t('goal.floor1Code') : t('goal.codeHere') }
+      } else if (fl?.goal !== undefined) {
+        // на 0-м этаже спуска нет: точка — лестница A (наверх на 1-й, вниз
+        // через шлюз, когда код известен); «СПУСК ВНИЗ» на пустом полу
+        // сбивал (ревью владельца 2026-12-19)
+        goal = {
+          x: fl.goal[0], y: fl.goal[1], z: fl.goal[2],
+          label: fl.n <= -8 ? t('goal.core')
+            : fl.n === 0 ? (coop.keyKnown ? t('goal.gate1Stairs') : t('goal.stairsUp'))
+            : t('goal.descend'),
+        }
       }
     }
     coopUI.setGoal(null)
@@ -1538,7 +1643,7 @@ engine.runRenderLoop(() => {
       const dy = goal.y - camera.position.y
       const dz = goal.z - camera.position.z
       const dist = Math.hypot(dx, dy, dz)
-      const text = `${goal.label} · ${Math.round(dist)} М`
+      const text = t('main.goalDist', { label: goal.label, d: Math.round(dist) })
       const fwd = camera.getDirection(Vector3.Forward())
       const right = camera.getDirection(Vector3.Right())
       const up = camera.getDirection(Vector3.Up())
@@ -1596,20 +1701,21 @@ engine.runRenderLoop(() => {
     }
     prevInteractUi = it
     const kpHint = kp !== null && kp.dist <= 2 ? kp : null
+    const act = IS_TOUCH ? t('hint.action') : 'SPACE'
     if (kpHint !== null) {
-      hint = `${IS_TOUCH ? 'ДЕЙСТВИЕ' : 'SPACE'} — КЛАВИАТУРА // ЗАМОК ${kpHint.door.toUpperCase()}`
+      hint = t('hint.keypadLock', { act, door: kpHint.door.toUpperCase() })
     } else if (near !== null) {
       const label = near.label
       if (myCls !== 'hacker') {
         // «Только хакер» — вплотную (2 м), издалека подсказка не нужна
         // (плейтест M2-2), чтобы не засорять HUD чужим классом.
-        if (near.dist <= 2) hint = `ДЖЕК-ИН // ${label} — ТОЛЬКО ХАКЕР`
+        if (near.dist <= 2) hint = t('hint.jackinHackerOnly', { label })
       } else if (near.dist <= near.range) {
-        hint = near.label.startsWith('ЗАМОК ')
-          ? `${IS_TOUCH ? 'ДЕЙСТВИЕ' : 'SPACE'} — КЛАВИАТУРА // ${label}`
-          : `${IS_TOUCH ? 'ДЕЙСТВИЕ' : 'SPACE'} — ДЖЕК-ИН // ${label}`
+        hint = propsView.isCodeDoor(near.id)
+          ? t('hint.keypad', { act, label })
+          : t('hint.jackin', { act, label })
       } else {
-        hint = `${label} — ${Math.round(near.dist)} м (РАДИУС ${Math.round(near.range)} М)`
+        hint = t('hint.radius', { label, d: Math.round(near.dist), r: Math.round(near.range) })
       }
     }
   }
@@ -1622,7 +1728,7 @@ engine.runRenderLoop(() => {
   let channelProgress = -1
   if (jackChannel !== null) {
     if (performance.now() - jackChannel.at < 1500) {
-      hint = `УСТАНОВКА КАНАЛА // ${jackChannel.dev.toUpperCase()} — ${Math.max(0, jackChannel.s).toFixed(1)} С`
+      hint = t('hint.channel', { dev: jackChannel.dev.toUpperCase(), s: Math.max(0, jackChannel.s).toFixed(1) })
       channelProgress = 1 - Math.max(0, jackChannel.s) / 6 // §12.1: канал 6 с
     } else {
       jackChannel = null
@@ -1631,12 +1737,16 @@ engine.runRenderLoop(() => {
   hud.jackinHint(hint, channelProgress, hintError)
   // §16.5: таймер «до смены кода» в паде — из последнего keyLeft снапшота,
   // локально вычитаем прошедшее, чтобы он шёл секундами без 30 Гц пересылки.
-  if (codePad !== null && keyLeftMs >= 0 && lastSnapAt > 0) {
+  if (codePad !== null && performance.now() < codePad.frozenUntil) {
+    // §18.6: заморозка панели — отсчёт в шапке пада
+    codePad.timer.textContent = t('pad.frozenTimer', { s: Math.ceil((codePad.frozenUntil - performance.now()) / 1000) })
+    codePad.timer.classList.add('soon')
+  } else if (codePad !== null && keyLeftMs >= 0 && lastSnapAt > 0) {
     const msAge = performance.now() - lastSnapAt
     const left = Math.max(0, keyLeftMs - msAge)
     const mm = Math.floor(left / 60000)
     const ss = Math.floor((left % 60000) / 1000)
-    codePad.timer.textContent = `ДО СМЕНЫ КОДА ${mm}:${String(ss).padStart(2, '0')}`
+    codePad.timer.textContent = t('pad.codeRotates', { time: `${mm}:${String(ss).padStart(2, '0')}` })
     codePad.timer.classList.toggle('soon', left < 20000)
   }
 
@@ -1675,9 +1785,11 @@ engine.runRenderLoop(() => {
     !coopUI.modal && // кооп: модальный оверлей — автоогонь выключен
     !camView.active && // §13.7: из камеры не стреляем — тело стреляет из своего места
     (controls.locked || touch?.aiming === true) && // touch-гейт вместо pointer lock (§15.1)
-    world !== null &&
-    (myCls !== 'sniper' || scope.armed)
+    world !== null
   ) {
+    // «Снайпер стреляет только в зуме» (§3.3) — про бой: по реле зума нет
+    // (он включается при виде врага), и снайпер не мог расстрелять реле вовсе
+    const canShoot = myCls !== 'sniper' || scope.armed
     const enemies: TargetBox[] = []
     for (const p of states.values()) {
       if (p.id === myId || !p.meta.alive || p.meta.team === myTeam) continue
@@ -1689,21 +1801,21 @@ engine.runRenderLoop(() => {
     const dir = camera.getDirection(Vector3.Forward())
     // Закрытые двери — блокаторы автоогня: не цеплять врагов за ними.
     const doorBlockers = propsView?.closedDoorBoxes().map((b) => ({ min: b.min, max: b.max })) ?? []
-    fired = autofire.update(nowSec, myCls, camera.position, dir, enemies, world, doorBlockers)
+    if (canShoot) fired = autofire.update(nowSec, myCls, camera.position, dir, enemies, world, doorBlockers)
     if (fired) sock.sendFire(controls.yaw, controls.pitch)
     // Кооп §18.5 (ревью владельца «навожусь и нихрена не расстреливается»):
     // автоогонь ловит только игроков — по реле бьём прицелом: прицел на
     // ящике и LOS до него чист → fire с темпом оружия класса.
     if (
       !fired &&
-      GAME_MODE === 'coop' &&
+      gameMode() === 'coop' &&
       propsView !== null &&
       world !== null
     ) {
       const relT = relayRayT(camera.position.x, camera.position.y, camera.position.z, dir.x, dir.y, dir.z, propsView.relayBoxes(), 30)
       if (relT !== null) {
         const wallT = world.rayHit(camera.position.x, camera.position.y, camera.position.z, dir.x, dir.y, dir.z, relT + 0.05)
-        if (wallT === null) {
+        if (relayExposed(relT, wallT)) {
           const iv = CLASS_BY_KEY[myCls].fireInterval
           if (nowSec * 1000 - lastRelayFireAt >= iv) {
             lastRelayFireAt = nowSec * 1000
