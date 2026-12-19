@@ -20,11 +20,16 @@ type InstallPromptEvent = Event & {
 }
 
 /** Печать протокола extract-победы (ревизия 2, плейтест «проще — печать
- *  протокола»): строки телетайпом, слева, без перспектив. Лор прежний. */
+ *  протокола»): строки телетайпом, слева, без перспектив. Лор прежний.
+ *  Ревизия 3 (плейтест 2026-11-26 «в титрах ОЧЕНЬ КРИВО текст без переносов
+ *  и отступов после знаков препинания»): строки рендерятся block'ами (§ CSS),
+ *  поэтому в источнике одна строка = одна строка экрана; разделитель вместо
+ *  «====» — пустая строка с классом cl-hr (CSS-линия во всю ширину листа,
+ *  символьная полоска не попадала в ширину и лезла в заголовок). */
 const CRAWL_LINES: readonly { text: string; cls?: string }[] = [
   { text: t('crawl.1'), cls: 'cl-head' },
   { text: t('crawl.2'), cls: 'cl-head' },
-  { text: '========================================', cls: 'cl-dim' },
+  { text: '', cls: 'cl-hr' },
   { text: t('crawl.4'), cls: 'cl-title' },
   { text: t('crawl.5') },
   { text: '' },
@@ -1298,8 +1303,10 @@ export class Hud {
     const el = this.el.hudCode
     if (el === null) return
     const parts: string[] = []
-    if (door !== null) parts.push(t('hud.codeDoor', { code: door }))
-    if (safe !== null) parts.push(t('hud.codeSafe', { code: safe }))
+    // пустая строка — «код устарел» (codes door="" после ротации §16.5):
+    // не «КОД D3: », а пропуск, плашка гаснет если и safe пуст (§15.43)
+    if (door) parts.push(t('hud.codeDoor', { code: door }))
+    if (safe) parts.push(t('hud.codeSafe', { code: safe }))
     if (parts.length === 0) {
       el.classList.add('hidden')
       return
@@ -1532,11 +1539,13 @@ export class Hud {
       if (i >= CRAWL_LINES.length) return
       const l = CRAWL_LINES[i++]
       const row = document.createElement('span')
-      if (l.cls !== undefined) row.className = l.cls
-      row.textContent = l.text === '' ? ' ' : l.text
-      this.el.crawlText.insertBefore(row, cursor)
+      // cl-row: каждая запись источника — отдельная строка экрана (плейтест
+      // 2026-11-26: inline-склеивание давало «001КОНТЕЙНЕР» и «строк,каждая»)
+      row.className = 'cl-row' + (l.cls !== undefined ? ' ' + l.cls : '')
+      row.textContent = l.text === '' && l.cls === undefined ? ' ' : l.text
       cursor.remove()
-      this.el.crawlText.append(cursor) // курсор всегда за последней строкой
+      row.append(cursor) // курсор ВНУТРИ ряда: ряды block — иначе уехал бы на строку ниже
+      this.el.crawlText.append(row)
     }
     step() // первая строка — сразу, экран не пустой
     window.clearInterval(this.crawlTimer)
