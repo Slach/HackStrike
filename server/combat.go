@@ -55,6 +55,7 @@ func (w *world) handleFire(pl *player, msg message) {
 		return // быстрее темпа оружия
 	}
 	pl.lastShot = now
+	pl.protectUntil = time.Time{} // выстрелил — защита после респауна снята
 	w.fire(pl, num(msg, "yaw"), num(msg, "pitch"))
 }
 
@@ -180,8 +181,11 @@ func classStatsOf(cls string) classStats {
 // dmg передаёт вызывающий (классовое оружие).
 // Возвращает true, если жертва умерла.
 func (w *world) damage(shooter, victim *player, dmg int) bool {
-	if !victim.alive {
-		return false
+	if !victim.alive || (victim.bot != nil && victim.bot.aiDefender) {
+		return false // ИИ-защитник — без тела (§18.10)
+	}
+	if victim.protected(w.now()) {
+		return false // защита после респауна (§18.11, casual)
 	}
 	// §16.6: урон по вскрывающему прерывает канал «вскрываем»
 	if w.physafe.chKind != "" && w.physafe.chBy == victim.id {
@@ -203,6 +207,9 @@ func (w *world) damage(shooter, victim *player, dmg int) bool {
 	victim.respawnAt = w.now().Add(w.respawnDelayFor())
 	if victim.carry {
 		w.dropSafe() // §16.6: смерть носителя — сейф падает на месте
+		if w.coop {
+			w.coopDropTape(victim) // §18.11: кассета падает на месте
+		}
 	}
 	w.jackout(victim)  // смерть хакера = авто-джек-аут (§12.1)
 	victim.items = nil // §16.1: MEM деки умирает с хакером
@@ -233,8 +240,8 @@ func (w *world) damage(shooter, victim *player, dmg int) bool {
 // фармится), иначе счёт чист. shot-сообщения нет.
 // Возвращает true, если жертва умерла.
 func (w *world) envDamage(victim *player, dmg int, owner uint64) bool {
-	if !victim.alive {
-		return false
+	if !victim.alive || victim.protected(w.now()) {
+		return false // защита после респауна (§18.11, casual)
 	}
 	// §16.6: лава/газ по вскрывающему прерывает канал (гейт лавы у сейфа)
 	if w.physafe.chKind != "" && w.physafe.chBy == victim.id {
@@ -262,6 +269,9 @@ func (w *world) envDamage(victim *player, dmg int, owner uint64) bool {
 	victim.respawnAt = w.now().Add(w.respawnDelayFor())
 	if victim.carry {
 		w.dropSafe() // §16.6: смерть носителя в лаве — сейф падает на месте
+		if w.coop {
+			w.coopDropTape(victim) // §18.11: кассета падает на месте
+		}
 	}
 	w.jackout(victim)
 	victim.items = nil // §16.1: MEM деки умирает с хакером

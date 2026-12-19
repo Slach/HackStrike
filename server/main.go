@@ -19,7 +19,13 @@ import (
 func main() {
 	addr := flag.String("addr", ":8080", "listen address")
 	healthcheck := flag.Bool("healthcheck", false, "probe /healthz on the given address and exit")
+	// -speed N — ускоренное время для e2e/локальных прогонов (см. simSpeed в
+	// room.go); на стенде не выставляется — там реальные 30 Гц.
+	speed := flag.Int("speed", 1, "simulation speed multiplier (tests only)")
 	flag.Parse()
+	if *speed >= 1 {
+		simSpeed = *speed
+	}
 
 	if *healthcheck {
 		os.Exit(runHealthcheck(*addr))
@@ -31,14 +37,21 @@ func main() {
 	}
 
 	// Две комнаты-горутины (ГДД §18): арена и кооп «СПУСК» — у каждой своя
-	// карта и мир; клиент выбирает комнату запросом ?mode=coop.
-	coopMap, coopGrids := mustBuildCoopMap()
-	arena, coop := newRoom(m), newCoopRoom(coopMap, coopGrids)
+	// карта-файл (h2dm1.json / firebird_ai.json) и мир; клиент выбирает
+	// комнату в join-кадре.
+	coopMap, err := parseGameMap(firebirdAIJSON)
+	if err != nil {
+		log.Fatalf("map: embedded firebird_ai.json is broken: %v", err)
+	}
+	arena, coop := newRoom(m), newCoopRoom(coopMap)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go arena.run(ctx)
 	go coop.run(ctx)
 
+	if simSpeed > 1 {
+		log.Printf("main: TEST SPEED x%d — ticks %.0f/s, world clock is tick-based", simSpeed, float64(tickRate*simSpeed))
+	}
 	log.Printf("HackStrike server listening on %s (tick %d Hz, map %s: %d colliders; coop map %s: %d colliders)",
 		*addr, tickRate, m.Name, len(m.Colliders), coopMap.Name, len(coopMap.Colliders))
 	log.Fatal(http.ListenAndServe(*addr, newHTTPMux(arena, coop)))
@@ -55,7 +68,7 @@ func newHTTPMux(arena, coop *room) *http.ServeMux {
 	mux.HandleFunc("/api/map", func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if req.URL.Query().Get("mode") == "coop" {
-			_, _ = w.Write(coopMapJSON())
+			_, _ = w.Write(firebirdAIJSON)
 			return
 		}
 		_, _ = w.Write(h2dm1JSON)

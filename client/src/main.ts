@@ -169,25 +169,56 @@ function openCodePad(dev: string, kp: string, len = 4): void {
   status.textContent = t('pad.hint')
   const grid = document.createElement('div')
   grid.className = 'codepad-grid'
-  let digits = ''
-  // последняя неуспешная попытка + маска: остаётся на дисплее с подсветкой,
-  // пока игрок не начал вводить следующую (прогресс видно, не «2/4» в тексте)
-  let lastTry: { code: string; mask: boolean[] } | null = null
+  // разряды — по местам (просьба владельца 2026-12-19 «сбрасывай только
+  // неправильные»): после неверного кода угаданные цифры остаются на своих
+  // позициях и заблокированы, остальные стираются — новый ввод заполняет
+  // только свободные разряды
+  let slots: string[] = Array.from({ length: len }, () => '')
+  let locked: boolean[] = Array.from({ length: len }, () => false)
   let triedCode = '' // что ушло на сервер последним submit'ом
   let frozenUntil = 0 // performance.now(), до которого панель заморожена (§18.6)
+  let countTimer = 0 // отсчёт разморозки в строке статуса
+  let countBase = '' // текст перед отсчётом («НЕВЕРНО — 2/4…»)
+  const filled = (): number => slots.filter((d) => d !== '').length
   const draw = (): void => {
-    const shown = digits !== '' ? digits : (lastTry?.code ?? '')
-    const mask = digits !== '' ? null : (lastTry?.mask ?? null)
     for (let i = 0; i < len; i++) {
       const c = cells[i]
-      c.textContent = shown[i] ?? '·'
+      c.textContent = slots[i] === '' ? '·' : slots[i]
       // класс пересоздаём каждый draw — анимация «встала на место»
       // переигрывается на каждой новой попытке
-      c.className = 'codepad-cell' + (mask !== null && mask[i] ? ' placed' : '')
+      c.className = 'codepad-cell' + (locked[i] ? ' placed' : '')
     }
+  }
+  const stopCount = (): void => {
+    window.clearInterval(countTimer)
+    countTimer = 0
+  }
+  // видимый отсчёт до разморозки: «НЕВЕРНО — 2/4 · ПАНЕЛЬ ЗАМОРОЖЕНА · 3 С»,
+  // каждую секунду число уменьшается, по нулю — «ПАНЕЛЬ ГОТОВА»
+  const startCountdown = (sec: number): void => {
+    frozenUntil = performance.now() + sec * 1000
+    stopCount()
+    const tick = (): void => {
+      if (codePad === null || codePad.dev !== dev) {
+        stopCount()
+        return
+      }
+      const left = Math.ceil((frozenUntil - performance.now()) / 1000)
+      status.className = 'codepad-status bad'
+      if (left <= 0) {
+        stopCount()
+        status.textContent = t('pad.ready')
+        status.className = 'codepad-status'
+        return
+      }
+      status.textContent = (countBase === '' ? '' : countBase + ' · ') + t('pad.frozenTimer', { s: left })
+    }
+    tick()
+    countTimer = window.setInterval(tick, 250)
   }
   const close = (): void => {
     window.removeEventListener('keydown', onKey, true)
+    stopCount()
     wrap.remove()
     codePad = null
     codePadClose = null
@@ -198,14 +229,14 @@ function openCodePad(dev: string, kp: string, len = 4): void {
   // отпускаем lock на время пада, чтобы Esc/×/клики работали честно
   document.exitPointerLock?.()
   const submit = (): void => {
-    if (digits.length !== len) {
+    if (filled() < len) {
       status.textContent = len === 4 ? t('pad.needDigits4') : t('pad.needDigitsN', { n: len })
       status.className = 'codepad-status bad'
       return
     }
-    sock.send({ t: 'enter', dev: kp, code: digits } as never)
-    triedCode = digits
-    digits = ''
+    sock.send({ t: 'enter', dev: kp, code: slots.join('') } as never)
+    triedCode = slots.join('')
+    slots = slots.map((d, i) => (locked[i] ? d : ''))
     draw()
     status.textContent = t('pad.checking')
     status.className = 'codepad-status'
@@ -226,16 +257,22 @@ function openCodePad(dev: string, kp: string, len = 4): void {
       return
     }
     if (k === 'C') {
-      digits = ''
-      lastTry = null // новый ввод — прошлая подсветка угаданных не нужна
+      slots = Array.from({ length: len }, () => '')
+      locked = Array.from({ length: len }, () => false)
+      stopCount()
+      frozenUntil = 0
       draw()
       status.textContent = t('pad.clear')
       status.className = 'codepad-status'
       return
     }
     if (k === '⌫') {
-      digits = digits.slice(0, -1)
-      lastTry = null
+      for (let i = len - 1; i >= 0; i--) {
+        if (slots[i] !== '' && !locked[i]) {
+          slots[i] = ''
+          break
+        }
+      }
       draw()
       return
     }
@@ -244,10 +281,10 @@ function openCodePad(dev: string, kp: string, len = 4): void {
       return
     }
     if (performance.now() < frozenUntil) return // панель заморожена (§18.6)
-    if (digits.length >= len) return
-    digits += k
+    if (filled() >= len) return
+    slots[slots.findIndex((d, i) => d === '' && !locked[i])] = k
     draw()
-    if (digits.length === len) submit() // как у настоящего замка: последняя цифра = ввод
+    if (filled() === len) submit() // как у настоящего замка: последняя цифра = ввод
   }
   const onKey = (e: KeyboardEvent): void => {
     if (codePad === null) return
@@ -261,7 +298,6 @@ function openCodePad(dev: string, kp: string, len = 4): void {
     if (k === null) return
     e.preventDefault()
     e.stopPropagation() // цифры не уходят в хоткеи деки/игру
-    if (digits.length === len + 1) digits = digits.slice(0, len) // защита от гонки submit
     press(k)
   }
   const keyLabel = (k: string): string => (k === 'OK' ? t('pad.open') : k)
@@ -297,8 +333,11 @@ function openCodePad(dev: string, kp: string, len = 4): void {
     timer,
     frozenUntil: 0,
     freeze: (sec) => {
-      frozenUntil = performance.now() + sec * 1000
-      status.className = 'codepad-status bad'
+      // ввод по замороженной панели: продолжаем показывать отсчёт
+      if (countTimer === 0) {
+        countBase = ''
+        startCountdown(sec)
+      }
     },
     showResult: (ok, match, mask, open, freezeSec) => {
       if (ok) {
@@ -313,21 +352,25 @@ function openCodePad(dev: string, kp: string, len = 4): void {
           status.textContent = open === false ? t('pad.correctLocked') : t('pad.opened')
         }
         status.className = 'codepad-status ok'
+        stopCount()
         window.setTimeout(() => {
           if (codePad !== null && codePad.dev === dev) close()
         }, 900)
       } else {
-        status.textContent =
-          t('pad.wrong', { m: match ?? 0, n: len }) +
-          (freezeSec !== undefined && freezeSec > 0 ? t('pad.frozen', { s: freezeSec }) : '')
-        status.className = 'codepad-status bad'
-        // маска разрядов (rev 2026-11-30): подсветить угаданные позиции
-        // прямо на дисплее, рядом оставить текст «N/4» (старые серверы без
-        // маски просто рисуют попытку без подсветки)
-        lastTry = { code: triedCode, mask: mask ?? Array.from<boolean>({ length: len }).fill(false) }
-        if (freezeSec !== undefined && freezeSec > 0) frozenUntil = performance.now() + freezeSec * 1000
-        digits = ''
+        // угаданные разряды (маска от сервера, rev 2026-11-30) остаются на
+        // местах, неверные стираются; старый сервер без маски — всё стёрто
+        const m = mask ?? Array.from<boolean>({ length: len }).fill(false)
+        locked = m.slice()
+        slots = Array.from({ length: len }, (_, i) => (m[i] ? (triedCode[i] ?? '') : ''))
         draw()
+        if (freezeSec !== undefined && freezeSec > 0) {
+          countBase = t('pad.wrong', { m: match ?? 0, n: len })
+          startCountdown(freezeSec)
+        } else {
+          stopCount()
+          status.textContent = t('pad.wrong', { m: match ?? 0, n: len })
+          status.className = 'codepad-status bad'
+        }
       }
     },
   }
@@ -837,6 +880,9 @@ const sock = new GameSocket({
             : msg.reason === 'power' ? t('pad.noPower')
             : t('pad.denied', { reason: msg.reason })
           codePad.status.className = 'codepad-status bad'
+          // «отказ power» игрок не замечал в паде (ревью владельца
+          // 2026-12-19: «непонятно, почему не могу пароль ввести») — крупно
+          if (msg.reason === 'power') hud.warn(t('pad.noPower'))
           break
         }
         // §16.6: space у PHYSAFE вне радиуса взятия — «ПОДОЙДИ БЛИЖЕ» на HUD
@@ -1252,6 +1298,10 @@ const tryRelock = (e: Event) => {
   // перекламки указателя (иначе любой keydown в меню возвращает mlook).
   if (menuOpen) return
   if (coopUI.modal) return // кооп: интро/диалог/пятнашки — курсор свободен
+  // пад кода идёт без захвата (openCodePad его отпускает): под захваченной
+  // мышью Esc уходит браузеру, и клавиатуру не закрыть (баг-репорт владельца
+  // 2026-12-19)
+  if (codePad !== null) return
   if (isUiTarget(e)) return
   // В hacker view курсор нужен для кликов по WM — не захватываем его обратно.
   if (playing && !hackview.active && !controls.locked) controls.requestLock()
@@ -1620,11 +1670,21 @@ engine.runRenderLoop(() => {
     let goal: { x: number; y: number; z: number; label: string } | null = null
     const coop = latestCoop
     if (gameMode() === 'coop' && playing && alive && !hackview.active && !camView.active && coop !== null && world?.floors) {
-      // (§18.12): код следующего шлюза не известен — к записке (на 0-м —
-      // наверх, на 1-й); известен или шлюз открыт — к выходу с этажа.
+      // (§18.6, ревизия 2026-12-19): код следующего шлюза не известен — к
+      // механизму этажа: носитель пропуска (в волне; живой — ведём на него),
+      // реле шлюза (расстрелять), рубильник шлюза (включить). На 0-м этаже
+      // спуска нет — наверх, на 1-й. Известен или шлюз открыт — к выходу.
       const fl = world.floors.find((x) => x.n === coop.floor)
-      if (!coop.keyKnown && !coop.exit && fl?.key !== undefined) {
-        goal = { x: fl.key[0], y: fl.key[1], z: fl.key[2], label: fl.n === 0 ? t('goal.floor1Code') : t('goal.codeHere') }
+      if (!coop.keyKnown && !coop.exit && fl?.key !== undefined && fl.n !== 0) {
+        const carrier = [...states.values()].find((p) => p.meta.pass === true && p.meta.alive && Math.abs(p.y - fl.y) < 3)
+        if (coop.gate === 'pass' && carrier !== undefined) {
+          goal = { x: carrier.x, y: carrier.y + 1.6, z: carrier.z, label: t('goal.carrier') }
+        } else {
+          goal = {
+            x: fl.key[0], y: fl.key[1], z: fl.key[2],
+            label: coop.gate === 'relay' ? t('goal.gateRelay') : coop.gate === 'breaker' ? t('goal.gateBreaker') : t('goal.carrierWave'),
+          }
+        }
       } else if (fl?.goal !== undefined) {
         // на 0-м этаже спуска нет: точка — лестница A (наверх на 1-й, вниз
         // через шлюз, когда код известен); «СПУСК ВНИЗ» на пустом полу

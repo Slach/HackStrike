@@ -25,14 +25,21 @@ export interface Collider {
 /** Этаж карты коопа «Firebird.ai» (ГДД §18.2): n — номер, y — верх пола, name —
  *  подпись (B1…B10 в name клиента подставляетmain), obj — цель этажа. */
 export interface MapFloor {
+  /** Настоящий номер этажа: 1, 0, −1…−8. */
   n: number
+  /** Подпись HUD («1», «0», «−3»). */
+  label: string
   y: number
   name: string
   obj: string
-  link?: string
-  /** Цель HUD-указателя (§18.10): goal — шлюз, down — точка спуска. */
+  /** Реплика копии №7 при входе команды на этаж. */
+  story: string
+  /** Цель HUD-указателя (§18.12): key — где лежит код следующего шлюза,
+   *  goal — выход с этажа (пока код не известен, ведёт к key). */
+  key?: [number, number, number]
   goal?: [number, number, number]
-  down?: [number, number, number]
+  /** §18.6: механизм спуска — pass (пропуск у носителя в волне), relay, breaker. */
+  gate?: 'pass' | 'relay' | 'breaker'
 }
 
 export interface GameMap {
@@ -100,11 +107,19 @@ function validateMap(data: unknown): GameMap {
       if (typeof f !== 'object' || f === null) continue
       const r = f as Record<string, unknown>
       if (typeof r.n !== 'number' || typeof r.y !== 'number' || typeof r.name !== 'string') continue
-      const floor: MapFloor = { n: r.n, y: r.y, name: r.name, obj: typeof r.obj === 'string' ? r.obj : '' }
+      const floor: MapFloor = {
+        n: r.n,
+        label: typeof r.label === 'string' && r.label.length > 0 ? r.label : String(r.n),
+        y: r.y,
+        name: r.name,
+        obj: typeof r.obj === 'string' ? r.obj : '',
+        story: typeof r.story === 'string' ? r.story : '',
+      }
       const goal = tuple3(r.goal)
-      const down = tuple3(r.down)
+      const key = tuple3(r.key)
       if (goal !== null) floor.goal = goal
-      if (down !== null) floor.down = down
+      if (key !== null) floor.key = key
+      if (r.gate === 'pass' || r.gate === 'relay' || r.gate === 'breaker') floor.gate = r.gate
       floors.push(floor)
     }
     floors.sort((a, b) => a.y - b.y)

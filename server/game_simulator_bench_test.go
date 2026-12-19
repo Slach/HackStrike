@@ -938,7 +938,7 @@ func (g *simGame) loop() gameResult {
 					simTraceT.Logf("   p%d host=%s jacking=%v", b.pl.id, b.pl.jackHost.id, b.pl.jacking != nil)
 				}
 				if b.role == "hacker" && b.pl.id == 1 && b.pl.jackHost != nil {
-					if d := g.w.cyber.devices["srv1"]; d != nil {
+					if d := g.w.cyber.devices["doorkey"]; d != nil {
 						vulns := ""
 						for uid := range d.vulnedBy {
 							vulns += fmt.Sprintf("%d,", uid)
@@ -953,9 +953,9 @@ func (g *simGame) loop() gameResult {
 								fw += dd.id + " "
 							}
 						}
-						simTraceT.Logf("   SRV1 owner=%d shield=%d vulnedBy=[%s] myprogs=[%s] srv1scanned=%v reach=%v fw=[%s]",
-							d.owner, d.shield, vulns, progs, b.pl.scanned["srv1"],
-							g.w.reachableFor(b.pl.jackHost.id, b.pl)["srv1"], fw)
+						simTraceT.Logf("   DOORKEY owner=%d shield=%d vulnedBy=[%s] myprogs=[%s] doorkeyscanned=%v reach=%v fw=[%s]",
+							d.owner, d.shield, vulns, progs, b.pl.scanned["doorkey"],
+							g.w.reachableFor(b.pl.jackHost.id, b.pl)["doorkey"], fw)
 					}
 				}
 			}
@@ -2095,7 +2095,7 @@ func (b *simBot) replan(g *simGame) {
 		// текущее+предыдущее поколение — пере-декриптим раз в ~100 с
 		codeStale := bb.doorCode == "" || g.clock.Sub(b.doorCodeAt) > 100*time.Second
 		if codeStale {
-			if !known("srv1") {
+			if !known("doorkey") {
 				if hh.scanCap > 0 {
 					hh.scanCap--
 					push(hackOp{kind: "scan"})
@@ -2104,13 +2104,13 @@ func (b *simBot) replan(g *simGame) {
 				}
 				return
 			}
-			if !own("srv1") {
-				push(hackOp{kind: "vuln", dev: "srv1"}, hackOp{kind: "trojan", dev: "srv1"})
+			if !own("doorkey") {
+				push(hackOp{kind: "vuln", dev: "doorkey"}, hackOp{kind: "trojan", dev: "doorkey"})
 				return
 			}
 			// имя поколения реальное (door_key_HH_II), не префикс — иначе
 			// handleDecrypt не находит item и молча отказывает too_far
-			push(hackOp{kind: "decrypt", dev: "srv1", data: b.doorKeyName(g)})
+			push(hackOp{kind: "decrypt", dev: "doorkey", data: b.doorKeyName(g)})
 			return
 		}
 		// код есть: клапан (v3) по флагу плана. NB: handleCtrl требует владельца
@@ -2224,7 +2224,7 @@ func (b *simBot) planSafeOps(push func(...hackOp), own, known func(string) bool)
 		return
 	}
 	// NPU-хост: свой SRV (быстрый decrypt) иначе — SRV в захват, иначе дека
-	for _, id := range []string{"srv2", "srv3", "srv1"} {
+	for _, id := range []string{"srv2", "srv3", "doorkey"} {
 		if own(id) {
 			push(hackOp{kind: "cp", dev: "netsafe", dst: id, data: "safe_key"})
 			push(hackOp{kind: "decrypt", dev: id, data: "safe_key"})
@@ -2232,7 +2232,7 @@ func (b *simBot) planSafeOps(push func(...hackOp), own, known func(string) bool)
 		}
 	}
 	if b.hh.srvTries < 1 {
-		for _, id := range []string{"srv2", "srv3", "srv1"} {
+		for _, id := range []string{"srv2", "srv3", "doorkey"} {
 			if known(id) {
 				b.hh.srvTries++
 				push(hackOp{kind: "vuln", dev: id}, hackOp{kind: "trojan", dev: id})
@@ -2247,11 +2247,11 @@ func (b *simBot) planSafeOps(push func(...hackOp), own, known func(string) bool)
 // defenseSetup — расставить защиту; true когда всё поставлено.
 func (b *simBot) defenseSetup(g *simGame, push func(...hackOp), own, known func(string) bool) bool {
 	hh := &b.hh
-	steps := []string{"watcher:srv1", "watcher:s3", "watcher:netsafe"}
+	steps := []string{"watcher:doorkey", "watcher:s3", "watcher:netsafe"}
 	if b.team == 0 {
-		steps = append(steps, "firewall:s2", "antivirus:srv1")
+		steps = append(steps, "firewall:s2", "antivirus:doorkey")
 	} else {
-		steps = append(steps, "firewall:s1", "antivirus:srv1")
+		steps = append(steps, "firewall:s1", "antivirus:doorkey")
 	}
 	steps = append(steps, "trojan:cam1", "trojan:cam2")
 	for _, s := range steps {
@@ -2278,10 +2278,10 @@ func (b *simBot) defenseSetup(g *simGame, push func(...hackOp), own, known func(
 		return false
 	}
 	// chaff: cp+rm door_key через магистраль — жмёт чужие сканы (§16.3)
-	if hh.chaffLeft > 0 && own("srv1") {
+	if hh.chaffLeft > 0 && own("doorkey") {
 		if name := b.doorKeyName(g); name != "" {
 			hh.chaffLeft--
-			push(hackOp{kind: "cp", dev: "srv1", dst: "deck", data: name},
+			push(hackOp{kind: "cp", dev: "doorkey", dst: "deck", data: name},
 				hackOp{kind: "rm", dev: "deck", data: name})
 			return false
 		}
@@ -2289,9 +2289,9 @@ func (b *simBot) defenseSetup(g *simGame, push func(...hackOp), own, known func(
 	return true
 }
 
-// doorKeyName — имя текущего поколения door_key на srv1 (для chaff).
+// doorKeyName — имя текущего поколения door_key на doorkey (для chaff).
 func (b *simBot) doorKeyName(g *simGame) string {
-	if d := g.w.cyber.devices["srv1"]; d != nil {
+	if d := g.w.cyber.devices["doorkey"]; d != nil {
 		for _, it := range d.items {
 			if strings.HasPrefix(it.Name, "door_key") {
 				return it.Name

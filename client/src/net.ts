@@ -13,9 +13,36 @@ export type GameMode = 'arena' | 'coop'
 
 export const GAME_MODE: GameMode = new URLSearchParams(location.search).get('mode') === 'coop' ? 'coop' : 'arena'
 
+let liveMode: GameMode = GAME_MODE
+/** Текущий режим комнаты (§18.1): ссылка при загрузке, затем выбор на
+ *  join-экране (GameSocket.setMode). Все гейты «это кооп?» смотрят сюда:
+ *  на GAME_MODE смотреть нельзя — он навсегда равен ссылке при загрузке, и
+ *  кооп, выбранный на join-экране, оставался без кооп-логики (ГДД §11, 19.12). */
+export function gameMode(): GameMode {
+  return liveMode
+}
+
 /** Адрес карты текущего режима (коопу сервер отдаёт «Firebird.ai»). */
 export function mapUrl(mode: GameMode): string {
   return mode === 'coop' ? '/api/map?mode=coop' : '/api/map'
+}
+
+/** URL сокета под режим комнаты (§18.1, §9.2): коопу нужен ?mode=coop —
+ *  явная глубокая ссылка; без неё комнату выбирает кадр join. Чужие параметры
+ *  страницы в сокет не попадают. */
+export function socketUrl(mode: GameMode, href: string): string {
+  const u = new URL(href)
+  const secure = u.protocol === 'https:'
+  return `${secure ? 'wss' : 'ws'}://${u.host}/ws${mode === 'coop' ? '?mode=coop' : ''}`
+}
+
+/** Ссылка страницы под режим: выбранное на join-экране живёт в ссылке — F5 и
+ *  приглашение приводят в ту же комнату (§18.1); прочие параметры сохраняются. */
+export function modeUrl(mode: GameMode, href: string): string {
+  const u = new URL(href)
+  if (mode === 'coop') u.searchParams.set('mode', 'coop')
+  else u.searchParams.delete('mode')
+  return u.toString()
 }
 
 export interface KeysState {
@@ -56,11 +83,12 @@ export type ClientMessage =
 // 'valve' — водяной клапан: сетевой кибер-контроллер огня (по образцу газа).
 // Кооп (ГДД §18): emp — сетевой ЭМИ-излучатель; relay (реле-ловушка),
 // bridge (мост), pit (бездна), droidport, archive, core — физика/декор.
-export type PropKind = 'terminal' | 'radio' | 'switch' | 'door' | 'camera' | 'cable' | 'gas' | 'fire' | 'valve' | 'srv' | 'keypad' | 'safe' | 'physafe' | 'lift' | 'liftbtn' | 'emp' | 'relay' | 'bridge' | 'pit' | 'droidport' | 'archive' | 'core' | 'sign' | 'arch' | 'lamp' | 'car' | 'crate' | 'stripe'
+export type PropKind = 'terminal' | 'radio' | 'switch' | 'door' | 'camera' | 'cable' | 'gas' | 'fire' | 'valve' | 'srv' | 'keypad' | 'safe' | 'physafe' | 'lift' | 'liftbtn' | 'emp' | 'relay' | 'bridge' | 'pit' | 'droidport' | 'archive' | 'core' | 'sign' | 'arch' | 'lamp' | 'car' | 'crate' | 'stripe' | 'note' | 'breaker'
+ | 'crusher' | 'trapdoor' | 'compactor' | 'mine' | 'turret' | 'zap' | 'laser' | 'emptrap' | 'flood' | 'drain' | 'tape' | 'extract'
 
 /** Сетевые устройства — всё, что бывает в scan/деке. Fire вычтен по построению:
  *  он не сканируется и не взламывается (§14.6.1) — управляют огнём через valve. */
-export type CyberKind = Exclude<PropKind, 'fire' | 'physafe' | 'lift' | 'liftbtn' | 'relay' | 'bridge' | 'pit' | 'droidport' | 'archive' | 'core' | 'sign' | 'arch' | 'lamp' | 'car' | 'crate' | 'stripe'> // fire/physafe/lift и объекты коопа — не сетевые устройства
+export type CyberKind = Exclude<PropKind, 'fire' | 'physafe' | 'lift' | 'liftbtn' | 'relay' | 'bridge' | 'pit' | 'droidport' | 'archive' | 'core' | 'sign' | 'arch' | 'lamp' | 'car' | 'crate' | 'stripe' | 'note' | 'crusher' | 'trapdoor' | 'mine' | 'laser' | 'pit' | 'tape' | 'extract'> // fire/physafe/lift и объекты коопа — не сетевые устройства
 
 /** Live prop state from snap.props (GDD §12.5); fields are only present when
  *  the server sent them, so an absent "open" means "keep the last
@@ -83,6 +111,10 @@ export interface SnapProp {
   cd?: number // emp (§18.6): остаток перезарядки, сек
   dead?: boolean // relay (§18.5): уничтожено
   hp?: number // relay (§18.5): остаток HP
+  st?: string // ловушки (§18.8): фаза idle|warn|strike|hold|recover
+  gap?: number // компактор: просвет между стенками
+  level?: number // затопление: уровень воды, м
+  target?: number // турель: id цели (прицел)
 }
 
 /** Link bandwidth of a scanned device (M5 §16.9, iter 1.5). */
@@ -197,19 +229,41 @@ export interface SnapPlayer {
   droid?: 'scout' | 'guard' | 'tank'
   stun?: boolean
   ally?: boolean
+  /** §18.6: дроид — носитель пропуска шлюза; его смерть отдаёт команде код. */
+  pass?: boolean
 }
 
-/** Кооп (ГДД §18.10): срез режима в каждом снапшоте. floor — достигнутый
- *  этаж (1..10), wave/left — волны и живые дроиды на нём, exit — шлюз
- *  вскрыт, kills/losses — счёт, extract — прогресс весов 0..1. */
+/** Кооп (ГДД §18.12): срез режима в каждом снапшоте. floor — настоящий
+ *  номер этажа (1, 0, −1…−8), label — подпись; keyKnown — код шлюза вниз
+ *  известен (указатель цели ведёт к выходу, а не к записке); exit — шлюз
+ *  вскрыт; wave/left — волны и живые дроиды; kills/losses — счёт; codes —
+ *  известные команде коды по группам; shaft — код лифта с «?». */
 export interface CoopSnap {
   floor: number
+  label: string
+  keyKnown: boolean
+  /** §18.6: механизм спуска на этаже игрока — pass (носитель в волне), relay, breaker. */
+  gate?: 'pass' | 'relay' | 'breaker'
+  exit: boolean
   wave: number
   left: number
-  exit: boolean
   kills: number
   losses: number
-  extract: number
+  codes: Record<string, string>
+  shaft: string
+  // §18.11 кибер-хайст: w — на карте есть ядро; ch — прогресс канала
+  // эвакуации 0..1; mine — канал открыт моим игроком; chase — погоня идёт
+  heist?: CoopHeistSnap
+}
+
+export interface CoopHeistSnap {
+  w: boolean
+  /** §18.12: эвакуация возможна (расшифрованные весы в деке или кассета не
+   *  дома) — зона на улице подсвечена тёплым. */
+  ready: boolean
+  ch: number
+  mine: boolean
+  chase: boolean
 }
 
 export interface Snapshot {
@@ -246,7 +300,7 @@ export type ServerMessage =
   | { t: 'deck'; cpuLoad: number; npuLoad: number; ramUsed: number; netLoad: number; memUsed?: number; mem?: number; data?: DataItem[]; progs: DeckProg[] } // ~2 Hz, only while jacked in
   | { t: 'scan'; devices: ScanDevice[] }
   // dev (omitempty, §13.5) — где упёрся скан: firewall_scan
-  | { t: 'code'; dev: string; ok: boolean; match?: number; open?: boolean; held?: boolean } // held — кооп §18.9: замок держит архивная копия // §16.7: итог ввода кода (match — N/4; open — итоговое состояние створки: код-тоггл, повторный ввод ЗАКРЫВАЕТ)
+  | { t: 'code'; dev: string; ok: boolean; match?: number; mask?: boolean[]; open?: boolean; held?: boolean; frozen?: number; freeze?: number } // frozen — кооп §18.6: панель заморожена на N с // held — кооп §18.9: замок держит архивная копия // §16.7: итог ввода кода (match — N/4; mask — разряды, угаданные на своих местах, rev 2026-11-30; open — итоговое состояние створки: код-тоггл, повторный ввод ЗАКРЫВАЕТ)
   | { t: 'denied'; reason: string; dev?: string; prog?: string; data?: string } // §16.2: data-операции несут prog/data (красная карточка отказа)
   // M3 (GDD §13.2): trigger fired for me — src tells watcher (enemy jacked
   // into my watched device) from firewall (enemy portscan hit my filter,
@@ -272,7 +326,7 @@ export type ServerMessage =
   | { t: 'slow'; dev: string; prog: string; mult: number; eta: number }
   // Кооп (ГДД §18.10): событие режима (floor/exit/wave/emp/secret/relay/pit/
   // subvert), узел диалога с копией ИИ и доска пятнашек.
-  | { t: 'coop'; ev: string; n?: number; label?: string; name?: string; obj?: string; story?: string; floor?: number; left?: number; hit?: number; text?: string; code?: string; id?: number }
+  | { t: 'coop'; ev: string; n?: number; label?: string; name?: string; obj?: string; story?: string; floor?: number; left?: number; hit?: number; text?: string; code?: string; gives?: string; part?: number; id?: number | string; dev?: string; by?: string; st?: string; on?: boolean }
   | { t: 'dlg'; node: string; who?: string; lines: string[]; options: { id: string; text: string }[]; next?: string }
   | { t: 'puzzle'; size: number; tiles: number[]; solved: boolean; moves: number }
 
@@ -302,7 +356,7 @@ const CLS_KEYS: readonly Cls[] = ['sniper', 'assault', 'heavy', 'hacker']
 // Полный whitelist: map props парсятся через parseMapProps (props.ts);
 // fire в snap.props/scan по построению не появляется — parseProp просто
 // принимает kind, собственного состояния у него нет (ГДД §14.6.1).
-const PROP_KINDS: readonly PropKind[] = ['terminal', 'radio', 'switch', 'door', 'camera', 'cable', 'gas', 'fire', 'valve', 'srv', 'keypad', 'safe', 'physafe', 'lift', 'liftbtn', 'emp', 'relay', 'bridge', 'pit', 'droidport', 'archive', 'core']
+const PROP_KINDS: readonly PropKind[] = ['terminal', 'radio', 'switch', 'door', 'camera', 'cable', 'gas', 'fire', 'valve', 'srv', 'keypad', 'safe', 'physafe', 'lift', 'liftbtn', 'emp', 'relay', 'bridge', 'pit', 'droidport', 'archive', 'core', 'note', 'breaker', 'tape', 'extract']
 
 function num(v: unknown, dflt: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : dflt
@@ -349,6 +403,7 @@ function parsePlayer(v: unknown): SnapPlayer | null {
     ...(p.droid === 'scout' || p.droid === 'guard' || p.droid === 'tank' ? { droid: p.droid } : {}),
     ...(p.stun === true ? { stun: true } : {}),
     ...(p.ally === true ? { ally: true } : {}),
+    ...(p.pass === true ? { pass: true } : {}),
   }
 }
 
@@ -398,7 +453,7 @@ function parseDevice(v: unknown): ScanDevice | null {
   // Fire не сканируется (§14.6.1): урон-ландшафт отсечён и типом, и здесь —
   // scan-протокол его никогда не несёт; valve — обычное устройство.
   const pk = PROP_KINDS.includes(p.kind as PropKind) ? (p.kind as PropKind) : null
-  const kind = pk !== null && pk !== 'fire' && pk !== 'physafe' && pk !== 'lift' && pk !== 'liftbtn' && pk !== 'relay' && pk !== 'bridge' && pk !== 'pit' && pk !== 'droidport' && pk !== 'archive' && pk !== 'core' && pk !== 'sign' && pk !== 'arch' && pk !== 'lamp' && pk !== 'car' && pk !== 'crate' && pk !== 'stripe' ? pk : null // fire/physafe/lift и объекты коопа — не сетевые
+  const kind = pk !== null && pk !== 'fire' && pk !== 'physafe' && pk !== 'lift' && pk !== 'liftbtn' && pk !== 'relay' && pk !== 'bridge' && pk !== 'pit' && pk !== 'droidport' && pk !== 'archive' && pk !== 'core' && pk !== 'sign' && pk !== 'arch' && pk !== 'lamp' && pk !== 'car' && pk !== 'crate' && pk !== 'stripe' && pk !== 'note' && pk !== 'crusher' && pk !== 'trapdoor' && pk !== 'mine' && pk !== 'laser' && pk !== 'compactor' && pk !== 'tape' && pk !== 'extract' ? pk : null // fire/physafe/lift и объекты коопа — не сетевые
   if (id === null || kind === null) return null
   const dev: ScanDevice = {
     id,
@@ -668,11 +723,20 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
       const dev = str(m.dev)
       if (dev === null) return null
       const match = num(m.match, Number.NaN)
+      // §16.7 (rev 2026-11-30): маска разрядов — 4 булевых, позиция = позиция
+      // цифры; от сервера приходит только на честный неверный ответ (match>=0)
+      let mask: boolean[] | undefined
+      if (Array.isArray(m.mask) && m.mask.length === 4 && m.mask.every((b) => typeof b === 'boolean')) {
+        mask = m.mask as boolean[]
+      }
       return {
         t: 'code',
         dev,
         ok: m.ok === true,
         ...(Number.isFinite(match) ? { match } : {}),
+        ...(mask ? { mask } : {}),
+        ...(Number.isFinite(num(m.frozen, Number.NaN)) ? { frozen: num(m.frozen, 0) } : {}),
+        ...(Number.isFinite(num(m.freeze, Number.NaN)) ? { freeze: num(m.freeze, 0) } : {}),
         // §16.7 (плейтест): итоговое состояние створки — код-ТОГГЛ, повторный
         // ввод ЗАКРЫВАЕТ; без поля (старый сервер) — open undefined.
         ...(typeof m.open === 'boolean' ? { open: m.open } : {}),
@@ -790,8 +854,16 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
         ...(Number.isFinite(num(m.left, Number.NaN)) ? { left: num(m.left, 0) } : {}),
         ...(Number.isFinite(num(m.hit, Number.NaN)) ? { hit: num(m.hit, 0) } : {}),
         ...(str(m.text) !== null ? { text: str(m.text) as string } : {}),
+        ...(str(m.label) !== null ? { label: str(m.label) as string } : {}),
         ...(str(m.code) !== null ? { code: str(m.code) as string } : {}),
-        ...(Number.isFinite(num(m.id, Number.NaN)) ? { id: num(m.id, 0) } : {}),
+        ...(str(m.gives) !== null ? { gives: str(m.gives) as string } : {}),
+        ...(Number.isFinite(num(m.part, Number.NaN)) ? { part: num(m.part, 0) } : {}),
+        ...(str(m.dev) !== null ? { dev: str(m.dev) as string } : {}),
+        ...(str(m.st) !== null ? { st: str(m.st) as string } : {}),
+        ...(m.on === true ? { on: true } : {}),
+        ...(str(m.by) !== null ? { by: str(m.by) as string } : {}),
+        // §18.8: id ловушки — строка (zp-2a); числовой id (дроид) — как был
+        ...(str(m.id) !== null ? { id: str(m.id) as string } : Number.isFinite(num(m.id, Number.NaN)) ? { id: num(m.id, 0) } : {}),
       }
     }
     case 'dlg': {
@@ -810,40 +882,67 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
       return { t: 'dlg', node, lines, options, ...(next !== null ? { next } : {}) }
     }
     case 'puzzle': {
-      if (!Array.isArray(m.tiles) || m.tiles.length !== 16) return null
+      // размер — из кадра (§18.12). Раньше здесь было зашито 4×4: доску 3×3
+      // сервера парсер молча отбрасывал — «пятнашки не работают» (2026-12-19).
+      const size = num(m.size, 0)
+      if (!Number.isInteger(size) || size < 2 || size > 4) return null
+      if (!Array.isArray(m.tiles) || m.tiles.length !== size * size) return null
       const tiles: number[] = []
       for (const v of m.tiles) {
         const t = num(v, Number.NaN)
-        if (!Number.isFinite(t) || t < 0 || t > 15) return null
-        tiles.push(t)
+        if (!Number.isFinite(t) || !Number.isInteger(t) || t < 0 || t > size * size - 1) return null
+          tiles.push(t)
       }
-      return { t: 'puzzle', size: 4, tiles, solved: m.solved === true, moves: num(m.moves, 0) }
+      return { t: 'puzzle', size, tiles, solved: m.solved === true, moves: num(m.moves, 0) }
     }
     default:
       return null
   }
 }
 
-/** Кооп (§18.10): срез режима — только с конечной цифрой этажа. */
+/** Кооп (§18.12): срез режима — только с конечным номером этажа (0 и
+ *  отрицательные — законные этажи, поэтому порог не «> 0»). */
 function parseCoopSnap(v: unknown): CoopSnap | null {
   if (typeof v !== 'object' || v === null) return null
   const c = v as Record<string, unknown>
   const floor = num(c.floor, Number.NaN)
   if (!Number.isFinite(floor)) return null
+  const codes: Record<string, string> = {}
+  if (typeof c.codes === 'object' && c.codes !== null) {
+    for (const [k, v2] of Object.entries(c.codes as Record<string, unknown>)) {
+      const code = typeof v2 === 'string' ? v2 : null
+      if (code !== null) codes[k] = code
+    }
+  }
   return {
     floor,
+    label: str(c.label) ?? String(floor),
+    keyKnown: c.keyKnown === true,
+    exit: c.exit === true,
+    ...(str(c.gate) === 'pass' || str(c.gate) === 'relay' || str(c.gate) === 'breaker' ? { gate: str(c.gate) as CoopSnap['gate'] } : {}),
     wave: num(c.wave, 0),
     left: num(c.left, 0),
-    exit: c.exit === true,
     kills: num(c.kills, 0),
     losses: num(c.losses, 0),
-    extract: num(c.extract, 0),
+    codes,
+    shaft: str(c.shaft) ?? '',
+    ...(parseCoopHeist(c.heist) ?? {}),
   }
+}
+
+/** heist-блок среза (§18.11): отсутствует или неполный — блока нет. */
+function parseCoopHeist(v: unknown): { heist: CoopHeistSnap } | null {
+  if (typeof v !== 'object' || v === null) return null
+  const h = v as Record<string, unknown>
+  const ch = num(h.ch, Number.NaN)
+  if (!Number.isFinite(ch)) return null
+  return { heist: { w: h.w === true, ready: h.ready === true, ch, mine: h.mine === true, chase: h.chase === true } }
 }
 
 export class GameSocket {
   private ws: WebSocket | null = null
   private reconnectDelayMs = 500
+  private reconnectTimer: number | null = null
   private pingTimer: number | null = null
   private statsTimer: number | null = null
   private snapCount = 0
@@ -871,9 +970,14 @@ export class GameSocket {
   }
 
   connect(): void {
+    // отложенный реконнект после обрыва сменяет явный connect() (смена режима
+    // на join-экране) — иначе открывался бы второй сокет рядом с первым
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
     // Кооп — вторая комната сервера (ГДД §18.1): тот же эндпоинт, ?mode=coop
-    const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws${GAME_MODE === 'coop' ? '?mode=coop' : ''}`
-    this.ws = new WebSocket(url)
+    this.ws = new WebSocket(socketUrl(gameMode(), location.href))
     this.ws.onopen = () => {
       this.reconnectDelayMs = 500
       this.stats.status = 'open'
@@ -905,13 +1009,30 @@ export class GameSocket {
       this.handlers.onClose()
       // Backoff and retry: through a flaky tunnel (zrok) this is what keeps
       // the client alive instead of a dead page.
-      window.setTimeout(() => {
+      this.reconnectTimer = window.setTimeout(() => {
+        this.reconnectTimer = null
         this.stats.status = 'connecting'
         this.emit()
         this.connect()
       }, this.reconnectDelayMs)
       this.reconnectDelayMs = Math.min(this.reconnectDelayMs * 2, 8000)
     }
+  }
+
+  /** Режим выбран на join-экране (§18.1, §9.2): сокет пересоздаётся под
+   *  комнату другого режима — только до join, в игре режим не меняют. Без
+   *  этого выбор «СПУСК» без ?mode в ссылке уводил в арену: клиент рисовал
+   *  карту «Спуска» поверх симуляции арены (баг-репорт владельца 19.12). */
+  setMode(mode: GameMode): void {
+    if (mode === gameMode()) return
+    liveMode = mode
+    if (this.ws === null) return // сокет ещё не открыт: connect() возьмёт новый режим
+    const old = this.ws
+    old.onopen = old.onmessage = old.onclose = null // штатная смена, не обрыв
+    old.close()
+    if (this.pingTimer !== null) window.clearInterval(this.pingTimer) // новый сокет заведёт свой
+    this.pingTimer = null
+    this.connect()
   }
 
   join(name: string, cls: Cls, team: number, mode?: GameMode): void {

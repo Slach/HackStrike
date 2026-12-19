@@ -9,6 +9,7 @@ import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTextur
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color'
 import type { Scene } from '@babylonjs/core/scene'
 import { CLASS_BY_KEY } from './classes'
+import { t } from './i18n'
 import type { SnapPlayer, Snapshot } from './net'
 
 /** Дроиды ИИ коопа (ГДД §18.3): габариты и HP — из таблицы баланса, цвет —
@@ -144,6 +145,7 @@ interface PlayerView {
   lastHp: number
   droid: DroidKind | null
   lastStun: boolean
+  lastPass: boolean | undefined
 }
 
 export class PlayerViews {
@@ -192,7 +194,7 @@ export class PlayerViews {
       } else {
         v.body.material = this.bodyMats[p.meta.team === 1 ? 1 : 0]
       }
-      if (v.lastName !== p.meta.name || v.lastTeam !== p.meta.team || v.lastHp !== p.meta.hp) {
+      if (v.lastName !== p.meta.name || v.lastTeam !== p.meta.team || v.lastHp !== p.meta.hp || v.lastPass !== p.meta.pass) {
         this.drawPlate(v, p.meta)
       }
     }
@@ -204,6 +206,7 @@ export class PlayerViews {
     v.lastName = meta.name
     v.lastTeam = meta.team
     v.lastHp = meta.hp
+    v.lastPass = meta.pass
     const maxHp = v.droid !== null ? DROID_SPEC[v.droid].hp : CLASS_BY_KEY[meta.cls].hp
     const ctx = v.plateTex.getContext() as unknown as CanvasRenderingContext2D
     ctx.clearRect(0, 0, 256, 64)
@@ -232,7 +235,14 @@ export class PlayerViews {
     ctx.font = 'bold 30px monospace'
     ctx.textAlign = 'center'
     ctx.fillStyle = v.droid !== null ? (meta.ally === true ? '#bfffd9' : '#ffd9dd') : meta.team === 1 ? '#ffffff' : '#000000'
-    ctx.fillText(v.droid !== null && meta.stun === true ? `${meta.name} ⚡` : meta.name, 128, 32)
+    // §18.6: носитель пропуска — жёлтая кайма и «◆ ПРОПУСК» вместо имени:
+    // видно издалека, кого искать в волне
+    if (meta.pass === true) {
+      ctx.strokeStyle = 'rgba(255,210,55,0.95)'
+      ctx.lineWidth = 4
+      ctx.strokeRect(2, 2, 252, 60)
+    }
+    ctx.fillText(v.droid !== null && meta.stun === true ? `${meta.name} ⚡` : meta.pass === true ? t('droid.pass') : meta.name, 128, 32)
     const frac = Math.max(0, Math.min(1, meta.hp / maxHp))
     ctx.fillStyle = 'rgba(0,0,0,0.6)'
     ctx.fillRect(38, 44, 180, 12)
@@ -276,7 +286,7 @@ export class PlayerViews {
     plateMat.useAlphaFromDiffuseTexture = true
     plate.material = plateMat
 
-    const view: PlayerView = { body, plate, plateMat, plateTex, lastName: '', lastTeam: -1, lastHp: -1, droid, lastStun: false }
+    const view: PlayerView = { body, plate, plateMat, plateTex, lastName: '', lastTeam: -1, lastHp: -1, droid, lastStun: false, lastPass: undefined }
     this.views.set(id, view)
     return view
   }

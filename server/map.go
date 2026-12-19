@@ -5,11 +5,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 )
 
 //go:embed map/h2dm1.json
 var h2dm1JSON []byte
+
+// firebirdAIJSON — карта коопа «Firebird.ai» (ГДД §18.2): обычный JSON-файл
+// уровня в том же формате, что h2dm1.json. Никакого кода, создающего
+// уровень, нет: Go только читает и проверяет файл.
+//
+//go:embed map/firebird_ai.json
+var firebirdAIJSON []byte
 
 // collider — AABB-бокс геометрии карты. kind: floor | wall | stair
 // (stair — ступень высотой <=0.5, взбираемся autostep'ом).
@@ -34,9 +42,13 @@ type gameMap struct {
 	Spawns    map[string][][3]float64 `json:"spawns"` // "0"/"1" → точки спавна (у ног)
 	Props     []any                   `json:"props"`  // сырые M2-пропсы (§12.3)
 	// Mode/Floors — кооп-карта «Firebird.ai» (§18.2): арена поля не несёт (пустая
-	// строка = арена). Floors — верх пола этажа, имя и цель (HUD клиента).
+	// строка = арена). Floors — данные этажей из файла уровня: верх пола, имя,
+	// цель, реплика, чекпойнт, безопасная зона, волны.
 	Mode   string          `json:"mode"`
 	Floors []coopFloorInfo `json:"floors"`
+	// Dialogue — граф диалога с копией №7 (§18.3): узлы и варианты из файла
+	// уровня; у арены пуст.
+	Dialogue map[string]dlgNode `json:"dialogue"`
 
 	// props — типизированные пропсы (заполняет parseProps до validate,
 	// чтобы validate проверял связи door.to / cable.from-to).
@@ -73,17 +85,106 @@ type mapProp struct {
 	// Text — sign (кооп §18.2): надпись на панели (вывеска «Firebird.ai»,
 	// таблички «СПУСК −N» у проёмов). Клиент рисует DynamicTexture.
 	Text string `json:"text"`
+	// Img — sign: картинка-ассет вместо текста (логотип на наружной стене,
+	// §18.3); поворот — общее поле Yaw. Декор, состояния нет.
+	Img string `json:"img"`
+	// Drop — lift (§18.4): ход платформы вниз, м (шахта лифта 0 → −8);
+	// 0 — один этаж. Speed — скорость платформы, м/с (0 — аренная 2,8).
+	Drop  float64 `json:"drop"`
+	Speed float64 `json:"speed"`
+	// Call — liftbtn (§18.4): кнопка ВЫЗОВА у шахты (не на платформе):
+	// подгоняет кабину к этажу кнопки.
+	Call bool `json:"call"`
+	// Needs — door/lift (§18.4): id рубильника, без питания которого
+	// замок и лифт не отвечают.
+	Needs string `json:"needs"`
+	// Mode — ловушка (§18.8): "sensor" — цикл по датчику тела; иначе
+	// автоцикл. Phase — сдвиг автоцикла, с (чередование соседних полос).
+	Mode  string  `json:"mode"`
+	Phase float64 `json:"phase"`
+	// Lock / Arm — laser (§18.8): двери, которые закрывает тревога, и
+	// ловушки, которые она включает. Style — zap: "steam" даёт пар вместо
+	// разряда (тот же класс). Patrol — droidport: маршрут патруля [x,z].
+	Lock   []string     `json:"lock"`
+	Arm    []string     `json:"arm"`
+	Style  string       `json:"style"`
+	Patrol [][2]float64 `json:"patrol"`
 	// OnPlatform — liftbtn (§18.2, решение владельца 2026-11-29): кнопка
 	// стоит на самой платформе и ездит с ней; нажать может только тот, кто
 	// стоит на платформе. Корпус такой кнопки — не препятствие (платформа
 	// едет, статический бокс остался бы висеть в шахте).
 	OnPlatform bool `json:"onPlatform"`
+	// Sleep — turret (§18.11, идея владельца 2026-12-05 «хакер перепрошивает
+	// турель, она его защищает»): обесточена — ни у кого и у ИИ не стреляет;
+	// начинает бить чужих для хозяина только после trojan игрока.
+	Sleep bool `json:"sleep"`
+	// Local — сервер (§18.11, решение владельца 2026-12-05 «закрыть доступ
+	// с улицы»): локальный сегмент — доступен только с точки входа,
+	// подключённой к нему напрямую (иначе ядро взламывалось по стволу с
+	// радио на улице, без спуска на −8; firewall не спасал бы: видимое
+	// устройство всегда можно взять trojan'ом).
+	Local bool `json:"local"`
 	// Reusable — lift (§18.2): многоразовый лифт между двумя этажами
 	// (ход вниз/вверх по кнопкам); без флага — «один спуск за матч» (§16.12).
 	Reusable bool `json:"reusable"`
 	// Disables — relay (§18.5): ловушки (gas/fire/valve/bridge), которые
 	// навсегда отключает уничтожение этого реле.
 	Disables []string `json:"disables"`
+	// CodeLen — door (§18.6): длина кода; сам код сервер генерирует на матч
+	// (в файле уровня кодов нет). CodeGroup — двери одной группы открываются
+	// одним кодом (две лестничные клетки этажа).
+	CodeLen   int    `json:"codeLen"`
+	CodeGroup string `json:"codeGroup"`
+	// Freeze — keypad (§18.6): после неверного кода панель заморожена на
+	// столько секунд целиком (у всех игроков); 0 — только анти-флуд §16.7.
+	Freeze float64 `json:"freeze"`
+	// Holds — archive (§18.3): дверь, которую держит копия №7 до пятнашек.
+	Holds string `json:"holds"`
+	// Gives / Part / Text — note (§18.6): что даёт записка — id замка или
+	// группа кода; для кода лифта — какие разряды (0-based); Text — заголовок.
+	Gives string `json:"gives"`
+	Part  []int  `json:"part"`
+}
+
+// coopWaveSpec — волны этажа из файла уровня (§18.7): base — размер волны
+// при одном игроке (×(0.5 + 0.5·n)), mix — состав скаут/страж/колосс в
+// процентах.
+type coopWaveSpec struct {
+	Base int    `json:"base"`
+	Mix  [3]int `json:"mix"`
+}
+
+// coopFloorInfo — этаж в файле уровня (§18.2). N — настоящий номер (1, 0,
+// −1…−8; он же в протоколе), Y — верх пола, Label — подпись HUD. Spawn —
+// чекпойнт (респаун), Safe — прямоугольники [x0, z0, x1, z1], куда дроиды
+// не заходят. Key — точка, где лежит код следующего шлюза, Goal — выход с
+// этажа (на −8 — ядро): по ним клиент ведёт указатель цели.
+type coopFloorInfo struct {
+	N     int          `json:"n"`
+	Label string       `json:"label"`
+	Y     float64      `json:"y"`
+	Name  string       `json:"name"`
+	Obj   string       `json:"obj"`
+	Story string       `json:"story"`
+	Spawn [][3]float64 `json:"spawn"`
+	Safe  [][4]float64 `json:"safe"`
+	Key   [3]float64   `json:"key"`
+	Goal  [3]float64   `json:"goal"`
+	Wave  coopWaveSpec `json:"wave"`
+	// Gate — механизм спуска на этом этаже (§18.6, ревизия 2026-12-19):
+	// pass — пропуск у носителя в волне, relay — расстрелять реле (gives),
+	// breaker — включить рубильник (gives); пусто — этаж без механизма.
+	Gate string `json:"gate"`
+}
+
+// codeGroupExists — есть ли в карте дверь с такой группой кода.
+func codeGroupExists(m *gameMap, group string) bool {
+	for _, p := range m.props {
+		if p.Kind == "door" && p.CodeLen > 0 && codeGroupOf(p) == group {
+			return true
+		}
+	}
+	return false
 }
 
 // parseGameMap — парсинг + валидация: карта встроенная, ошибка означает
@@ -121,7 +222,19 @@ func (m *gameMap) parseProps() error {
 			"emp", "relay", "bridge", "pit", "droidport", "archive", "core",
 			// улица-подъезд (§18.2, ревью «улица пустая, вход не читается»):
 			// вывеска, рамка-сканер, фонари, машины/контейнеры, разметка
-			"sign", "arch", "lamp", "car", "crate", "stripe":
+			"sign", "arch", "lamp", "car", "crate", "stripe",
+			// записка (§18.6): физический источник кода, вне сети
+			"note",
+			// рубильник (§18.4): сетевой выключатель питания — любой класс
+			// включить space'ом, хакер — ctrl
+			"breaker",
+			// ловушки (§18.8): сетевые контроллеры, физика — на world.cp
+			"crusher", "trapdoor", "compactor", "mine", "turret", "zap", "laser", "emptrap", "flood",
+			// слив затопляемой камеры — контроллер, как клапан
+			"drain",
+			// финал (§18.11): кассета с копией весов (физический объект, вне
+			// сети) и зона эвакуации на улице (площадь, не препятствие)
+			"tape", "extract":
 		default:
 			return fmt.Errorf("map: prop %d: unknown kind %q", i, p.Kind)
 		}
@@ -153,8 +266,9 @@ func (m *gameMap) validate() error {
 			}
 		}
 	}
+	// В коопе команда одна (§18.1): спавны команды 1 не обязательны.
 	for _, team := range []string{"0", "1"} {
-		if len(m.Spawns[team]) == 0 {
+		if len(m.Spawns[team]) == 0 && !(m.Mode == "coop" && team == "1") {
 			return fmt.Errorf("map: no spawns for team %s", team)
 		}
 		for i, s := range m.Spawns[team] {
@@ -177,7 +291,66 @@ func (m *gameMap) validate() error {
 	if stairs == 0 {
 		return fmt.Errorf("map: no stairs — second floor unreachable")
 	}
-	return m.validateProps()
+	if err := m.validateProps(); err != nil {
+		return err
+	}
+	return m.validateFloors()
+}
+
+// inXZ — точка в горизонтальных пределах карты и с конечной высотой (у
+// подземных этажей y отрицательный — в bounds только верх здания).
+func (m *gameMap) inXZ(p [3]float64) bool {
+	for _, ax := range []int{0, 1, 2} {
+		if math.IsNaN(p[ax]) || math.IsInf(p[ax], 0) {
+			return false
+		}
+	}
+	return p[0] >= 0 && p[0] <= m.Bounds[0] && p[2] >= 0 && p[2] <= m.Bounds[2]
+}
+
+// validateFloors — блок floors кооп-карты (§18.2): у арены пуст; у коопа не
+// меньше двух этажей, номера уникальны, чекпойнт и цель — в пределах карты,
+// безопасные зоны — прямоугольники, состав волн — 100 %. Список
+// упорядочивается по номеру сверху вниз: индекс этажа в нём — его глубина.
+func (m *gameMap) validateFloors() error {
+	if len(m.Floors) == 0 {
+		if m.Mode == "coop" {
+			return fmt.Errorf("map: coop map has no floors")
+		}
+		return nil
+	}
+	seen := map[int]bool{}
+	for i := range m.Floors {
+		f := &m.Floors[i]
+		if seen[f.N] {
+			return fmt.Errorf("map: duplicate floor n=%d", f.N)
+		}
+		seen[f.N] = true
+		if f.Label == "" || f.Name == "" {
+			return fmt.Errorf("map: floor %d needs label and name", f.N)
+		}
+		if len(f.Spawn) == 0 || !m.inXZ(f.Goal) {
+			return fmt.Errorf("map: floor %d needs spawn and goal", f.N)
+		}
+		for _, s := range f.Spawn {
+			if !m.inXZ(s) {
+				return fmt.Errorf("map: floor %d spawn %v out of bounds", f.N, s)
+			}
+		}
+		if f.Key != ([3]float64{}) && !m.inXZ(f.Key) {
+			return fmt.Errorf("map: floor %d key %v out of bounds", f.N, f.Key)
+		}
+		for _, r := range f.Safe {
+			if !(r[0] < r[2] && r[1] < r[3]) || math.IsNaN(r[0]) || math.IsNaN(r[3]) {
+				return fmt.Errorf("map: floor %d bad safe rect %v", f.N, r)
+			}
+		}
+		if f.Wave.Base < 0 || f.Wave.Base > 50 || (f.Wave.Base > 0 && f.Wave.Mix[0]+f.Wave.Mix[1]+f.Wave.Mix[2] != 100) {
+			return fmt.Errorf("map: floor %d bad wave %+v", f.N, f.Wave)
+		}
+	}
+	sort.Slice(m.Floors, func(i, j int) bool { return m.Floors[i].N > m.Floors[j].N })
+	return nil
 }
 
 // validateProps — связи M2-пропсов (§12.3): дверь ссылается на switch,
@@ -191,8 +364,14 @@ func (m *gameMap) validateProps() error {
 		switch p.Kind {
 		case "terminal", "radio", "switch", "camera", // §13.7: камера — точечное устройство в bounds
 			"emp", "relay", "droidport", "archive", "core": // кооп §18: точечные объекты в bounds
+			// relay: gives — группа кода шлюза, которую реле открывает (§18.6)
+			if p.Kind == "relay" && p.Gives != "" && !codeGroupExists(m, p.Gives) {
+				return fmt.Errorf("map: relay %s gives unknown code group %q", p.ID, p.Gives)
+			}
 			for ax := 0; ax < 3; ax++ {
-				if math.IsNaN(p.Pos[ax]) || p.Pos[ax] < 0 || p.Pos[ax] > m.Bounds[ax] {
+				// Y может быть отрицательным: подземные этажи «СПУСКА» уходят
+				// вниз от земли (bounds — высота только сверху)
+				if math.IsNaN(p.Pos[ax]) || p.Pos[ax] > m.Bounds[ax] || (ax != 1 && p.Pos[ax] < 0) {
 					return fmt.Errorf("map: prop %s pos out of bounds: %v", p.ID, p.Pos)
 				}
 			}
@@ -219,6 +398,59 @@ func (m *gameMap) validateProps() error {
 			}
 			if kinds[p.To] != "switch" {
 				return fmt.Errorf("map: door %s must reference a switch via \"to\", got %q", p.ID, p.To)
+			}
+			if p.CodeLen < 0 || p.CodeLen > 8 {
+				return fmt.Errorf("map: door %s bad codeLen %d", p.ID, p.CodeLen)
+			}
+			if p.Needs != "" && kinds[p.Needs] != "breaker" {
+				return fmt.Errorf("map: door %s needs unknown breaker %q", p.ID, p.Needs)
+			}
+		case "drain": // §18.8: слив — как клапан
+			if !m.inXZ(p.Pos) || kinds[p.To] != "switch" {
+				return fmt.Errorf("map: drain %s needs pos in bounds and a switch in \"to\"", p.ID)
+			}
+		case "crusher", "trapdoor", "compactor", "mine", "turret", "zap", "laser", "emptrap", "flood":
+			// §18.8: ловушка — точка в bounds с габаритом, в сети — как клапан
+			if !m.inXZ(p.Pos) {
+				return fmt.Errorf("map: %s %s pos out of bounds: %v", p.Kind, p.ID, p.Pos)
+			}
+			for ax := 0; ax < 3; ax++ {
+				if !(p.Size[ax] > 0) || math.IsNaN(p.Size[ax]) {
+					return fmt.Errorf("map: %s %s bad size %v", p.Kind, p.ID, p.Size)
+				}
+			}
+			if kinds[p.To] != "switch" {
+				return fmt.Errorf("map: %s %s must reference a switch via \"to\", got %q", p.Kind, p.ID, p.To)
+			}
+			for _, id := range append(append([]string{}, p.Disables...), p.Lock...) {
+				if kinds[id] == "" {
+					return fmt.Errorf("map: %s %s references unknown %q", p.Kind, p.ID, id)
+				}
+			}
+		case "breaker": // §18.4: рубильник в сети — как клапан, и в bounds
+			// gives — группа кода шлюза, которую рубильник открывает (§18.6)
+			if p.Gives != "" && !codeGroupExists(m, p.Gives) {
+				return fmt.Errorf("map: breaker %s gives unknown code group %q", p.ID, p.Gives)
+			}
+			if kinds[p.To] != "switch" {
+				return fmt.Errorf("map: breaker %s must reference a switch via \"to\", got %q", p.ID, p.To)
+			}
+			if !m.inXZ(p.Pos) {
+				return fmt.Errorf("map: breaker %s pos out of bounds: %v", p.ID, p.Pos)
+			}
+		case "lift":
+			if p.Speed < 0 || p.Drop < 0 {
+				return fmt.Errorf("map: lift %s bad speed/drop", p.ID)
+			}
+			if p.Needs != "" && kinds[p.Needs] != "breaker" {
+				return fmt.Errorf("map: lift %s needs unknown breaker %q", p.ID, p.Needs)
+			}
+		case "note": // §18.6: записка — точечный объект в bounds и с адресатом кода
+			if p.Gives == "" {
+				return fmt.Errorf("map: note %s must say what it gives", p.ID)
+			}
+			if !m.inXZ(p.Pos) {
+				return fmt.Errorf("map: note %s pos out of bounds: %v", p.ID, p.Pos)
 			}
 		case "gas":
 			// §14.2: газовая ловушка — объём-ловушка: size [w,h,d] обязателен,
@@ -270,4 +502,24 @@ func (m *gameMap) validateProps() error {
 // teamSpawns — точки спавна команды (0/1); пусто быть не может (validate).
 func (m *gameMap) teamSpawns(team int) [][3]float64 {
 	return m.Spawns[strconv.Itoa(team)]
+}
+
+// floorStep — расстояние между этажами карты (разность полов двух первых
+// этажей); у одноэтажной карты — 6 м (шаг «Firebird.ai»).
+func floorStep(m *gameMap) float64 {
+	if len(m.Floors) > 1 {
+		return m.Floors[0].Y - m.Floors[1].Y
+	}
+	return 6
+}
+
+// devText — поле text пропса-устройства по id ("" — нет пропса или текста):
+// так опознают коммутатор цеха (text "factory") и тип патрульного дроида.
+func (m *gameMap) devText(id string) string {
+	for i := range m.props {
+		if m.props[i].ID == id {
+			return m.props[i].Text
+		}
+	}
+	return ""
 }

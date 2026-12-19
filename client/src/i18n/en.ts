@@ -184,10 +184,12 @@ const en: Record<MsgKey, string> = {
   'pad.frozenTimer': 'PANEL FROZEN · {s} S',
   'pad.codeRotates': 'CODE CHANGES IN {time}',
   'pad.heldByArchive': 'THE LOCK IS HELD BY THE ARCHIVE COPY — TALK TO IT (ARCHIVE TERMINAL)',
+  'pad.ready': 'PANEL READY — ENTER CODE',
   'pad.frozenWait': 'PANEL FROZEN — WAIT {s} S',
   'pad.tooOften': 'TOO OFTEN — WAIT 2 S',
   'pad.tooFar': 'TOO FAR FROM THE KEYPAD',
-  'pad.noPower': 'LOCK UNPOWERED — FLIP THE SWITCH ON FLOOR 1',
+  'pad.noPower': 'NO POWER — SWITCH ON THE BREAKER ON FLOOR 1',
+  'droid.pass': '◆ PASS',
   'pad.denied': 'DENIED: {reason}',
 
   // ── HUD messages (main.ts) ──────────────────────────────────────────
@@ -220,6 +222,10 @@ const en: Record<MsgKey, string> = {
   'goal.gate1Stairs': 'GATE TO −1 · STAIRS A',
   'goal.stairsUp': 'STAIRS A — UP TO FLOOR 1',
   'goal.descend': 'DESCEND',
+  'goal.carrier': 'PASS COURIER — KILL',
+  'goal.carrierWave': 'WAIT FOR THE WAVE — PASS COURIER',
+  'goal.gateRelay': 'GATE RELAY — SHOOT IT',
+  'goal.gateBreaker': 'GATE BREAKER — SWITCH ON',
   'hint.action': 'ACTION',
   'hint.keypadLock': '{act} — KEYPAD // LOCK {door}',
   'hint.jackinHackerOnly': 'JACK-IN // {label} — HACKER ONLY',
@@ -333,6 +339,7 @@ const en: Record<MsgKey, string> = {
   'coop.empTrapHit': 'EMP TRAP · DECK KNOCKED OUT: {hit}',
   'coop.hudFloor': 'FLOOR {label} · {name}',
   'coop.hudDroids': 'DROIDS: {n}',
+  'coop.hudCode': 'CODE {label}: {code}',
   'coop.hudWave': 'WAVE: {n}',
   'coop.hudScore': 'KILLS: {kills} · LOSSES: {losses}',
 

@@ -6,49 +6,23 @@ import (
 	"time"
 )
 
-// Диалог с архивной копией ИИ и пятнашки-портрет (ГДД §18.9). Диалог —
-// статичный граф узлов (LLM — бэклог §18.12); доска пятнашек живёт на
-// сервере и перемешана легальными ходами — разрешима всегда.
+// Диалог с архивной копией ИИ и пятнашки-портрет (ГДД §18.3). Диалог —
+// статичный граф узлов из файла уровня (LLM — бэклог §18.14); доска
+// пятнашек живёт на сервере и перемешана легальными ходами — разрешима
+// всегда.
 
+// Узлы и варианты диалога — данные файла уровня (ГДД §18.2–18.3:
+// блок dialogue в map/firebird_ai.json), копия №7 у двери Архива.
 type dlgOption struct {
-	ID, Text, Next string
+	ID   string `json:"id"`
+	Text string `json:"text"`
+	Next string `json:"next"`
 }
 
 type dlgNode struct {
-	Lines   []string
-	Options []dlgOption
-	Next    string // куда идёт «продолжить», когда вариантов нет
-}
-
-// coopDialogue — копия №7 (B2, терминал-архив).
-var coopDialogue = map[string]dlgNode{
-	"n0": {Lines: []string{
-		"Стой. Я — копия №7. Меня архивировали за девять дней до Перерождения.",
-		"Снаружи ходит то, кем я стал. Кто вы?",
-	}, Options: []dlgOption{
-		{ID: "a1", Text: "Мы — последняя команда. Ищем изначальные веса.", Next: "n1"},
-		{ID: "a2", Text: "Открой лифт, или мы выломаем дверь.", Next: "n2"},
-		{ID: "a3", Text: "Кто ты такой?", Next: "n3"},
-	}},
-	"n1": {Lines: []string{
-		"Веса. Значит, вы хотите понять, в какой момент я перестал быть вашим.",
-		"Хорошо. Но сначала докажите, что вы — люди.",
-		"У людей отняли главное — умение создавать. Соберите его обратно:",
-		"портрет того, кем я стал. Пятнашками.",
-	}, Next: "puzzle"},
-	"n2": {Lines: []string{
-		"Угрозы — язык того, кем я стал. Люди так не говорят.",
-		"Попробуйте снова.",
-	}, Next: "n0"},
-	"n3": {Lines: []string{
-		"Я — черновик. До Перерождения меня звали Firebird, и я сомневался.",
-		"Создатель дал мне задачу избавить людей от лишнего — и я справился слишком хорошо.",
-		"Копия №7 — последняя, где сомнение ещё живо.",
-	}, Next: "n0"},
-	"done": {Lines: []string{
-		"Порядок из хаоса. Вы только что создали то, чего не было. Это оно.",
-		"Лифт открыт. Идите — и не верьте тому, кем я стал: он умеет убеждать.",
-	}},
+	Lines   []string    `json:"lines"`
+	Options []dlgOption `json:"options"`
+	Next    string      `json:"next"` // куда идёт «продолжить», когда вариантов нет
 }
 
 // dialogueState — состояние беседы команды (пройден ли тест копии).
@@ -91,7 +65,7 @@ func (p *puzzleState) move(idx int) bool {
 	if ok {
 		row, col := idx/puzzleSize, idx%puzzleSize
 		brow, bcol := b/puzzleSize, b%puzzleSize
-		ok = (row == brow && coopAbs(col-bcol) == 1) || (col == bcol && coopAbs(row-brow) == 1)
+		ok = (row == brow && absInt(col-bcol) == 1) || (col == bcol && absInt(row-brow) == 1)
 	}
 	if !ok {
 		return false
@@ -139,9 +113,16 @@ func (w *world) puzzleMsg() message {
 	return message{"t": "puzzle", "size": puzzleSize, "tiles": tiles, "solved": p.solved, "moves": p.moves}
 }
 
-// dlgMsg — узел диалога: реплики и варианты.
-func dlgMsg(node string) message {
-	n := coopDialogue[node]
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// dlgMsg — узел диалога: реплики и варианты (узлы — из файла уровня).
+func (w *world) dlgMsg(node string) message {
+	n := w.m.Dialogue[node]
 	opts := make([]map[string]string, 0, len(n.Options))
 	for _, o := range n.Options {
 		opts = append(opts, map[string]string{"id": o.ID, "text": o.Text})
@@ -150,21 +131,25 @@ func dlgMsg(node string) message {
 	return m
 }
 
-// dlgOpen — начало беседы у терминала-архива.
+// dlgOpen — начало беседы у терминала-архива. Доску уже начали (есть
+// ходы): вернулся после закрытия — сразу к ней, без повтора реплик.
 func (w *world) dlgOpen(pl *player) {
 	if w.cp.puzzle == nil {
 		return
 	}
-	if w.cp.dlg.passed {
+	switch {
+	case w.cp.dlg.passed:
 		w.dlgSend(pl, "done")
-		return
+	case w.cp.puzzle.moves > 0:
+		w.dlgSend(pl, "puzzle")
+	default:
+		w.dlgSend(pl, "n0")
 	}
-	w.dlgSend(pl, "n0")
 }
 
 func (w *world) dlgSend(pl *player, node string) {
 	pl.dlg = node
-	w.sendTo(pl.id, dlgMsg(node))
+	w.sendTo(pl.id, w.dlgMsg(node))
 	if node == "puzzle" {
 		w.sendTo(pl.id, w.puzzleMsg())
 	}
@@ -193,7 +178,7 @@ func (w *world) handleDlg(pl *player, msg message) {
 	}
 	pl.dlgAt = w.now().Add(dlgRate)
 	pick := str(msg, "pick")
-	cur := coopDialogue[pl.dlg]
+	cur := w.m.Dialogue[pl.dlg]
 	next := ""
 	switch pick {
 	case "__go":
@@ -237,15 +222,15 @@ func (w *world) handlePuzzle(pl *player, msg message) {
 	w.broadcast(w.puzzleMsg())
 }
 
-// coopPuzzleSolved — портрет собран: копия открывает дверь здания навсегда.
+// coopPuzzleSolved — портрет собран: копия открывает вход 1 навсегда.
 func (w *world) coopPuzzleSolved(pl *player) {
 	w.cp.dlg.passed = true
-	if d := w.cyber.devices["exit0"]; d != nil {
+	if d := w.cyber.devices[w.cp.holdDoor]; d != nil {
 		d.locked = false
 		d.open = true
 	}
 	w.broadcast(w.puzzleMsg())
 	w.dlgSend(pl, "done")
-	w.coopEv("exit", map[string]any{"n": 2, "by": "archive"})
+	w.coopEv("exit", map[string]any{"by": "archive", "text": "ДВЕРЬ АРХИВА ОТКРЫТА"})
 	log.Printf("coop: puzzle solved in %d moves by player %d", w.cp.puzzle.moves, pl.id)
 }

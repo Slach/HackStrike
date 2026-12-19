@@ -113,6 +113,8 @@ type player struct {
 	// последний полученный урон (база регена §18.1).
 	bot             *droidAI
 	dlg             string
+	empBlockUntil   time.Time // §18.8: ЭМИ-ловушка — до этого момента джек-ин закрыт
+	protectUntil    time.Time // §18.11 casual: защита после респауна (урон не проходит, дроиды не целиваются)
 	dlgAt, puzzleAt time.Time
 	hurtAt          time.Time
 }

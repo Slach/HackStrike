@@ -1,0 +1,82 @@
+package main
+
+import (
+	"log"
+	"time"
+)
+
+// Тревога (ГДД §18.7, §18.8): лазер-сигнализация и ИИ-защитник (§18.10)
+// поднимают тревогу на этаже — дроиды этажа идут к точке (вне прямой
+// видимости цели дроид идёт туда, а не к ближайшему игроку), схлопывается
+// таймер следующей волны; по спискам — двери закрываются и ловушки
+// включаются на время тревоги.
+
+const (
+	alarmHold = 20 * time.Second
+)
+
+// coopAlarm — тревога на этаже f в точке pos: дроиды к точке, волна,
+// двери (lock) и ловушки (arm) — на alarmHold.
+func (w *world) coopAlarm(f int, pos vec3, lock, arm []string) {
+	cp := w.cp
+	if f < 0 || f >= len(cp.floors) {
+		return
+	}
+	cp.hotspot[f] = alarmSpot{pos: pos, until: w.now().Add(alarmHold)}
+	now := w.now()
+	cp.floors[f].awake = true
+	if cp.floors[f].alive < coopWaveCap(w.m.Floors[f].Wave.Base, w.coopHumans()) {
+		cp.floors[f].nextWaveAt = now // следующая волна — сразу
+	}
+	for _, id := range lock {
+		if d := w.cyber.devices[id]; d != nil && d.kind == "door" && !d.locked {
+			d.open = false
+			cp.lockedUntil[id] = now.Add(alarmHold)
+		}
+	}
+	for _, id := range arm {
+		if d := w.cyber.devices[id]; d != nil && trapKinds[d.kind] && !d.disabled {
+			d.open = true
+			cp.armedUntil[id] = now.Add(alarmHold)
+		}
+	}
+	w.coopEv("alarm", map[string]any{"floor": w.m.Floors[f].N, "x": pos[0], "y": pos[1], "z": pos[2]})
+	log.Printf("coop: alarm on floor %s", w.m.Floors[f].Label)
+}
+
+// alarmSpot — точка тревоги: дроиды этажа идут сюда, пока не истекла.
+type alarmSpot struct {
+	pos   vec3
+	until time.Time
+}
+
+// alarmTick — обратный ход тревоги: двери открываются, временно
+// включённые ловушки гаснут, истёкшие точки исчезают.
+func (w *world) alarmTick() {
+	now := w.now()
+	for id, until := range w.cp.lockedUntil {
+		if !now.Before(until) {
+			if d := w.cyber.devices[id]; d != nil {
+				d.open = true
+			}
+			delete(w.cp.lockedUntil, id)
+		}
+	}
+	for id, until := range w.cp.armedUntil {
+		if !now.Before(until) {
+			if d := w.cyber.devices[id]; d != nil && trapKinds[d.kind] {
+				d.open = false
+			}
+			delete(w.cp.armedUntil, id)
+		}
+	}
+}
+
+// alarmTarget — точка тревоги этажа, если она активна (дроиды идут туда).
+func (w *world) alarmTarget(f int, now time.Time) (vec3, bool) {
+	s, ok := w.cp.hotspot[f]
+	if !ok || !now.Before(s.until) {
+		return vec3{}, false
+	}
+	return s.pos, true
+}

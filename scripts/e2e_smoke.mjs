@@ -188,7 +188,7 @@ check('после ухода 2v0 → 1v1', new Set(remaining).size === remaining
 }
 
 // --- 8. M5: данные — джек-ин, сеть, щит SRV, cp, decrypt, codes (§16) ---
-// Хайст проверяем хакером от t1: portscan раскрывает сеть, щит SRV1 отбивает
+// Хайст проверяем хакером от t1: portscan раскрывает сеть, щит DOORKEY отбивает
 // первые попытки взлома, trojan даёт владение → листинг → cp door_key на
 // деку → decrypt на SRV (NPU ×3) → codes.door команде. Замок d3 физически
 // (клавиатура на 2F) в e2e не открываем — только denied too_far издалека.
@@ -233,7 +233,7 @@ check('после ухода 2v0 → 1v1', new Set(remaining).size === remaining
     const s = [...H.msgs].reverse().find((m) => m.t === 'scan')
     return s ? s.devices.map((d) => d.id) : []
   }
-  const need = ['srv1', 'netsafe', 'd3']
+  const need = ['doorkey', 'netsafe', 'd3']
   for (let i = 0; i < 12 && !need.every((id) => seenIDs().includes(id)); i++) {
     send(H, { t: 'run', prog: 'portscan' })
     // ждать ПОЛНОГО завершения скана (scan шлётся по завершении); посылать
@@ -248,7 +248,7 @@ check('после ухода 2v0 → 1v1', new Set(remaining).size === remaining
     await sleep(200)
   }
   const ids = seenIDs()
-  check('M5: portscan раскрыл SRV1/NETSAFE/d3', need.every((id) => ids.includes(id)), `раскрыто ${ids.length} устройств`)
+  check('M5: portscan раскрыл DOORKEY/NETSAFE/d3', need.every((id) => ids.includes(id)), `раскрыто ${ids.length} устройств`)
 
   // дать портсканам завершиться — иначе слоты RAM заняты и следующий запуск
   // получит ram_full вместо честной попытки
@@ -270,21 +270,21 @@ check('после ухода 2v0 → 1v1', new Set(remaining).size === remaining
     return true
   }
   let started = false
-  for (let i = 0; i < 4 && !started; i++) started = await tryProg('vulnscan', 'srv1')
+  for (let i = 0; i < 4 && !started; i++) started = await tryProg('vulnscan', 'doorkey')
   await sleep(3400)
-  const srvVulned = [...H.msgs].reverse().find((m) => m.t === 'scan')?.devices.find((d) => d.id === 'srv1')?.vulned
-  check('M5: щит SRV1 отбил 3 попытки, затем vulnscan прошёл', shields === 3 && srvVulned === true, `отбоев=${shields}`)
+  const srvVulned = [...H.msgs].reverse().find((m) => m.t === 'scan')?.devices.find((d) => d.id === 'doorkey')?.vulned
+  check('M5: щит DOORKEY отбил 3 попытки, затем vulnscan прошёл', shields === 3 && srvVulned === true, `отбоев=${shields}`)
 
-  send(H, { t: 'run', prog: 'trojan', dev: 'srv1' })
+  send(H, { t: 'run', prog: 'trojan', dev: 'doorkey' })
   await sleep(2600)
-  const srvDev = [...H.msgs].reverse().find((m) => m.t === 'scan')?.devices.find((d) => d.id === 'srv1')
+  const srvDev = [...H.msgs].reverse().find((m) => m.t === 'scan')?.devices.find((d) => d.id === 'doorkey')
   const key = srvDev?.data?.[0]?.n
-  check('M5: trojan на SRV1, door_key в листинге владельца', srvDev?.owner === wH.id && !!key && key.startsWith('door_key'), key)
+  check('M5: trojan на DOORKEY, door_key в листинге владельца', srvDev?.owner === wH.id && !!key && key.startsWith('door_key'), key)
 
-  // cp door_key srv1 → deck (источник остаётся, §16.2 ревизия 3)
-  send(H, { t: 'run', prog: 'cp', dev: 'srv1', dst: 'deck', data: key })
+  // cp door_key doorkey → deck (источник остаётся, §16.2 ревизия 3)
+  send(H, { t: 'run', prog: 'cp', dev: 'doorkey', dst: 'deck', data: key })
   const cpStart = await waitNew(H, 'deck', 5000, (m) => (m.progs || []).some((p) => p.prog === 'cp' && p.data === key)).catch(() => null)
-  check('M5: cp door_key srv1→deck запущен (мб/скорость в процессе)', !!cpStart && cpStart.progs.some((p) => p.prog === 'cp' && p.mbLeft > 0))
+  check('M5: cp door_key doorkey→deck запущен (мб/скорость в процессе)', !!cpStart && cpStart.progs.some((p) => p.prog === 'cp' && p.mbLeft > 0))
   let copied = false
   for (let i = 0; i < 250 && !copied; i++) {
     const d = [...H.msgs].reverse().find((m) => m.t === 'deck')
@@ -293,10 +293,10 @@ check('после ухода 2v0 → 1v1', new Set(remaining).size === remaining
   }
   check('M5: door_key приехал на деку', copied)
 
-  // decrypt на SRV1 (NPU ×3 → 6 МБ/с): 60 МБ ≈ 10 с → codes.door команде
-  send(H, { t: 'run', prog: 'decrypt', dev: 'srv1', data: key })
+  // decrypt на DOORKEY (NPU ×3 → 6 МБ/с): 60 МБ ≈ 10 с → codes.door команде
+  send(H, { t: 'run', prog: 'decrypt', dev: 'doorkey', data: key })
   const codes = await waitNew(H, 'codes', 20000, (m) => !!m.door).catch(() => null)
-  check('M5: decrypt на SRV1 → codes.door команде', !!codes && /^\d{4}$/.test(codes.door), codes?.door)
+  check('M5: decrypt на DOORKEY → codes.door команде', !!codes && /^\d{4}$/.test(codes.door), codes?.door)
 
   // замок d3 — физический ввод у клавиатуры: издалека denied too_far
   send(H, { t: 'jackout' })

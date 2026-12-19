@@ -694,7 +694,7 @@ func TestEmbeddedMapCyber(t *testing.T) {
 	// c12 s3—cam3, c13 s3—cam4).
 	// §14.6.1 (ревизия v1): огонь lv1..lv3 — НЕ устройство; клапаны
 	// v1..v3 — устройства (+3 к графе), кабели c15/c16/c17 (+3).
-	// итерация 3 (§16.5): SRV1 — +1 устройство и +2 кабеля (c33/c34 к s1/s2);
+	// итерация 3 (§16.5): DOORKEY — +1 устройство и +2 кабеля (c33/c34 к s1/s2);
 	// код-замок: d4/d5/d6 — +3 двери и +3 кабеля (c35–c37 к s3); клавиатуры
 	// на ОБЕИХ сторонах d3–d6 — +8 устройств и +8 кабелей (c380–c387 к s3).
 	// итерация 5 (§16.6): NETSAFE — +1 устройство и +1 кабель (c38 к s3, ветка 10).
@@ -2653,7 +2653,7 @@ func cpSetup(t *testing.T) (*world, *player, *time.Time) {
 	runAndWaitM2(w, h, message{"t": "run", "prog": "portscan"})
 	ensureVulned(w, h, "t1")
 	runAndWaitM2(w, h, message{"t": "run", "prog": "trojan", "dev": "t1"})
-	// §16.5: door_key сеется на SRV1 (за щитом); трансферные тесты проверяют
+	// §16.5: door_key сеется на DOORKEY (за щитом); трансферные тесты проверяют
 	// механику cp/mv/rm — кладём item прямо на захваченный t1.
 	w.cyber.devices["t1"].items = append(w.cyber.devices["t1"].items, dataItem{Name: "door_key", MB: 60, Enc: true})
 	w.takeOut()
@@ -3010,23 +3010,23 @@ func TestDeathWipesDeckMEM(t *testing.T) {
 
 // TestSeedTwoDoorKeys — решение владельца 2026-11-17: door_key сеется ДВУМЯ
 // копиями (t1+t2), rm убивает навсегда — матч-киллер исключён наличием
-// TestSeedDoorKeyOnSrv1 — §16.5 (ревизия 2026-11-18): door_key живёт на SRV1
-// (одна копия — соревноваться короче), SRV1 стартует со щитом ×3, имя ключа —
+// TestSeedDoorKeyOnDoorkey — §16.5 (ревизия 2026-11-18): door_key живёт на DOORKEY
+// (одна копия — соревноваться короче), DOORKEY стартует со щитом ×3, имя ключа —
 // поколение door_keyYYYYMMDDHHII.
-func TestSeedDoorKeyOnSrv1(t *testing.T) {
-	// SRV1 живёт во встроенной карте — крошечный cyberTestWorld его не несёт.
+func TestSeedDoorKeyOnDoorkey(t *testing.T) {
+	// DOORKEY живёт во встроенной карте — крошечный cyberTestWorld его не несёт.
 	w := newWorld(mustParseEmbeddedMap(t))
 	now := time.Now()
 	w.now = func() time.Time { return now }
-	srv := w.cyber.devices["srv1"]
+	srv := w.cyber.devices["doorkey"]
 	if srv == nil {
-		t.Fatalf("map must carry srv1")
+		t.Fatalf("map must carry doorkey")
 	}
 	if srv.shield != 3 {
-		t.Fatalf("srv1 shield = %d, want 3", srv.shield)
+		t.Fatalf("doorkey shield = %d, want 3", srv.shield)
 	}
 	if len(srv.items) != 1 || !strings.HasPrefix(srv.items[0].Name, "door_key") || srv.items[0].MB != 60 {
-		t.Fatalf("srv1 must hold one door_key generation, items=%v", srv.items)
+		t.Fatalf("doorkey must hold one door_key generation, items=%v", srv.items)
 	}
 	if w.cyber.devices["t1"].items != nil || w.cyber.devices["t2"].items != nil {
 		t.Fatalf("t1/t2 must not hold door_key anymore")
@@ -3045,7 +3045,7 @@ func TestSeedDoorKeyOnSrv1(t *testing.T) {
 		t.Fatalf("current and previous generation codes must be valid")
 	}
 	// Решение владельца: все поколения матча копятся (6 × 60 = 360 ≤ 512):
-	// хакер без SRV1 не знает, какой ключ валидный. Ещё 4 ротации → всего 6.
+	// хакер без DOORKEY не знает, какой ключ валидный. Ещё 4 ротации → всего 6.
 	for i := 0; i < 4; i++ {
 		now = now.Add(121 * time.Second)
 		w.simulateTick()
@@ -3098,6 +3098,20 @@ func TestCodeLock(t *testing.T) {
 	if _, has := hint["match"]; !has {
 		t.Fatalf("wrong code must carry N/4 hint")
 	}
+	// rev 2026-11-30: маска разрядов — len 4, число true == match
+	mask, ok := hint["mask"].([]bool)
+	if !ok || len(mask) != 4 {
+		t.Fatalf("wrong code must carry 4-digit mask, got %+v", hint["mask"])
+	}
+	trues := 0
+	for _, b := range mask {
+		if b {
+			trues++
+		}
+	}
+	if trues != hint["match"].(int) {
+		t.Fatalf("mask trues (%d) must equal match (%v)", trues, hint["match"])
+	}
 	// анти-флуд 1/2 с: повтор сразу не перебирает код, но отвечает
 	// (match=-1) — молчание вешало панель на «ПРОВЕРКА…»
 	w.handleMessage(h, message{"t": "enter", "dev": "d3", "code": "1111"})
@@ -3105,6 +3119,10 @@ func TestCodeLock(t *testing.T) {
 	for _, om := range w.takeOut() {
 		if om.msg["t"] == "code" && om.msg["match"] == -1 {
 			flooded = true
+			// на флуд маска не отдаётся: спам-перебор не должен кормить инфой
+			if _, has := om.msg["mask"]; has {
+				t.Fatalf("flood answer must not carry mask, got %+v", om.msg)
+			}
 		}
 	}
 	if !flooded {
@@ -3226,7 +3244,7 @@ func TestDoorKeyRotationInvalidatesKnownCode(t *testing.T) {
 // --- §16.4 decrypt ------------------------------------------------------------
 
 // decryptWorld — мир для decrypt-тестов: cyberTestWorld + SRV-станция на s1
-// (cable 20). seedData сеет door_key на SRV1 сам (§16.5).
+// (cable 20). seedData сеет door_key на DOORKEY сам (§16.5).
 func decryptWorld(t *testing.T) (*world, *player, *time.Time) {
 	t.Helper()
 	const j = `{
@@ -3242,7 +3260,7 @@ func decryptWorld(t *testing.T) (*world, *player, *time.Time) {
 	  {"kind":"radio","id":"r1","pos":[20,1,5],"radius":8},
 	  {"kind":"switch","id":"s1","pos":[5,1,15]},
 	  {"kind":"switch","id":"s2","pos":[35,1,25]},
-	  {"kind":"srv","id":"srv1","pos":[20,1,33]},
+	  {"kind":"srv","id":"doorkey","pos":[20,1,33]},
 	  {"kind":"safe","id":"netsafe","pos":[20,1,27]},
 	  {"kind":"physafe","id":"physafe","pos":[20,1,36]},
 	  {"kind":"door","id":"d1","pos":[20,1,20],"size":[4,3,0.3],"axis":"x","to":"s1"},
@@ -3250,7 +3268,7 @@ func decryptWorld(t *testing.T) (*world, *player, *time.Time) {
 	  {"kind":"cable","id":"c2","from":"t2","to":"s2"},
 	  {"kind":"cable","id":"c3","from":"s1","to":"s2","points":[[5,1.15,15],[5,1.15,28],[35,1.15,28],[35,1.15,25]]},
 	  {"kind":"cable","id":"c4","from":"s1","to":"d1"},
-	  {"kind":"cable","id":"c5","from":"s1","to":"srv1","bw":20},
+	  {"kind":"cable","id":"c5","from":"s1","to":"doorkey","bw":20},
 	  {"kind":"cable","id":"c6","from":"s1","to":"netsafe","bw":10}
 	 ]}`
 	m, err := parseGameMap([]byte(j))
@@ -3264,9 +3282,9 @@ func decryptWorld(t *testing.T) (*world, *player, *time.Time) {
 	w.takeOut()
 	jackAt(w, h, "t1")
 	// Троян на SRV ставим напрямую (щит — механика vulnscan/trojan, здесь не
-	// тестируется); знания скана — напрямую (топология t1-s1-srv1 тривиальна).
-	w.cyber.devices["srv1"].owner = h.id
-	h.scanned = map[string]bool{"t1": true, "srv1": true}
+	// тестируется); знания скана — напрямую (топология t1-s1-doorkey тривиальна).
+	w.cyber.devices["doorkey"].owner = h.id
+	h.scanned = map[string]bool{"t1": true, "doorkey": true}
 	w.takeOut()
 	return w, h, &clock
 }
@@ -3286,11 +3304,11 @@ func hasWire(out []outMsg, to uint64, typ string) bool {
 // mid-job джобу не отменяет (перехват).
 func TestDecryptSrvJob(t *testing.T) {
 	w, h, clock := decryptWorld(t)
-	srv := w.cyber.devices["srv1"]
+	srv := w.cyber.devices["doorkey"]
 	if len(srv.items) == 0 || !srv.items[0].Enc {
-		t.Fatalf("seedData must leave an encrypted door_key on srv1")
+		t.Fatalf("seedData must leave an encrypted door_key on doorkey")
 	}
-	w.handleMessage(h, message{"t": "run", "prog": "decrypt", "dev": "srv1", "data": srv.items[0].Name})
+	w.handleMessage(h, message{"t": "run", "prog": "decrypt", "dev": "doorkey", "data": srv.items[0].Name})
 	if len(srv.jobs) != 1 {
 		t.Fatalf("srv job not started")
 	}
@@ -3340,7 +3358,7 @@ func TestDecryptSrvJob(t *testing.T) {
 // TestJackinAlwaysSendsScan — плейтест-баг 2026-11-20: jackin при
 // scanned==nil (новый матч / реконнект) молчал — клиентский hackview
 // доживал со картой прошлой сессии до первого portscan («denied too_far,
-// а на карте srv1 есть»). §12.5: точка входа известна всегда → scan
+// а на карте doorkey есть»). §12.5: точка входа известна всегда → scan
 // обязан уйти при ЛЮБОМ jackin.
 func TestJackinAlwaysSendsScan(t *testing.T) {
 	w, h, _ := decryptWorld(t)
@@ -3366,9 +3384,9 @@ func TestJackinAlwaysSendsScan(t *testing.T) {
 
 func TestDecryptRmMidJob(t *testing.T) {
 	w, h, clock := decryptWorld(t)
-	srv := w.cyber.devices["srv1"]
+	srv := w.cyber.devices["doorkey"]
 	name := srv.items[0].Name
-	w.handleMessage(h, message{"t": "run", "prog": "decrypt", "dev": "srv1", "data": name})
+	w.handleMessage(h, message{"t": "run", "prog": "decrypt", "dev": "doorkey", "data": name})
 	if len(srv.jobs) != 1 {
 		t.Fatalf("srv job not started")
 	}
@@ -3460,10 +3478,10 @@ func TestDecryptDeckJob(t *testing.T) {
 // ×0.5 (3 МБ/с): на 10-й секунде ни одна не готова, к 21-й — обе.
 func TestDecryptNpuQueue(t *testing.T) {
 	w, h, clock := decryptWorld(t)
-	srv := w.cyber.devices["srv1"]
+	srv := w.cyber.devices["doorkey"]
 	srv.items = append(srv.items, dataItem{Name: "door_key_2", MB: 60, Enc: true})
-	w.handleMessage(h, message{"t": "run", "prog": "decrypt", "dev": "srv1", "data": srv.items[0].Name})
-	w.handleMessage(h, message{"t": "run", "prog": "decrypt", "dev": "srv1", "data": "door_key_2"})
+	w.handleMessage(h, message{"t": "run", "prog": "decrypt", "dev": "doorkey", "data": srv.items[0].Name})
+	w.handleMessage(h, message{"t": "run", "prog": "decrypt", "dev": "doorkey", "data": "door_key_2"})
 	if len(srv.jobs) != 2 {
 		t.Fatalf("two jobs must queue, got %d", len(srv.jobs))
 	}
@@ -3869,7 +3887,7 @@ func TestMatchResetCyberState(t *testing.T) {
 	t1.antivirused = h.id
 	d1 := w.cyber.devices["d1"]
 	d1.open = true
-	srv := w.cyber.devices["srv1"]
+	srv := w.cyber.devices["doorkey"]
 	srv.jobs = append(srv.jobs, &devJob{id: 1, data: "x", mb: 10, by: h.id, team: h.team, progress: 5})
 	h.scanned["netsafe"] = true
 	w.matchActive = false
