@@ -433,6 +433,9 @@ export class CoopUI {
       case 'power':
         if (ev.on === true) this.toast(t('coop.shaftPower'), 4000)
         break
+      case 'drain':
+        if (ev.on === true) this.toast(t('coop.drainOpened'), 4000)
+        break
       case 'ai':
         this.toast(ev.text ?? t('coop.firebirdActs'), 5000)
         break

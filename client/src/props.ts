@@ -417,6 +417,9 @@ export class PropsView {
         case 'breaker':
           view.buildBreaker(prop.id, prop.pos)
           break
+        case 'drain':
+          view.buildDrain(prop.id, prop.pos)
+          break
         case 'crusher':
         case 'trapdoor':
         case 'compactor':
@@ -1300,6 +1303,22 @@ export class PropsView {
     this.coopInfo.set(id, { kind: 'breaker', label: t('prop.breaker'), pos: [pos[0], pos[1], pos[2]], size: [0.6, 1.2, 0.24] })
   }
 
+  /** §18.8: контроллер слива затопляемой камеры — кабина с вентилем и метка
+   *  «[ДЕЙСТВИЕ] ОТКРЫТЬ»: space у слива открывает его любому классу
+   *  (запрос owner 2026-12-20). */
+  private buildDrain(id: string, pos: readonly [number, number, number]): void {
+    const cab = MeshBuilder.CreateBox(`prop.${id}`, { width: 0.4, height: 1, depth: 0.3 }, this.scene)
+    cab.position.set(pos[0], pos[1] + 0.5, pos[2])
+    cab.material = this.mats.body
+    cab.isPickable = false
+    const wheel = MeshBuilder.CreateCylinder(`prop.${id}.wheel`, { diameter: 0.36, height: 0.08 }, this.scene)
+    wheel.position.set(pos[0], pos[1] + 0.8, pos[2] + 0.2)
+    wheel.rotation.x = Math.PI / 2
+    wheel.material = this.mats.coopRed
+    wheel.isPickable = false
+    this.coopInfo.set(id, { kind: 'drain', label: t('prop.drain'), pos: [pos[0], pos[1], pos[2]], size: [0.4, 1, 0.3] })
+  }
+
   private buildValve(id: string, pos: readonly [number, number, number]): void {
     const ceiling = pos[1] > 5 // v1/v2 под плитой (y≈6.1), v3 под крышей (y≈14.1)
     const cab = MeshBuilder.CreateBox(`prop.${id}`, { width: 0.5, height: 0.85, depth: 0.3 }, this.scene)
@@ -1500,6 +1519,18 @@ export class PropsView {
             const info = this.coopInfo.get(p.id)
             if (info !== undefined) info.label = open ? t('prop.breakerOn') : t('prop.breaker')
             dirty = true
+          }
+          break
+        }
+        case 'drain': {
+          // Слив (§18.8): метка меняется по open из снапа — открыт/закрыт.
+          const info = this.coopInfo.get(p.id)
+          if (info !== undefined && p.open !== undefined) {
+            const label = p.open === true ? t('prop.drainOpen') : t('prop.drain')
+            if (info.label !== label) {
+              info.label = label
+              dirty = true
+            }
           }
           break
         }

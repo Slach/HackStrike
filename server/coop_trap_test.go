@@ -472,3 +472,21 @@ func TestTrapShotable(t *testing.T) {
 		t.Fatalf("shot mine must explode")
 	}
 }
+
+// Мясо открывает слив space'ом (§18.8 rev 2026-12-20): любой класс у
+// контроллера слива запускает осушение камеры; закрыть обратно может только
+// хакер (ctrl).
+func TestCoopMeatOpensDrain(t *testing.T) {
+	w, _, pl := coopTestWorld(t)
+	d := w.cyber.devices["dr-2a"]
+	if d == nil || d.open {
+		t.Fatalf("dr-2a must exist and start closed: %+v", d)
+	}
+	pl.pos = vec3{40.6, -12, 21.4} // у слива на −2 (пол −12, слив на стене)
+	if !w.coopInteract(pl) {
+		t.Fatalf("space near drain must be handled")
+	}
+	if !d.open {
+		t.Fatalf("meat space must open the drain: open=%v", d.open)
+	}
+}
