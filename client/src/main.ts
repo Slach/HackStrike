@@ -839,6 +839,7 @@ const sock = new GameSocket({
             {
               id: d.id,
               x: d.x,
+              y: d.y, // этаж — фильтр кибер-слоя миникарты (§13.8, баг 2026-12-20)
               z: d.z,
               kind: d.kind === 'cable' ? 'switch' : d.kind,
               owner: d.owner,

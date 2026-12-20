@@ -50,6 +50,10 @@ export interface MiniCyberDev {
   id: string
   x: number
   z: number
+  /** Высота (этаж) — фильтр слоя по этажу игрока в коопе (§13.8): этажи
+   *  стоят по Y, миникарта сверху — чужие этажи проецировались бы в те же
+   *  пиксели и кибер-слой превращался в лабиринт (баг owner 2026-12-20). */
+  y?: number
   kind: MiniPropKind
   owner: number | null
   links: readonly string[]
@@ -141,10 +145,19 @@ export class Minimap {
         ctx.strokeRect(x, y, rw, rh)
       }
     }
-    if (cyber !== null) this.drawCyberVisionZones(cyber)
-    if (cyber !== null) this.drawCyberLinks(cyber)
+    // Кооп (§13.8, баг owner 2026-12-20 «миникарта перегружена»): этажи
+    // стоят по Y, а миникарта рисуется сверху — без фильтра устройства всех
+    // десяти этажей проецировались бы в одни и те же пиксели (кольца
+    // владения, кабели, ореолы и зоны камер в одну кучу). Как пропсы —
+    // только диапазон текущего этажа; арена (span=null) без фильтра.
+    const cyberDev =
+      cyber === null
+        ? []
+        : cyber.devices.filter((d) => d.y === undefined || (span !== null && d.y >= span.lo - 1.2 && d.y <= span.hi + 1.2))
+    if (cyber !== null) this.drawCyberVisionZones(cyber, cyberDev)
+    if (cyber !== null) this.drawCyberLinks(cyberDev)
     this.drawProps(props, span)
-    if (cyber !== null) this.drawCyberStatus(cyber)
+    if (cyber !== null) this.drawCyberStatus(cyber, cyberDev)
     // Союзники — заливка цветом команды + контрастная обводка (BlackHat —
     // чёрный дот с белой обводкой, иначе не виден на тёмной карте).
     ctx.fillStyle = teamCss(myTeam)
@@ -371,9 +384,9 @@ export class Minimap {
   }
 
   /** Кибер-слой (§13.8): зоны видимости СВОИХ камер — под контентом. */
-  private drawCyberVisionZones(cyber: MiniCyber): void {
+  private drawCyberVisionZones(cyber: MiniCyber, devices: readonly MiniCyberDev[]): void {
     const ctx = this.ctx
-    for (const d of cyber.devices) {
+    for (const d of devices) {
       if (d.kind !== 'camera' || d.owner === null || d.owner !== cyber.myId) continue
       const r = CAM_VISION_RADIUS * this.scale
       ctx.fillStyle = CYBER_VISION_FILL
@@ -387,12 +400,13 @@ export class Minimap {
   }
 
   /** Связи раскрытых устройств (дедуп по паре): кабель сплошной, радио пунктир. */
-  private drawCyberLinks(cyber: MiniCyber): void {
+  private drawCyberLinks(devices: readonly MiniCyberDev[]): void {
     const ctx = this.ctx
-    const byId = new Map(cyber.devices.map((d): [string, MiniCyberDev] => [d.id, d]))
+    // byId — только устройства этажа: связи на чужой этаж отсеиваются сами.
+    const byId = new Map(devices.map((d): [string, MiniCyberDev] => [d.id, d]))
     const seen = new Set<string>()
     ctx.lineWidth = 1
-    for (const d of cyber.devices) {
+    for (const d of devices) {
       for (const l of d.links) {
         const o = byId.get(l)
         if (o === undefined) continue
@@ -412,9 +426,9 @@ export class Minimap {
   }
 
   /** Владение (кольцо цвета команды) + статусы M3 (ореолы как в деке). */
-  private drawCyberStatus(cyber: MiniCyber): void {
+  private drawCyberStatus(cyber: MiniCyber, devices: readonly MiniCyberDev[]): void {
     const ctx = this.ctx
-    for (const d of cyber.devices) {
+    for (const d of devices) {
       const x = this.px(d.x)
       const y = this.pz(d.z)
       if (d.owner !== null) {

@@ -51,14 +51,18 @@ export function puzzleCanMove(idx: number, blank: number, size = PUZZLE_SIZE): b
 /** Хоткей варианта диалога: «1»…«9» (верхний ряд и Numpad) — вариант с
  *  этим номером, Enter — первый (для реплики без вариантов это «продолжить»).
  *  Номера за пределами списка, повторы и всё прочее — null (не наша клавиша). */
-export function dlgHotkeyPick(key: string, count: number, repeat = false): number | null {
+/** Выбор варианта реплики диалога по HOTKEY. Аргумент — `e.code`
+ *  (физическая клавиша), НЕ `e.key`: у цифр key — это '1'..'9', и regex
+ *  Digit/Numpad по нему не срабатывал вовсе — цифры были мертвы, работал
+ *  только Enter (баг owner 2026-12-20). code — раскладка-независим. */
+export function dlgHotkeyPick(code: string, count: number, repeat = false): number | null {
   if (repeat || count === 0) return null
-  const m = /^(?:Digit|Numpad)([1-9])$/.exec(key)
+  const m = /^(?:Digit|Numpad)([1-9])$/.exec(code)
   if (m !== null) {
     const i = Number(m[1]) - 1
     return i < count ? i : null
   }
-  return key === 'Enter' ? 0 : null
+  return code === 'Enter' || code === 'NumpadEnter' ? 0 : null
 }
 
 /** Можно ли бить по реле: ближайшая стена должна быть СТРОГО ближе коробки
@@ -196,11 +200,15 @@ export class CoopUI {
           return
         }
         if (must('coopDlg').classList.contains('hidden')) return // доска пятнашек
-        const pick = dlgHotkeyPick(e.key, this.dlgButtons.length, e.repeat)
-        if (pick === null) return
+        // Цифры/Enter при открытом диалоге ПОГЛОЩАЮТСЯ даже вне диапазона
+        // вариантов: иначе Digit5 улетал бы в программу деки (Digit1..6 =
+        // portscan..), пока модалка открыта.
+        const m = /^(?:Digit|Numpad)([1-9])$/.exec(e.code)
+        if (m === null && e.code !== 'Enter' && e.code !== 'NumpadEnter') return
         e.preventDefault()
         e.stopPropagation()
-        this.dlgButtons[pick]?.click()
+        const pick = dlgHotkeyPick(e.code, this.dlgButtons.length, e.repeat)
+        if (pick !== null) this.dlgButtons[pick]?.click()
       },
       true,
     )

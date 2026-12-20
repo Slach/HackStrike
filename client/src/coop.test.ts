@@ -239,5 +239,11 @@ describe('dlgHotkeyPick', () => {
   it('Enter — первый вариант (продолжить без вариантов)', () => {
     expect(dlgHotkeyPick('Enter', 2)).toBe(0)
     expect(dlgHotkeyPick('Enter', 0)).toBeNull()
+    expect(dlgHotkeyPick('NumpadEnter', 2)).toBe(0)
+  })
+
+  it('регрессия 2026-12-20: функция ждёт e.code, не e.key — «1» (key) не вариант', () => {
+    expect(dlgHotkeyPick('1', 3)).toBeNull()
+    expect(dlgHotkeyPick('Digit1', 3)).toBe(0)
   })
 })
