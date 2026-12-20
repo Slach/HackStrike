@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { parseServerMessage } from './net'
 import {
+  dlgHotkeyPick,
   knownCodes,
   type AABB,
   INTRO_LINES,
@@ -218,5 +219,25 @@ describe('knownCodes — строка кодов шлюзов в HUD (§18.6)', 
       'CODE −1: 4271  ·  CODE −3: 9012',
     )
     expect(knownCodes({})).toBe('')
+  })
+})
+
+describe('dlgHotkeyPick', () => {
+  it('цифры выбирают вариант по номеру', () => {
+    expect(dlgHotkeyPick('Digit1', 3)).toBe(0)
+    expect(dlgHotkeyPick('Digit3', 3)).toBe(2)
+    expect(dlgHotkeyPick('Numpad2', 3)).toBe(1)
+  })
+
+  it('за пределами списка, ноль и повтор — ничего', () => {
+    expect(dlgHotkeyPick('Digit4', 3)).toBeNull()
+    expect(dlgHotkeyPick('Digit0', 3)).toBeNull()
+    expect(dlgHotkeyPick('Digit1', 3, true)).toBeNull()
+    expect(dlgHotkeyPick('KeyQ', 3)).toBeNull()
+  })
+
+  it('Enter — первый вариант (продолжить без вариантов)', () => {
+    expect(dlgHotkeyPick('Enter', 2)).toBe(0)
+    expect(dlgHotkeyPick('Enter', 0)).toBeNull()
   })
 })

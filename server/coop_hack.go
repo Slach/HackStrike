@@ -177,6 +177,11 @@ func (w *world) coopRelayDead(r *relayState, by *player) {
 			continue
 		}
 		d.disabled = true
+		// ловушка, пойманная реле посреди цикла, больше не тикает (trapTick
+		// её пропускает) — фазу гасим сразу, иначе «strike» зависал навсегда
+		if t := w.trapBy(id); t != nil {
+			t.st = "idle"
+		}
 		switch d.kind {
 		case "gas":
 			d.open = false

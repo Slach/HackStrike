@@ -1,7 +1,10 @@
 // Ловушки коопа (ГДД §18.8): корпуса ловушек и их жизнь по снапшоту.
 // Модуль PropsView (props.ts) строит меши из /api/map и двигает их по
 // snap.props: фаза st (idle|warn|strike|hold|recover) — телеграф в warn
-// (предупреждающая пульсация), удар — по типу. Babylon — точечные импорты.
+// (янтарная пульсация зоны), удар — красная зона. У каждой ловушки — ЗОНА
+// поражения рамкой на полу (floorY из карты): в покое тусклая, чтобы было
+// видно, где опасно ещё до срабатывания. dead — обгоревший корпус, off —
+// обесточена (индикаторы погашены). Babylon — точечные импорты.
 
 import { Mesh } from '@babylonjs/core/Meshes/mesh'
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder'
@@ -19,10 +22,15 @@ export interface TrapProp {
   style: string
 }
 
-/** Что рисует каждый тип: тело, подсветка-телеграф, подвижные части. */
+/** Что рисует каждый тип: тело, зона поражения на полу, подвижные части. */
 interface TrapView {
   body: Mesh[]
-  warn: Mesh // телеграф: горит в фазе warn
+  zone: Mesh[] // рамка (4 бруса) + заливка на полу — материал по фазе
+  column?: Mesh // дробитель: столб под плитой — виден в телеграфе и ударе
+  beacon?: Mesh // маяк телеграфа для прочих ловушек (виден издалека)
+  parts: Mesh[] // всё, что чернеет при dead
+  floor: number
+  lastDead: boolean
   slab?: Mesh // дробитель — плита
   panel?: Mesh // люк — панель пола
   walls?: [Mesh, Mesh] // компактор — стенки
@@ -56,8 +64,45 @@ export class TrapViews {
       strike: mk('strike', TRAP_COLOR.strike, 1.0),
       idle: mk('idle', TRAP_COLOR.idle, 0.35),
       water: mk('water', [0.1, 0.45, 0.8], 0.25),
+      char: mk('char', [0.02, 0.02, 0.02], 0), // обгоревший корпус разбитой ловушки
     }
     this.mats.water.alpha = 0.45
+    // зоны: рамка и заливка — свои материалы (альфа анимируется в update)
+    this.mats.zoneIdle = this.zoneMat('zoneIdle', TRAP_COLOR.idle)
+    this.mats.zoneWarn = this.zoneMat('zoneWarn', TRAP_COLOR.warn)
+    this.mats.zoneStrike = this.zoneMat('zoneStrike', TRAP_COLOR.strike)
+  }
+
+  private zoneMat(name: string, c: [number, number, number]): StandardMaterial {
+    const m = new StandardMaterial(`trap.${name}`, this.scene)
+    m.diffuseColor = Color3.Black()
+    m.emissiveColor = new Color3(c[0], c[1], c[2])
+    m.specularColor = Color3.Black()
+    m.alpha = 0.3
+    m.disableLighting = true
+    return m
+  }
+
+  /** Зона поражения на полу: заливка + рамка (брус 0,08 м) по контуру
+   *  w×d с центром (x, z). */
+  private zone(x: number, z: number, w: number, d: number, floor: number, id: string): Mesh[] {
+    const out: Mesh[] = []
+    const bar = 0.08
+    const y = floor + 0.025
+    const fill = this.box(`trap.${id}.zone`, w, 0.02, d, this.mats.zoneIdle)
+    fill.position.set(x, y, z)
+    out.push(fill)
+    for (const [dx, dz, bw, bd] of [
+      [0, -d / 2 + bar / 2, w, bar],
+      [0, d / 2 - bar / 2, w, bar],
+      [-w / 2 + bar / 2, 0, bar, d],
+      [w / 2 - bar / 2, 0, bar, d],
+    ]) {
+      const b = this.box(`trap.${id}.zbar`, bw, 0.03, bd, this.mats.zoneIdle)
+      b.position.set(x + dx, y + 0.01, z + dz)
+      out.push(b)
+    }
+    return out
   }
 
   private box(name: string, w: number, h: number, d: number, mat: StandardMaterial): Mesh {
@@ -71,9 +116,26 @@ export class TrapViews {
   build(p: TrapProp): void {
     const [x, y, z] = p.pos
     const [w, h, d] = p.size
-    const v: TrapView = { body: [], warn: this.box(`trap.${p.id}.warn`, w + 0.1, 0.06, d + 0.1, this.mats.warn) }
-    v.warn.position.set(x, this.floorY(y) + 0.03, z)
-    v.warn.setEnabled(false)
+    const floor = this.floorY(y)
+    const v: TrapView = { body: [], zone: [], parts: [], floor, lastDead: false }
+    if (p.kind !== 'crusher') {
+      // маяк телеграфа: вертикальный полупрозрачный столб — ловушку видно
+      // издалека и не только глядя вниз на рамку (баг owner 2026-12-20
+      // «нихрена никакого янтарного не видел»).
+      v.beacon = this.box(`trap.${p.id}.beacon`, Math.max(w, 0.6), 2.2, Math.max(d, 0.6), this.mats.zoneWarn)
+      v.beacon.position.set(x, floor + 1.1, z)
+      v.beacon.setEnabled(false)
+    }
+    // след зоны на полу: по умолчанию — габарит ловушки; мина — квадрат
+    // радиуса взрыва 2,5 м; тонкий по Z луч — полоса 0,3 м
+    let zw = w
+    let zd = d
+    if (p.kind === 'laser') {
+      if (d < 0.3) zd = 0.3
+      if (w < 0.3) zw = 0.3
+    }
+    if (p.kind === 'mine') zw = zd = 5
+    v.zone = this.zone(x, z, zw, zd, floor, p.id)
     switch (p.kind) {
       case 'crusher': {
         // плита в поднятом положении (pos — центр поднятой плиты); рельсы по бокам
@@ -84,11 +146,18 @@ export class TrapViews {
           rail.position.set(x + dx, y + 0.6, z)
           v.body.push(rail)
         }
+        // столб под плитой — объём, в котором убивает: янтарный в телеграфе,
+        // красный при ударе
+        v.column = this.box(`trap.${p.id}.column`, w, 1, d, this.mats.zoneWarn)
+        v.column.position.set(x, floor, z)
+        v.column.setEnabled(false)
+        v.parts.push(v.slab, ...v.body)
         break
       }
       case 'trapdoor': {
         v.panel = this.box(`trap.${p.id}.panel`, w, 0.2, d, this.mats.body)
         v.panel.position.set(x, y - 0.1, z)
+        v.parts.push(v.panel)
         break
       }
       case 'compactor': {
@@ -99,6 +168,7 @@ export class TrapViews {
           return m
         }
         v.walls = [mkWall(0), mkWall(1)]
+        v.parts.push(...v.walls)
         v.walls[0].position.set(x, y, z)
         v.walls[1].position.set(x, y, z)
         this.setCompactorGap(v, p, 0)
@@ -109,7 +179,7 @@ export class TrapViews {
         m.position.set(x, this.floorY(y) + 0.06, z)
         v.led = this.box(`trap.${p.id}.led`, 0.1, 0.04, 0.1, this.mats.idle)
         v.led.position.set(x, this.floorY(y) + 0.13, z)
-        v.body.push(m)
+        v.body.push(m, v.led!)
         break
       }
       case 'turret': {
@@ -119,7 +189,7 @@ export class TrapViews {
         barrel.position.set(x + Math.sin(p.yaw) * 0.45, y, z + Math.cos(p.yaw) * 0.45)
         v.led = this.box(`trap.${p.id}.led`, 0.14, 0.14, 0.14, this.mats.idle)
         v.led.position.set(x, y + 0.36, z)
-        v.body.push(base, barrel)
+        v.body.push(base, barrel, v.led!)
         break
       }
       case 'zap': {
@@ -127,12 +197,14 @@ export class TrapViews {
         const strip = this.box(`trap.${p.id}.strip`, w, 0.05, d, this.mats.idle)
         strip.position.set(x, this.floorY(y) + 0.03, z)
         v.led = strip
+        v.parts.push(strip)
         break
       }
       case 'laser': {
         // луч — тонкая светящаяся нить; гаснет, когда сработал или разбит
         v.led = this.box(`trap.${p.id}.beam`, w, 0.05, d, this.mats.strike)
         v.led.position.set(x, y, z)
+        v.parts.push(v.led)
         break
       }
       case 'emptrap': {
@@ -140,7 +212,7 @@ export class TrapViews {
         cab.position.set(x, y, z)
         v.led = this.box(`trap.${p.id}.coil`, 0.3, 0.3, 0.3, this.mats.idle)
         v.led.position.set(x, y + h / 2 + 0.2, z)
-        v.body.push(cab)
+        v.body.push(cab, v.led!)
         break
       }
       case 'flood': {
@@ -177,35 +249,78 @@ export class TrapViews {
     }
   }
 
-  /** Снапшот: фазы, положения, вода. */
-  update(p: { id: string; st?: string; dead?: boolean; y?: number; gap?: number; level?: number; target?: number }): void {
+  /** Снапшот (приходит регулярно): фазы, положения, вода; пульсация зоны
+   *  считается по местному времени — тик снапшота и есть тик анимации. */
+  update(p: { id: string; st?: string; dead?: boolean; off?: number | boolean; y?: number; gap?: number; level?: number; target?: number }): void {
     const v = this.views.get(p.id)
     if (v === undefined) return
+    const prop = this.byId.get(p.id)!
+    const dead = p.dead === true
+    const off = dead || p.off === 1 || p.off === true
     const warn = p.st === 'warn'
-    v.warn.setEnabled(warn && p.dead !== true)
     const strike = p.st === 'strike' || p.st === 'hold'
-    if (v.slab !== undefined && p.y !== undefined) v.slab.position.y = p.y - 0.5
-    if (v.panel !== undefined) v.panel.setEnabled(p.st !== 'strike' && p.dead !== true)
-    if (v.walls !== undefined && p.gap !== undefined) this.setCompactorGap(v, this.byId.get(p.id)!, p.gap)
+    const pulse = 0.5 + 0.5 * Math.sin((Date.now() / 1000) * Math.PI * 2 * 3) // 3 Гц
+
+    // обгоревший корпус — один раз, при переходе в dead
+    if (dead && !v.lastDead) {
+      for (const m of v.parts) m.material = this.mats.char
+    }
+    v.lastDead = dead
+
+    if (v.slab !== undefined && p.y !== undefined) {
+      v.slab.position.y = p.y - prop.size[1] / 2
+      if (!dead) v.slab.material = strike ? this.mats.strike : this.mats.body
+    }
+    if (v.column !== undefined) {
+      const top = p.y !== undefined ? p.y - prop.size[1] : prop.pos[1] - prop.size[1] / 2
+      const h = Math.max(0.05, top - v.floor)
+      v.column.scaling.y = h
+      v.column.position.y = v.floor + h / 2
+      v.column.setEnabled(!off && (warn || strike))
+      v.column.material = strike ? this.mats.zoneStrike : this.mats.zoneWarn
+    }
+    if (v.panel !== undefined) {
+      v.panel.setEnabled(!dead && p.st !== 'strike')
+      if (!dead) v.panel.material = warn ? this.mats.warn : this.mats.body
+    }
+    if (v.walls !== undefined && p.gap !== undefined) this.setCompactorGap(v, prop, p.gap)
     if (v.water !== undefined) {
       // уровень воды из снапа: объём растёт от пола камеры
       const level = p.level ?? 0
       v.water.setEnabled(level > 0.01)
       if (level > 0.01) {
         v.water.scaling.y = Math.max(0.01, level)
-        const prop = this.byId.get(p.id)
-        if (prop !== undefined) v.water.position.y = prop.pos[1] - prop.size[1] / 2 + level / 2
+        v.water.position.y = prop.pos[1] - prop.size[1] / 2 + level / 2
       }
     }
     if (v.led !== undefined) {
-      v.led.material = p.dead === true ? this.mats.body : strike ? this.mats.strike : this.mats.idle
+      // индикатор: покой — зелёный, телеграф — янтарный, удар — красный;
+      // обесточено (реле/владелец) или разбито — погашен. Лазер в покое —
+      // красный луч (излучатель жив), в strike — жёлтая вспышка.
+      v.led.material = off ? this.mats.char : prop.kind === 'laser' ? (strike ? this.mats.warn : this.mats.strike) : warn ? this.mats.warn : strike ? this.mats.strike : this.mats.idle
     }
-    void v.body
+    // зона: покой — тусклая рамка, телеграф — янтарная пульсация, удар — красная
+    const zm = off ? this.mats.zoneIdle : strike ? this.mats.zoneStrike : warn ? this.mats.zoneWarn : this.mats.zoneIdle
+    const show = !off && (warn || strike)
+    for (const m of v.zone) {
+      m.material = zm
+      // рамка видна всегда (пометка опасного места), заливка — только в цикле
+      m.setEnabled(m.name.endsWith('.zone') ? show : true)
+    }
+    this.mats.zoneWarn.alpha = 0.35 + 0.4 * pulse
+    if (v.beacon !== undefined) {
+      v.beacon.setEnabled(!off && (warn || strike))
+      v.beacon.material = strike ? this.mats.zoneStrike : this.mats.zoneWarn
+    }
+    this.mats.zoneStrike.alpha = 0.42
+    this.mats.zoneIdle.alpha = 0.55
   }
 
   dispose(): void {
     for (const v of this.views.values()) {
-      v.warn.dispose()
+      for (const m of v.zone) m.dispose()
+      v.column?.dispose()
+      v.beacon?.dispose()
       for (const m of v.body) m.dispose()
       v.slab?.dispose()
       v.panel?.dispose()

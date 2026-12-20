@@ -51,6 +51,8 @@ export interface GameMap {
   /** Кооп: mode="coop" и этажи; у арены поля нет. */
   mode?: string
   floors?: MapFloor[]
+  /** Кооп: контур здания [x0, z0, x1, z1] — сеть вне него это улица. */
+  building?: [number, number, number, number]
 }
 
 // Top-down rectangle of a collider for the minimap.
@@ -131,6 +133,9 @@ function validateMap(data: unknown): GameMap {
     spawns,
     props: Array.isArray(m.props) ? m.props : [],
     ...(typeof m.mode === 'string' ? { mode: m.mode } : {}),
+    ...(Array.isArray(m.building) && m.building.length === 4 && m.building.every((v) => typeof v === 'number')
+      ? { building: m.building as [number, number, number, number] }
+      : {}),
     ...(floors.length > 0 ? { floors } : {}),
   }
 }
@@ -172,6 +177,8 @@ export class MapWorld {
   readonly bases: readonly { x: number; z: number }[]
   /** Этажи по возрастанию высоты (кооп); null — арена. */
   readonly floors: readonly MapFloor[] | null
+  /** Контур здания [x0, z0, x1, z1] (кооп); null — арена. */
+  readonly building: [number, number, number, number] | null
   /** Созданные меши: dispose при смене режима на join-экране. */
   private meshes: Mesh[] = []
 
@@ -181,12 +188,14 @@ export class MapWorld {
     wallRects: readonly WallRect[],
     bases: readonly { x: number; z: number }[],
     floors: readonly MapFloor[] | null,
+    building: [number, number, number, number] | null,
   ) {
     this.bounds = bounds
     this.colliders = colliders
     this.wallRects = wallRects
     this.bases = bases
     this.floors = floors
+    this.building = building
   }
 
   /** Помещение этажа, в котором находится высота y (ноги): [низ, верх) —
@@ -317,7 +326,7 @@ export class MapWorld {
       }
       bases.push({ x: bx / pts.length, z: bz / pts.length })
     }
-    const w = new MapWorld(map.bounds, map.colliders, wallRects, bases, map.floors ?? null)
+    const w = new MapWorld(map.bounds, map.colliders, wallRects, bases, map.floors ?? null, map.building ?? null)
     w.meshes = created
     return w
   }

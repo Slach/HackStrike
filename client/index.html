@@ -2197,6 +2197,29 @@
         font-family: ui-monospace, Menlo, Consolas, monospace;
       }
       /* подложка-плашка под подпись узла карты сети */
+      /* хост-узел на карте сети: сюда воткнута дека (§18.15) */
+      /* §18.8: фазы ловушек на узлах неткарты (owner 2026-12-20) */
+      .svg-trap-warn {
+        fill: none;
+        stroke: #ffb300;
+        stroke-width: 2;
+        stroke-dasharray: 3 2;
+      }
+      .svg-trap-strike {
+        fill: none;
+        stroke: #ff2d2d;
+        stroke-width: 2.5;
+      }
+      .svg-host {
+        fill: none;
+        stroke: #eafff3;
+        stroke-width: 2;
+      }
+      .svg-label-host {
+        fill: #ffffff;
+        font-weight: 700;
+        letter-spacing: 0.5px;
+      }
       .svg-label-plate {
         fill: rgba(1, 10, 5, 0.78);
         pointer-events: none;
@@ -4143,6 +4166,13 @@
       .coop-cell.can:hover { background: rgba(55, 255, 155, 0.14); }
       .coop-cell.blank { border-style: dashed; }
       .coop-tile { width: 80px; height: 80px; image-rendering: pixelated; display: block; }
+      /* прицел свободен (после Esc, alt-tab): как вернуть захват мыши */
+      #lockHint {
+        position: absolute; left: 50%; top: 22vh; transform: translateX(-50%);
+        padding: 8px 18px; background: var(--panel); border: 1px solid #ffd237;
+        color: #ffd237; font-size: 13px; letter-spacing: 2px; white-space: nowrap;
+        pointer-events: none; z-index: 6; animation: codePop 0.4s;
+      }
       .coop-toasts {
         position: absolute; left: 50%; bottom: 22vh; transform: translateX(-50%);
         display: flex; flex-direction: column; align-items: center; gap: 6px;
@@ -4488,6 +4518,7 @@
         <div class="btnRow"><button id="coopPuzzleClose" class="btn ghost" type="button" data-i18n="coop.puzzleClose">ЗАКРЫТЬ [ESC]</button></div>
       </div>
     </div>
+    <div id="lockHint" class="hidden"></div>
     <div id="coopToasts" class="coop-toasts"></div>
 
     <script type="module" src="/src/main.ts"></script>

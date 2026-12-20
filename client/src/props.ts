@@ -284,6 +284,10 @@ export class PropsView {
   private extractFrame: LinesMesh | null = null
   private extractBeacons: StandardMaterial | null = null
   private readonly trapProps = new Map<string, TrapProp>()
+  /** §18.8: разбитые ловушки — не цели прицел-огня. */
+  private readonly trapDead = new Set<string>()
+  /** §18.5: разбитые реле — не цели прицел-огня. */
+  private readonly relayDead = new Set<string>()
   /** Кооп (ГДД §18): ЭМИ-излучатели — сетевые устройства; прочие объекты
    *  режима — меши по id + карточка для тултипа; реле гаснет при
    *  уничтожении, мост едет по snap-позиции (как лифт). */
@@ -448,7 +452,13 @@ export class PropsView {
       }
     }
     if (view.trapProps.size > 0) {
-      view.trapViews = new TrapViews(scene, (y) => y)
+      // пол ловушки — верхний этаж не выше её корпуса (зона поражения рамкой
+      // на полу, а не на высоте центра — баг-репорт owner 2026-12-19)
+      view.trapViews = new TrapViews(scene, (y) => {
+        let fy = Number.NEGATIVE_INFINITY
+        for (const f of map.floors ?? []) if (f.y <= y + 0.01 && f.y > fy) fy = f.y
+        return Number.isFinite(fy) ? fy : y
+      })
       for (const tp of view.trapProps.values()) view.trapViews.build(tp)
     }
     view.walls = map.colliders
@@ -494,6 +504,8 @@ export class PropsView {
     this.extractFrame = null
     this.extractBeacons = null
     this.trapProps.clear()
+    this.trapDead.clear()
+    this.relayDead.clear()
   }
 
   /** Контекст владения для LED камер (main.ts знает myId и ростер). */
@@ -729,6 +741,7 @@ export class PropsView {
         // панель + светящийся текст (DynamicTexture) или логотип (img) —
         // по плоскости на каждой стороне панели, чуть выступая над гранью
         const panel = box('panel', size[0], size[1], size[2], pos[1], this.mats.body)
+        panel.rotation.y = yaw // подложка повёрнута вместе с лицом — иначе на стене x-плоскости торчит боком
         const mat = new StandardMaterial(`prop.${id}.texmat`, this.scene)
         mat.disableLighting = true
         let tex: Texture
@@ -1389,10 +1402,14 @@ export class PropsView {
         case 'flood':
           // §18.8: фаза ловушки из снапа — плита, стенки, вода, телеграф
           this.trapViews?.update(p)
+          if (p.dead === true) this.trapDead.add(p.id)
+          else this.trapDead.delete(p.id)
           break
         case 'relay': {
           // Кооп §18.5: разбитое реле гаснет (LED и корпус — обгоревшие)
           const led = this.relayLeds.get(p.id)
+          if (p.dead === true) this.relayDead.add(p.id)
+          else this.relayDead.delete(p.id)
           if (p.dead === true && led !== undefined && led.material !== this.mats.coopDark) {
             for (const m of this.coopParts.get(p.id) ?? []) m.material = this.mats.coopDark
             const info = this.coopInfo.get(p.id)
@@ -2041,12 +2058,25 @@ export class PropsView {
 
   /** Кооп (§18.5): AABB реле — цели «мясного» расстрела (клиент шлёт fire,
    *  когда прицел на ящике; урон считает сервер). */
+  /** Кооп §18.5/§18.8: AABB «мясных» целей прицел-огня — реле и разрушаемые
+   *  ловушки (турель, мина, лазер, ЭМИ-ловушка; коробки — как на сервере,
+   *  coopRelayHit). Разбитые пропускаются: раньше клиент слал fire по мёртвому
+   *  реле, сервер урон игнорировал — пустые выстрелы (баг-репорт owner
+   *  2026-12-19). Урон валидирует сервер. */
   relayBoxes(): { min: [number, number, number]; max: [number, number, number] }[] {
     const out: { min: [number, number, number]; max: [number, number, number] }[] = []
-    for (const c of this.coopInfo.values()) {
+    for (const [id, c] of this.coopInfo) {
       if (c.kind !== 'relay') continue
+      if (this.relayDead.has(id)) continue
       const [x, y, z] = c.pos
       out.push({ min: [x - 0.35, y - 0.6, z - 0.25], max: [x + 0.35, y + 0.6, z + 0.25] })
+    }
+    for (const t of this.trapProps.values()) {
+      if (this.trapDead.has(t.id)) continue
+      const [x, y, z] = t.pos
+      if (t.kind === 'turret') out.push({ min: [x - 0.3, y, z - 0.3], max: [x + 0.3, y + 0.5, z + 0.3] })
+      else if (t.kind === 'mine') out.push({ min: [x - 0.25, y - 0.1, z - 0.25], max: [x + 0.25, y + 0.1, z + 0.25] })
+      else if (t.kind === 'laser' || t.kind === 'emptrap') out.push({ min: [x - 0.3, y - 0.2, z - 0.3], max: [x + 0.3, y + 1.4, z + 0.3] })
     }
     return out
   }

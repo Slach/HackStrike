@@ -17,6 +17,9 @@ import { fetchMap, MapWorld } from './map'
 import {
   EYE_HEIGHT,
   PLAYER_HALF_WIDTH,
+  AI_DEFENDER_ID,
+  AI_DEFENDER_NAME,
+  displayName,
   PLAYER_HEIGHT,
   PlayerViews,
   SnapshotBuffer,
@@ -556,7 +559,7 @@ function handleSnap(snap: SnapMsg): void {
         const hit = lastHits.get(p.id)
         const fresh = hit !== undefined && performance.now() - hit.at <= KILLFEED_ATTRIBUTION_MS
         const killerId = fresh ? hit.by : -1
-        const killer = killerId >= 0 ? latestMeta.get(killerId)?.name ?? `player_${killerId}` : '???'
+        const killer = killerId >= 0 ? displayName(killerId, latestMeta.get(killerId)?.name) : '???'
         const killerTeam = killerId >= 0 ? latestMeta.get(killerId)?.team ?? 0 : 0
         hud.killfeed(killer, killerTeam, p.name, p.team)
       }
@@ -598,7 +601,7 @@ function handleDeath(msg: DeathMsg): void {
   if (msg.by === 0) {
     hud.showDeath(t('hud.killfeed.trap'), msg.respawnAt, myCls)
   } else {
-    const killer = msg.by >= 0 ? latestMeta.get(msg.by)?.name ?? `player_${msg.by}` : '???'
+    const killer = msg.by >= 0 ? displayName(msg.by, latestMeta.get(msg.by)?.name) : '???'
     hud.showDeath(killer, msg.respawnAt, myCls)
   }
   autofire.reset()
@@ -910,7 +913,7 @@ const sock = new GameSocket({
         // (§13.5); antivirus — отбита попытка trojan (§13.6). relay — дубль
         // союзнику хозяина watcher'а (§13.1 №4): понятная строка, не «W ▸».
         // В деке-WM — тост, иначе — HUD.
-        const whoName = latestMeta.get(msg.who)?.name ?? `player_${msg.who}`
+        const whoName = displayName(msg.who, latestMeta.get(msg.who)?.name)
         const dev = msg.dev.toUpperCase()
         let text: string
         if (msg.relay === true) {
@@ -985,7 +988,7 @@ const hackview = new HackView({
   teamOf: (playerId) => latestMeta.get(playerId)?.team ?? null,
   // Имя по id для журнала событий watcher'а (§13.1 №1): те же метаданные
   // снапа, что и для whoName в роутинге alert.
-  nameOf: (playerId) => latestMeta.get(playerId)?.name ?? null,
+  nameOf: (playerId) => (playerId === AI_DEFENDER_ID ? AI_DEFENDER_NAME : latestMeta.get(playerId)?.name ?? null),
   // Тап-джек-аут на touch (ГДД §15.2): кнопка ВЫХОД в шапке дека.
   jackout: () => {
     sock.sendJackout()
@@ -1309,6 +1312,40 @@ const tryRelock = (e: Event) => {
 document.addEventListener('mousedown', tryRelock)
 document.addEventListener('keydown', tryRelock)
 
+// Возврат захвата мыши (баг-репорт владельца 2026-12-19: «закрыл клавиатуру
+// кода по Esc — mlook не работает»). Захват возвращается только по действию
+// игрока (клик или клавиша): Esc действием не считается, а Chrome ещё и
+// около секунды после Esc не отдаёт захват вовсе. Поэтому запрос из close()
+// по Esc отклоняется (или отбрасывается тем же нажатием). Как только игре
+// снова нужен прицел — попросим захват ещё раз: обычно прицел возвращается
+// сам через полторы секунды; если браузер требует клик — покажем подсказку.
+const lockHint = IS_TOUCH ? null : document.getElementById('lockHint')
+const needLock = (): boolean =>
+  playing && !matchOver && !controls.locked && !hackview.active && !camView.active &&
+  !menuOpen && !coopUI.modal && codePad === null && !hud.deathVisible()
+let lockWantedAt = 0
+let relockTimers: number[] = []
+const scheduleRelock = (): void => {
+  for (const t of relockTimers) window.clearTimeout(t)
+  relockTimers = [1500, 2500, 4000].map((ms) => window.setTimeout(() => {
+    if (needLock()) controls.requestLock()
+  }, ms))
+}
+let wasNeeded = false
+window.setInterval(() => {
+  const need = needLock()
+  if (need && !wasNeeded) {
+    lockWantedAt = performance.now()
+    scheduleRelock()
+  }
+  wasNeeded = need
+  if (lockHint === null) return
+  // подсказка — не сразу: даём автозапросу шанс (1,5 с) вернуть прицел
+  const show = need && performance.now() - lockWantedAt > 2000
+  lockHint.textContent = show ? t('lock.hint') : ''
+  lockHint.classList.toggle('hidden', !show)
+}, 250)
+
 // Меню паузы (§15.5, ред. §15.15): ОТКРЫТИЕ — только тап/клик по табло счёта
 // (#topbar, верх-центр) или «~» на десктопе. Тап/клик по экрану больше не
 // открывает: с аналоговым стиком (§15.11) коротких касаний слишком много,
@@ -1479,7 +1516,7 @@ async function buildWorldFor(mode: GameMode): Promise<void> {
       bridges.set(r.to, { id: r.id, yIn: Number(r.pos[1]) })
     }
   }
-  hackview.setCoopMap(bridges, world.floors?.map((f) => ({ y: f.y, name: `${f.label} ${f.name}` })) ?? null)
+  hackview.setCoopMap(bridges, world.floors?.map((f) => ({ y: f.y, name: `${f.label} ${f.name}` })) ?? null, world.building ?? null)
   minimap = new Minimap(document.getElementById('minimap') as HTMLCanvasElement, world)
   hud.setModeUi(mode)
   hud.setMapStatus(null)

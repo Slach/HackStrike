@@ -85,3 +85,54 @@ func TestCoopCornerStairs(t *testing.T) {
 		t.Fatalf("open gate must lead out of the cell (z > 32), got %.2f %.2f %.2f", got[0], got[1], got[2])
 	}
 }
+
+// Дистанционное отпирание (ГДД §16.7 rev 2026-12-20): trojan на запертой
+// двери кооп-шлюза = владелец открывает её ctrl toggle-ом из сети. Дверь
+// архивной копии (§18.3) дистанционно не берётся — отказ held.
+func TestCoopLockedDoorTrojanUnlock(t *testing.T) {
+	w, clock, pl := heistWorld(t)
+	d := w.cyber.devices["gdA-0"]
+	if d == nil || !d.locked || d.open {
+		t.Fatalf("gdA-0 must start locked and closed: %+v", d)
+	}
+	sw := w.cyber.devices["sw1"]
+	pl.pos = vec3{42.4, 6, 38.3}
+	w.jackin(pl, sw)
+	for i := 0; i < 10 && !pl.scanned[d.id]; i++ {
+		heistRun(w, clock, pl, "portscan", "")
+	}
+	if !pl.scanned[d.id] {
+		t.Fatalf("portscan from sw1 must reveal gdA-0")
+	}
+	heistRun(w, clock, pl, "vulnscan", d.id)
+	heistRun(w, clock, pl, "trojan", d.id)
+	if d.owner != pl.id {
+		t.Fatalf("trojan must take gdA-0: owner=%d", d.owner)
+	}
+	w.handleMessage(pl, message{"t": "ctrl", "dev": d.id, "action": "toggle"})
+	if d.locked || !d.open {
+		t.Fatalf("trojan owner must unlock and open the gate remotely: locked=%v open=%v", d.locked, d.open)
+	}
+	// повторный toggle — обычное закрытие (запертым уже не становится)
+	w.handleMessage(pl, message{"t": "ctrl", "dev": d.id, "action": "toggle"})
+	if d.open || d.locked {
+		t.Fatalf("second toggle must close without re-locking: locked=%v open=%v", d.locked, d.open)
+	}
+	// entry-w держит копия №7 (архив, §18.3) — даже владельцу дистанционно
+	// не взять, пока копия не пройдена
+	sd := w.cyber.devices["entry-w"]
+	if sd == nil || sd.heldBy == "" {
+		t.Fatalf("entry-w must be held by the archive copy: %+v", sd)
+	}
+	sd.owner = pl.id
+	w.handleMessage(pl, message{"t": "ctrl", "dev": sd.id, "action": "toggle"})
+	held := false
+	for _, om := range w.takeOut() {
+		if om.msg["t"] == "denied" && om.msg["reason"] == "held" {
+			held = true
+		}
+	}
+	if !held {
+		t.Fatalf("held door must deny toggle with reason held")
+	}
+}

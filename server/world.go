@@ -871,6 +871,9 @@ func (w *world) coopPropsSnap() []any {
 	for i := range cp.traps {
 		t := &cp.traps[i]
 		m := message{"id": t.id, "kind": t.kind, "st": t.st, "dead": t.dead}
+		if !t.armed(w.cyber.devices[t.id]) {
+			m["off"] = 1 // §18.12: обесточена — клиент гасит индикаторы
+		}
 		switch t.kind {
 		case "crusher":
 			m["y"] = round3(crusherTop(t, w.m.Floors[t.floor].Y, t.elapsed(w.now())))
