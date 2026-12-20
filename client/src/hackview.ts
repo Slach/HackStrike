@@ -434,6 +434,9 @@ export class HackView {
   private host = ''
   private hostKind: CyberKind | null = null
   private netMbps = 0
+  private matchScores: readonly [number, number] = [0, 0]
+  private matchTimeLeftSec = 0
+  private scoreRefs: { score0: HTMLElement; score1: HTMLElement; timer: HTMLElement } | null = null
   private deckRam = 4
   private progs: readonly DeckProg[] = []
   private deckData: readonly DataItem[] = [] // §16.1: инвентарь MEM деки
@@ -556,7 +559,7 @@ export class HackView {
   private netmapBoxes: HTMLElement[] = []
   /** Табы управляемых устройств (двери + газ/вода клапаны): точечное обновление
    *  статуса/кнопки без перестройки DOM. kind нужен для подписи статуса. */
-  private doorRefs: { dev: string; kind: 'door' | 'gas' | 'valve' | 'emp' | 'bridge' | 'breaker' | 'crusher' | 'trapdoor' | 'compactor' | 'mine' | 'turret' | 'zap' | 'laser' | 'emptrap' | 'flood'; status: HTMLElement; btn: HTMLButtonElement; bridge?: { id: string; yIn: number } }[] = []
+  private doorRefs: { dev: string; kind: 'door' | 'gas' | 'valve' | 'emp' | 'bridge' | 'breaker' | 'drain' | 'crusher' | 'trapdoor' | 'compactor' | 'mine' | 'turret' | 'zap' | 'laser' | 'emptrap' | 'flood'; status: HTMLElement; btn: HTMLButtonElement; bridge?: { id: string; yIn: number } }[] = []
   /** Кооп (§18.6/§18.2): перезарядка ЭМИ и высота мостов из snap.props;
    *  bridges — какие switch управляют мостами (данные карты); levelNames —
    *  подписи ярусов неткарты снизу вверх (B10…B1), step — шаг этажа. */
@@ -624,6 +627,28 @@ export class HackView {
 
   setMyId(id: number | null): void {
     this.myId = id
+    this.updateScoreRefs()
+  }
+
+  /** Счёт/таймер матча из снапа (как topbar в meat-режиме), но в шапке деки.
+   *  Значения хранятся и для render(), DOM обновляется точечно — снап приходит
+   *  30 Гц, перестраивать деку ради цифр нельзя. */
+  setScores(scores: readonly [number, number], timeLeftSec: number): void {
+    this.matchScores = scores
+    this.matchTimeLeftSec = Math.max(0, timeLeftSec)
+    this.updateScoreRefs()
+  }
+
+  private updateScoreRefs(): void {
+    if (this.scoreRefs === null) return
+    this.scoreRefs.score0.textContent = String(this.matchScores[0])
+    this.scoreRefs.score1.textContent = String(this.matchScores[1])
+    const m = Math.floor(this.matchTimeLeftSec / 60)
+    const s = Math.floor(this.matchTimeLeftSec % 60)
+    this.scoreRefs.timer.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    const myTeam = this.myId !== null ? this.deps.teamOf(this.myId) : null
+    this.scoreRefs.score0.classList.toggle('mine', myTeam === 0)
+    this.scoreRefs.score1.classList.toggle('mine', myTeam === 1)
   }
 
   activate(msg: JackinMsg, hostKind: CyberKind | null): void {
@@ -966,7 +991,7 @@ export class HackView {
     for (const p of props) {
       // газ (M4 §14.2) и водяной клапан (§14.6.1) — то же поле open,
       // тот же механизм таб-панели, что у двери
-      if ((p.kind !== 'door' && p.kind !== 'gas' && p.kind !== 'valve' && p.kind !== 'breaker') || p.open === undefined) continue
+      if ((p.kind !== 'door' && p.kind !== 'gas' && p.kind !== 'valve' && p.kind !== 'breaker' && p.kind !== 'drain') || p.open === undefined) continue
       if (this.valveOpen.get(p.id) !== p.open) {
         this.valveOpen.set(p.id, p.open)
         changed = true
@@ -3018,6 +3043,7 @@ export class HackView {
     this.sparkRefs = []
     this.progLists = []
     this.netmapBoxes = []
+    this.scoreRefs = null
     this.netmapHi.clear()
     this.doorRefs = []
     this.camRefs = []
@@ -3031,6 +3057,15 @@ export class HackView {
     head.append(txt('span', 'hv-title', 'HACKDECK'))
     head.append(txt('span', 'hv-host', hostLabel))
     head.append(txt('span', 'hv-net', t('hv.netMbit', { mbps: this.netMbps })))
+    // Счёт и таймер матча по центру шапки — как topbar в meat-режиме.
+    const score = el('div', 'hv-score')
+    const score0 = el('span', 'hv-score-num')
+    const score1 = el('span', 'hv-score-num')
+    const scoreTimer = el('span', 'hv-score-timer')
+    score.append(score0, txt('span', 'hv-score-sep', ':'), score1, scoreTimer)
+    head.append(score)
+    this.scoreRefs = { score0, score1, timer: scoreTimer }
+    this.updateScoreRefs()
     if (IS_TOUCH) {
       // Джек-аут тапом: Ctrl/Cmd+ALT+DEL на телефоне недоступен (ГДД §15.2).
       const exit = el('button', 'hv-btn hv-exit-btn')
@@ -3293,7 +3328,7 @@ export class HackView {
     // Кооп §18.8: контроллер ловушки — TOGGLE = обездвижить/включить (сервер:
     // ctrl на trapKinds); срабатывание автономное (зона/датчик/джек-ин),
     // поэтому в панели подсказка, а не «триггер».
-    if (isTrapKind(d.kind)) {
+    if (isTrapKind(d.kind) || d.kind === 'drain') {
       const wrap = el('div', 'door-ui')
       const status = el('div', 'door-status')
       wrap.append(status)
@@ -3308,7 +3343,7 @@ export class HackView {
       if (d.owner !== this.myId) {
         wrap.append(txt('div', 'hv-dim', t('hv.needTrojan')))
       }
-      wrap.append(txt('div', 'hv-dim', t('hv.trapHelp')))
+      wrap.append(txt('div', 'hv-dim', d.kind === 'drain' ? t('hv.drainHelp') : t('hv.trapHelp')))
       body.append(wrap)
       this.doorRefs.push({ dev, kind: d.kind, status, btn })
       this.appendWatchPanel(body, dev, d)
@@ -3835,6 +3870,13 @@ export class HackView {
         ref.status.classList.toggle('open', cd <= 0)
         ref.status.classList.toggle('closed', cd > 0)
         if (ref.btn !== null) ref.btn.disabled = cd > 0
+        continue
+      }
+      if (ref.kind === 'drain') {
+        const open = this.valveOpen.get(ref.dev) === true
+        ref.status.textContent = open ? t('hv.drainOpen') : t('hv.drainClosed')
+        ref.status.classList.toggle('open', open)
+        ref.status.classList.toggle('closed', !open)
         continue
       }
       if (isTrapKind(ref.kind)) {

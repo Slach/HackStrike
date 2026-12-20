@@ -1329,6 +1329,58 @@
         font-size: 11px;
         letter-spacing: 2px;
       }
+      .hv-head {
+        position: relative;
+      }
+      /* Счёт/таймер матча: по центру шапки деки, как topbar в meat-режиме. */
+      .hv-score {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        display: flex;
+        align-items: baseline;
+        gap: 7px;
+        padding: 3px 10px;
+        background: rgba(1, 10, 5, 0.78);
+        border: 1px solid rgba(55, 255, 155, 0.35);
+        border-radius: 4px;
+        pointer-events: none;
+        z-index: 1;
+      }
+      .hv-score-num {
+        min-width: 30px;
+        text-align: center;
+        font-size: 18px;
+        font-weight: 700;
+        color: #baffdd;
+        text-shadow: 0 0 10px rgba(55, 255, 155, 0.45);
+      }
+      .hv-score-num.mine {
+        color: #fff;
+        background: rgba(255, 255, 255, 0.12);
+        padding: 1px 6px;
+        border-radius: 3px;
+        text-shadow: none;
+      }
+      .hv-score-sep {
+        color: #56ffa8;
+        font-weight: 700;
+      }
+      .hv-score-timer {
+        min-width: 52px;
+        text-align: center;
+        letter-spacing: 2px;
+        color: #eafff3;
+        font-size: 14px;
+      }
+      @media (max-width: 760px) {
+        .hv-score {
+          position: static;
+          transform: none;
+          margin-left: auto;
+        }
+      }
       .hv-tabs {
         display: flex;
         gap: 6px;
@@ -3182,6 +3234,8 @@
       }
       /* шапка в одну строку даже в портрете 390px */
       body.touch #hackview .hv-head { gap: 8px; }
+      body.touch .hv-net { display: none; }
+      body.touch .hv-score { position: static; transform: none; margin-left: auto; }
       body.touch .hv-title { font-size: 13px; letter-spacing: 3px; }
       body.touch .hv-host { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       body.touch .hv-exit-btn { min-height: 40px; flex: none; }

@@ -153,9 +153,39 @@ func (w *world) coopInteract(pl *player) bool {
 		}
 	}
 	if bestNote == nil {
+		if w.coopUseDrain(pl) {
+			return true
+		}
 		return w.coopUseBreaker(pl)
 	}
 	w.coopReadNote(pl, bestNote)
+	return true
+}
+
+// coopUseDrain — space у слива затопляемой камеры (§18.8): любой класс
+// открывает слив (вода уходит за 4 с). Закрыть обратно может только хакер
+// (ctrl) — мясу достаточно запустить осушение, как с рубильником: включить
+// может любой, выключить — хакер.
+func (w *world) coopUseDrain(pl *player) bool {
+	best, bestD := (*device)(nil), math.Inf(1)
+	for _, d := range w.cyber.devices {
+		if d.kind != "drain" || d.disabled {
+			continue
+		}
+		dp := d.pos.sub(pl.pos)
+		dp[1] = 0
+		if dist := dp.length(); dist <= coopInteractRadius && math.Abs(d.pos[1]-pl.pos[1]) <= 2 && dist < bestD {
+			best, bestD = d, dist
+		}
+	}
+	if best == nil {
+		return false
+	}
+	if !best.open {
+		best.open = true
+		w.coopEv("drain", map[string]any{"id": best.id, "on": true, "by": pl.id})
+		log.Printf("coop: player %d opened drain %s", pl.id, best.id)
+	}
 	return true
 }
 

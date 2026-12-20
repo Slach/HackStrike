@@ -268,6 +268,8 @@ const en: Record<MsgKey, string> = {
   'prop.tape': 'WEIGHT CASSETTE — [ACTION] TAKE',
   'prop.evacTex': 'EVACUATION',
   'prop.evac': 'EVACUATION — STAND HERE WITH THE WEIGHTS OR CASSETTE',
+  'prop.drain': 'FLOOD DRAIN — [ACTION] OPEN',
+  'prop.drainOpen': 'DRAIN: OPEN',
   'prop.breaker': 'LIFT SHAFT SWITCH — [ACTION] TURN ON',
   'prop.relayDead': 'RELAY DESTROYED — LOCK RELEASED',
   'prop.breakerOn': 'SHAFT SWITCH — POWER ON',
@@ -342,6 +344,7 @@ const en: Record<MsgKey, string> = {
   'coop.hudDroids': 'DROIDS: {n}',
   'coop.hudCode': 'CODE {label}: {code}',
   'coop.hudWave': 'WAVE: {n}',
+  'coop.drainOpened': 'DRAIN OPENED — WATER DRAINING',
   'coop.hudScore': 'KILLS: {kills} · LOSSES: {losses}',
 
   // ── Hacker view (hackview.ts) ────────────────────────────────────────
@@ -389,6 +392,9 @@ const en: Record<MsgKey, string> = {
   'hv.kind.trapdoor': 'TRAPDOOR',
   'hv.kind.mine': 'MINE',
   'hv.kind.laser': 'LASER',
+  'hv.drainOpen': 'DRAIN: OPEN — WATER DRAINING',
+  'hv.drainClosed': 'DRAIN: CLOSED',
+  'hv.drainHelp': 'TOGGLE = open/close the flood drain. Open — water leaves in 4 s, chamber dries.',
   'hv.trapArmed': 'TRAP: ARMED',
   'hv.trapDisarmed': 'TRAP: DISARMED',
   'hv.trapWarn': 'TELEGRAPH — STRIKE IMMINENT',
