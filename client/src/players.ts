@@ -29,6 +29,20 @@ export function isDroid(p: { droid?: DroidKind }): boolean {
 
 export const EYE_HEIGHT = 1.6
 export const PLAYER_HALF_WIDTH = 0.35 // client-side aim gate, slightly forgiving
+
+/** ИИ-защитник (§18.10): серверный фикс-ид (coopBotIDBase+1, 2^40+1); без
+ *  тела, в снапшот игроков не попадает — мета у клиента отсутствует, и
+ *  запасной player_N показывал «PLAYER_1099511627777» (баг owner 2026-12-20).
+ *  Каноническое имя — как на сервере (aiName). */
+export const AI_DEFENDER_ID = 2 ** 40 + 1
+export const AI_DEFENDER_NAME = 'FIREBIRD'
+
+/** Отображаемое имя по id: ИИ-защитник — FIREBIRD, иначе ник из меты или
+ *  детерминированный player_N (мета ещё не пришла). */
+export function displayName(id: number, metaName: string | null | undefined): string {
+  if (id === AI_DEFENDER_ID) return AI_DEFENDER_NAME
+  return metaName ?? `player_${id}`
+}
 export const PLAYER_HEIGHT = 1.8
 // Команды — монохром: WhiteHat (0) — белый, BlackHat (1) — чёрный.
 // TEAM_CSS — цвет заливки/идентичности; на тёмных фонах чёрный всегда

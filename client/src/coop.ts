@@ -48,6 +48,19 @@ export function puzzleCanMove(idx: number, blank: number, size = PUZZLE_SIZE): b
   return Math.abs(row - brow) + Math.abs(col - bcol) === 1
 }
 
+/** Хоткей варианта диалога: «1»…«9» (верхний ряд и Numpad) — вариант с
+ *  этим номером, Enter — первый (для реплики без вариантов это «продолжить»).
+ *  Номера за пределами списка, повторы и всё прочее — null (не наша клавиша). */
+export function dlgHotkeyPick(key: string, count: number, repeat = false): number | null {
+  if (repeat || count === 0) return null
+  const m = /^(?:Digit|Numpad)([1-9])$/.exec(key)
+  if (m !== null) {
+    const i = Number(m[1]) - 1
+    return i < count ? i : null
+  }
+  return key === 'Enter' ? 0 : null
+}
+
 /** Можно ли бить по реле: ближайшая стена должна быть СТРОГО ближе коробки
  *  реле. У реле свой коллайдер-«стена» (сквозь корпус не пройти), и проверка
  *  «relT + 0.05» цепляла его же — автострельба по реле не работала вовсе
@@ -163,17 +176,31 @@ export class CoopUI {
   /** §18.8: ловушка id — рядом с игроком? (main связывает с PropsView) */
   trapNear: ((id: string) => boolean) | null = null
 
+  /** Кнопки текущей реплики в порядке выбора (хоткеи 1…9). */
+  private dlgButtons: HTMLButtonElement[] = []
+
   constructor(private deps: { send: (m: ClientMessage) => void }) {
     this.boardEl = document.getElementById('coopBoard')
     must('coopPuzzleClose').addEventListener('click', () => this.closeDialog())
-    // Esc закрывает беседу и доску (capture — раньше прочих Esc-гейтов игры)
+    // Esc закрывает беседу и доску (capture — раньше прочих Esc-гейтов игры);
+    // цифры 1…9 / Numpad и Enter выбирают вариант ответа (запрос владельца
+    // 2026-12-19 «выбор вариантов — hotkeys 1, 2, 3»)
     document.addEventListener(
       'keydown',
       (e) => {
-        if (e.key !== 'Escape' || !this.dialogOpen()) return
+        if (!this.dialogOpen()) return
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          this.closeDialog()
+          return
+        }
+        if (must('coopDlg').classList.contains('hidden')) return // доска пятнашек
+        const pick = dlgHotkeyPick(e.key, this.dlgButtons.length, e.repeat)
+        if (pick === null) return
         e.preventDefault()
         e.stopPropagation()
-        this.closeDialog()
+        this.dlgButtons[pick]?.click()
       },
       true,
     )
@@ -261,6 +288,7 @@ export class CoopUI {
     })
     const opts = must('coopDlgOpts')
     opts.replaceChildren()
+    this.dlgButtons = []
     const button = (id: string, text: string, ghost: boolean): void => {
       const b = document.createElement('button')
       b.type = 'button'
@@ -268,6 +296,7 @@ export class CoopUI {
       b.textContent = text
       b.addEventListener('click', () => this.deps.send({ t: 'dlg', pick: id }))
       opts.append(b)
+      this.dlgButtons.push(b)
     }
     if (msg.options.length > 0) {
       for (const [i, o] of msg.options.entries()) button(o.id, `${i + 1}. ${o.text}`, false)

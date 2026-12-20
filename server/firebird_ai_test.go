@@ -311,3 +311,32 @@ func droidPortPos(w *world, n int, sfx string) vec3 {
 	}
 	return vec3{}
 }
+
+// Уличные декорации — не сетевые устройства (§18.2, баг owner 2026-12-20):
+// разметка/фонари/машины у входа не должны попадать в граф и перехватывать
+// джек-ин (space у ENTRY-S вёл в STRIPE0).
+func TestCoopStreetDecorNotDevices(t *testing.T) {
+	w, _, _ := coopTestWorld(t)
+	for id, d := range w.cyber.devices {
+		switch d.kind {
+		case "sign", "arch", "lamp", "car", "crate", "stripe":
+			t.Fatalf("street decor %s (%s) must not be a cyber device", id, d.kind)
+		}
+	}
+}
+
+// Uplink (0-й этаж) — сервер под защитой ИИ с матча (§18.11 rev 2026-12-20):
+// спорный узел и станция быстрой расшифровки ×3 после trojan'а команды.
+func TestCoopUplinkAIOwned(t *testing.T) {
+	w, _, _ := coopTestWorld(t)
+	d := w.cyber.devices["uplink"]
+	if d == nil {
+		t.Fatalf("uplink must exist on the coop map")
+	}
+	if d.owner != aiID {
+		t.Fatalf("uplink must start owned by the AI defender: owner=%d", d.owner)
+	}
+	if w.cyber.devices["ai_core"].owner == aiID && !w.cyber.devices["ai_core"].local {
+		t.Fatalf("ai_core is local-only: ownership rule must not leak to it")
+	}
+}

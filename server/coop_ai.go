@@ -80,7 +80,11 @@ func (w *world) aiNew() {
 	// ИИ — изначальный владелец своих контроллеров (ловушки, шлюзы без кода,
 	// рубильник выключен): команда отбивает их trojan'ом, ИИ — возвращает.
 	for _, d := range w.cyber.devices {
-		if (trapKinds[d.kind] || d.kind == "breaker" || d.kind == "door") && d.owner == 0 {
+		// Uplink (0-й этаж) — инфраструктурный сервер ИИ: с матча под его
+		// защитой (aiRank srv = 5), команда отбивает trojan'ом и получает
+		// станцию быстрой расшифровки ×3 (owner 2026-12-20: «зачем uplink,
+		// если на нём ничего интересного» — теперь спорный узел).
+		if (trapKinds[d.kind] || d.kind == "breaker" || d.kind == "door" || (d.kind == "srv" && !d.local)) && d.owner == 0 {
 			d.owner = aiID
 		}
 	}

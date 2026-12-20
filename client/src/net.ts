@@ -88,7 +88,7 @@ export type PropKind = 'terminal' | 'radio' | 'switch' | 'door' | 'camera' | 'ca
 
 /** Сетевые устройства — всё, что бывает в scan/деке. Fire вычтен по построению:
  *  он не сканируется и не взламывается (§14.6.1) — управляют огнём через valve. */
-export type CyberKind = Exclude<PropKind, 'fire' | 'physafe' | 'lift' | 'liftbtn' | 'relay' | 'bridge' | 'pit' | 'droidport' | 'archive' | 'core' | 'sign' | 'arch' | 'lamp' | 'car' | 'crate' | 'stripe' | 'note' | 'crusher' | 'trapdoor' | 'mine' | 'laser' | 'pit' | 'tape' | 'extract'> // fire/physafe/lift и объекты коопа — не сетевые устройства
+export type CyberKind = Exclude<PropKind, 'fire' | 'physafe' | 'lift' | 'liftbtn' | 'relay' | 'bridge' | 'pit' | 'droidport' | 'archive' | 'core' | 'sign' | 'arch' | 'lamp' | 'car' | 'crate' | 'stripe' | 'note' | 'pit' | 'tape' | 'extract'> // fire/physafe/lift и объекты коопа — не сетевые устройства; ловушки — сетевые контроллеры (§18.8) и в scan приносят
 
 /** Live prop state from snap.props (GDD §12.5); fields are only present when
  *  the server sent them, so an absent "open" means "keep the last
@@ -112,6 +112,7 @@ export interface SnapProp {
   dead?: boolean // relay (§18.5): уничтожено
   hp?: number // relay (§18.5): остаток HP
   st?: string // ловушки (§18.8): фаза idle|warn|strike|hold|recover
+  off?: number // ловушка (§18.12): обесточена — реле/владелец
   gap?: number // компактор: просвет между стенками
   level?: number // затопление: уровень воды, м
   target?: number // турель: id цели (прицел)
@@ -356,7 +357,7 @@ const CLS_KEYS: readonly Cls[] = ['sniper', 'assault', 'heavy', 'hacker']
 // Полный whitelist: map props парсятся через parseMapProps (props.ts);
 // fire в snap.props/scan по построению не появляется — parseProp просто
 // принимает kind, собственного состояния у него нет (ГДД §14.6.1).
-const PROP_KINDS: readonly PropKind[] = ['terminal', 'radio', 'switch', 'door', 'camera', 'cable', 'gas', 'fire', 'valve', 'srv', 'keypad', 'safe', 'physafe', 'lift', 'liftbtn', 'emp', 'relay', 'bridge', 'pit', 'droidport', 'archive', 'core', 'note', 'breaker', 'tape', 'extract']
+const PROP_KINDS: readonly PropKind[] = ['terminal', 'radio', 'switch', 'door', 'camera', 'cable', 'gas', 'fire', 'valve', 'srv', 'keypad', 'safe', 'physafe', 'lift', 'liftbtn', 'emp', 'relay', 'bridge', 'pit', 'droidport', 'archive', 'core', 'note', 'breaker', 'tape', 'extract', 'crusher', 'trapdoor', 'compactor', 'mine', 'turret', 'zap', 'laser', 'emptrap', 'flood', 'drain']
 
 function num(v: unknown, dflt: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : dflt
@@ -439,6 +440,15 @@ function parseProp(v: unknown): SnapProp | null {
   if (p.rec === true) prop.rec = true
   if (p.disabled === true) prop.disabled = true
   if (p.dead === true) prop.dead = true
+  if (p.off === 1 || p.off === true) prop.off = 1
+  const st = str(p.st)
+  if (st !== null) prop.st = st // §18.8: фаза ловушки — мир и неткарта рисуют warn/strike
+  const gap = num(p.gap, Number.NaN)
+  if (Number.isFinite(gap)) prop.gap = gap // компакторы: просвет
+  const level = num(p.level, Number.NaN)
+  if (Number.isFinite(level)) prop.level = level // затопление: уровень воды
+  const target = num(p.target, Number.NaN)
+  if (Number.isFinite(target)) prop.target = target // турель: цель
   const cd = num(p.cd, 0)
   if (cd > 0) prop.cd = cd
   const hp = num(p.hp, Number.NaN)
@@ -453,7 +463,7 @@ function parseDevice(v: unknown): ScanDevice | null {
   // Fire не сканируется (§14.6.1): урон-ландшафт отсечён и типом, и здесь —
   // scan-протокол его никогда не несёт; valve — обычное устройство.
   const pk = PROP_KINDS.includes(p.kind as PropKind) ? (p.kind as PropKind) : null
-  const kind = pk !== null && pk !== 'fire' && pk !== 'physafe' && pk !== 'lift' && pk !== 'liftbtn' && pk !== 'relay' && pk !== 'bridge' && pk !== 'pit' && pk !== 'droidport' && pk !== 'archive' && pk !== 'core' && pk !== 'sign' && pk !== 'arch' && pk !== 'lamp' && pk !== 'car' && pk !== 'crate' && pk !== 'stripe' && pk !== 'note' && pk !== 'crusher' && pk !== 'trapdoor' && pk !== 'mine' && pk !== 'laser' && pk !== 'compactor' && pk !== 'tape' && pk !== 'extract' ? pk : null // fire/physafe/lift и объекты коопа — не сетевые
+  const kind = pk !== null && pk !== 'fire' && pk !== 'physafe' && pk !== 'lift' && pk !== 'liftbtn' && pk !== 'relay' && pk !== 'bridge' && pk !== 'pit' && pk !== 'droidport' && pk !== 'archive' && pk !== 'core' && pk !== 'sign' && pk !== 'arch' && pk !== 'lamp' && pk !== 'car' && pk !== 'crate' && pk !== 'stripe' && pk !== 'note' && pk !== 'tape' && pk !== 'extract' ? pk : null // fire/physafe/lift и объекты коопа — не сетевые; ловушки (§18.8) — сетевые контроллеры
   if (id === null || kind === null) return null
   const dev: ScanDevice = {
     id,

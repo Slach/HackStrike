@@ -35,9 +35,12 @@ type gameMap struct {
 	// dynamic — коллайдеры, двигающиеся каждый тик (платформы лифтов,
 	// §16.12): applyPhysics приземляет игроков на них, как на пол.
 	// Пишет liftTick до движения игроков.
-	dynamic   []collider
-	Name      string                  `json:"name"`
-	Bounds    [3]float64              `json:"bounds"`
+	dynamic []collider
+	Name    string     `json:"name"`
+	Bounds  [3]float64 `json:"bounds"`
+	// Building — footprint здания [x0, z0, x1, z1] (кооп): устройства вне него
+	// — улица, отдельный ярус неткарты (§18.15). У арены nil.
+	Building  *[4]float64             `json:"building"`
 	Colliders []collider              `json:"colliders"`
 	Spawns    map[string][][3]float64 `json:"spawns"` // "0"/"1" → точки спавна (у ног)
 	Props     []any                   `json:"props"`  // сырые M2-пропсы (§12.3)

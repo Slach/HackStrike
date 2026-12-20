@@ -444,6 +444,13 @@ func buildCyber(m *gameMap) *cyberState {
 			// состояние на world.cp; в графе их нет.
 			continue
 		}
+		if p.Kind == "sign" || p.Kind == "arch" || p.Kind == "lamp" || p.Kind == "car" || p.Kind == "crate" || p.Kind == "stripe" {
+			// §18.2: уличные декорации — НЕ сетевые устройства. Иначе
+			// разметка у входа перехватывала джек-ин (ближайшее устройство
+			// в радиусе): баг owner 2026-12-20 «стою на ENTRY-S, жму space
+			// — попадаю в STRIPE0». Рису client'а берёт их из props карты.
+			continue
+		}
 		if p.Kind == "fire" {
 			// §14.6.1: огонь — стихия, не устройство: мимо device, cs.order,
 			// графа. pos — центр объёма по всем осям (конвенция газа); клапан
@@ -2525,8 +2532,22 @@ func (w *world) handleCtrl(pl *player, msg message) {
 		return
 	}
 	if dev.kind == "door" && dev.locked {
-		// §16.7: запертую дверь запирает/отпирает ТОЛЬКО код с клавиатуры —
-		// троян на d3 управляет створкой лишь незапертой двери.
+		// §16.7 rev 2026-12-20 (owner: «зачем тогда двери взламывать?»): в
+		// коопе trojan на запертой двери = владелец отпирает её дистанционно.
+		// Дверь, которую держит архивная копия (§18.3), дистанционно не
+		// берётся — отказ held. Код с клавиатуры и перебор — альтернатива
+		// для мясных; на арене прежнее правило (только код).
+		held := dev.heldBy != "" && w.cp != nil && !w.cp.dlg.passed
+		if w.coop && !held {
+			dev.locked = false
+			dev.open = true
+			log.Printf("coop: player %d unlocked door %s remotely", pl.id, dev.id)
+			return
+		}
+		if held {
+			w.denied(pl, "held", "toggle", dev.id)
+			return
+		}
 		w.denied(pl, "locked", "toggle", dev.id)
 		return
 	}

@@ -13,6 +13,7 @@
 import { IS_TOUCH } from './mobile'
 import { osName } from './platform'
 import { gameMode } from './net'
+import { displayName } from './players'
 import { t } from './i18n'
 import type {
   CamSeen,
@@ -84,6 +85,8 @@ const DENIED_TEXT: Readonly<Record<string, string>> = {
   no_los: t('hv.denied.noLos'),
   too_far: t('hv.denied.tooFar'),
   bad_target: t('hv.denied.badTarget'),
+  // §16.7: запертую дверь по сети не открыть — нужен код с клавиатуры.
+  locked: t('hv.denied.locked'),
   antivirus: t('hv.denied.antivirus'),
   // §13.5 (плейтест M4): скан упёрся в чужой фильтр — скан не отменён,
   // но за хостом из dev ничего нового не открыто.
@@ -116,6 +119,10 @@ const KIND_LABEL: Readonly<Record<CyberKind, string>> = {
   valve: t('hv.kind.valve'),
   breaker: t('hv.kind.breaker'), // кооп §18.4: питание шахты лифта
   turret: t('hv.kind.turret'), // кооп §18.8: ловушки-контроллеры
+  crusher: t('hv.kind.crusher'),
+  trapdoor: t('hv.kind.trapdoor'),
+  mine: t('hv.kind.mine'),
+  laser: t('hv.kind.laser'),
   zap: t('hv.kind.zap'),
   flood: t('hv.kind.flood'),
   drain: t('hv.kind.drain'),
@@ -126,6 +133,12 @@ const KIND_LABEL: Readonly<Record<CyberKind, string>> = {
   safe: 'NETSAFE',
   emp: t('hv.kind.emp'), // кооп §18.6
 }
+
+/** §18.8: типы ловушек-контроллеров (кибер-устройства с фазой и ctrl). */
+type TrapKind = 'crusher' | 'trapdoor' | 'compactor' | 'mine' | 'turret' | 'zap' | 'laser' | 'emptrap' | 'flood'
+const isTrapKind = (k: string): k is TrapKind =>
+  k === 'crusher' || k === 'trapdoor' || k === 'compactor' || k === 'mine' || k === 'turret' ||
+  k === 'zap' || k === 'laser' || k === 'emptrap' || k === 'flood'
 
 const PROG_LABEL: Readonly<Record<string, string>> = {
   portscan: 'PORTSCAN',
@@ -265,6 +278,66 @@ export function orthoPathD(pa: { x: number; y: number }, pb: { x: number; y: num
   if (ax === bx || ay === by) return `M ${ax} ${ay} L ${bx} ${by}`
   const mid = Math.round((ay + by) / 2)
   return `M ${ax} ${ay} L ${ax} ${mid} L ${bx} ${mid} L ${bx} ${by}`
+}
+
+/** Прямоугольник неткарты: x0..x1 / y0..y1 (px координат viewBox). */
+export interface NmRect {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+}
+
+/** Площадь пересечения двух прямоугольников (0 — не пересекаются). */
+export function nmOverlap(a: NmRect, b: NmRect): number {
+  return Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0))
+}
+
+export const NM_SLOT_BELOW = 0
+export const NM_SLOT_RIGHT = 1
+export const NM_SLOT_LEFT = 2
+export const NM_SLOT_ABOVE = 3
+
+/** Прямоугольник подписи в слоте относительно центра узла (cx, cy): текст
+ *  с anchor middle, w/h — плашка. Слоты: под узлом, справа, слева, над узлом. */
+export function nmLabelRect(cx: number, cy: number, w: number, h: number, slot: number, s = 1): NmRect {
+  // отступ 16 px от центра: не задевает ни кружок (r 7), и кольцо владельца (r 13)
+  const r = 16 * s
+  if (slot === NM_SLOT_RIGHT) return { x0: cx + r, x1: cx + r + w, y0: cy - h / 2, y1: cy + h / 2 }
+  if (slot === NM_SLOT_LEFT) return { x0: cx - r - w, x1: cx - r, y0: cy - h / 2, y1: cy + h / 2 }
+  if (slot === NM_SLOT_ABOVE) return { x0: cx - w / 2, x1: cx + w / 2, y0: cy - r - h, y1: cy - r }
+  return { x0: cx - w / 2, x1: cx + w / 2, y0: cy + r, y1: cy + r + h }
+}
+
+/** Подпись узла: из четырёх слотов берётся тот, что меньше всего наезжает
+ *  на кружки узлов и уже расставленные подписи (плейтест owner 2026-12-19:
+ *  «текст и объекты все пересекаются»). Выход за границы полосы этажа —
+ *  большой штраф. Возвращает прямоугольник плашки и слот. */
+export function nmPlaceLabel(
+  cx: number,
+  cy: number,
+  w: number,
+  h: number,
+  obstacles: readonly NmRect[],
+  bounds: NmRect,
+  s = 1,
+): { rect: NmRect; slot: number } {
+  let best = nmLabelRect(cx, cy, w, h, NM_SLOT_BELOW, s)
+  let bestSlot = NM_SLOT_BELOW
+  let bestScore = Number.POSITIVE_INFINITY
+  for (const slot of [NM_SLOT_BELOW, NM_SLOT_RIGHT, NM_SLOT_LEFT, NM_SLOT_ABOVE]) {
+    const r = nmLabelRect(cx, cy, w, h, slot, s)
+    // клампим слот внутрь полосы по вертикали (у края — подпись прилипает к границе)
+    const dyLo = bounds.y0 - r.y0
+    const dyHi = r.y1 - bounds.y1
+    if (dyLo > 0) r.y0 += dyLo, r.y1 += dyLo
+    if (dyHi > 0) r.y0 -= dyHi, r.y1 -= dyHi
+    const outX = Math.max(0, bounds.x0 - r.x0) + Math.max(0, r.x1 - bounds.x1)
+    let score = outX * 50
+    for (const o of obstacles) score += nmOverlap(r, o) * 4
+    if (score < bestScore) bestScore = score, best = r, bestSlot = slot
+  }
+  return { rect: best, slot: bestSlot }
 }
 
 function svgEl(name: string): SVGElement {
@@ -483,14 +556,21 @@ export class HackView {
   private netmapBoxes: HTMLElement[] = []
   /** Табы управляемых устройств (двери + газ/вода клапаны): точечное обновление
    *  статуса/кнопки без перестройки DOM. kind нужен для подписи статуса. */
-  private doorRefs: { dev: string; kind: 'door' | 'gas' | 'valve' | 'emp' | 'bridge' | 'breaker'; status: HTMLElement; btn: HTMLButtonElement; bridge?: { id: string; yIn: number } }[] = []
+  private doorRefs: { dev: string; kind: 'door' | 'gas' | 'valve' | 'emp' | 'bridge' | 'breaker' | 'crusher' | 'trapdoor' | 'compactor' | 'mine' | 'turret' | 'zap' | 'laser' | 'emptrap' | 'flood'; status: HTMLElement; btn: HTMLButtonElement; bridge?: { id: string; yIn: number } }[] = []
   /** Кооп (§18.6/§18.2): перезарядка ЭМИ и высота мостов из snap.props;
    *  bridges — какие switch управляют мостами (данные карты); levelNames —
    *  подписи ярусов неткарты снизу вверх (B10…B1), step — шаг этажа. */
   private readonly empCd = new Map<string, number>()
+  /** §18.8: фазы ловушек из snap.props (id → st) — кольца warn/strike на
+   *  узлах неткарты: в кибер-режиме видно, ГДЕ ловушка активируется. */
+  private readonly trapPhases = new Map<string, string>()
+  /** §18.8: обесточена ли ловушка (off из снапа) — статус в табе устройства. */
+  private readonly trapOff = new Map<string, boolean>()
   private readonly bridgeY = new Map<string, number>()
   private bridges = new Map<string, { id: string; yIn: number }>()
   private levelNames: string[] | null = null
+  /** §18.15: контур здания — сеть вне него идёт на ярус «Улица». */
+  private building: [number, number, number, number] | null = null
   private levelBase = 1
   private levelStep = 7
   /** §13.7 (ревебр): стадия кадра — canvas + полоса статуса + слой тегов
@@ -547,6 +627,8 @@ export class HackView {
   }
 
   activate(msg: JackinMsg, hostKind: CyberKind | null): void {
+    window.addEventListener('pointerdown', this.unlockHeal, true)
+    window.addEventListener('pointermove', this.unlockHeal, true)
     this._active = true
     this.host = msg.host
     this.hostKind = hostKind
@@ -587,9 +669,19 @@ export class HackView {
     this.render()
   }
 
+  /** Самочинение курсора: в деке указатель принадлежит WM-панелям; если
+   *  браузер всё ещё держит pointer-lock, курсор мёртв и панели не кликаются
+   *  (баг owner 2026-12-20 «мышка больше не работает» при открытой деке).
+   *  Любой клик/движение внутри деки отпускает захват. */
+  private unlockHeal = (): void => {
+    if (document.pointerLockElement !== null) document.exitPointerLock()
+  }
+
   deactivate(): void {
     if (!this._active) return
     this._active = false
+    window.removeEventListener('pointerdown', this.unlockHeal, true)
+    window.removeEventListener('pointermove', this.unlockHeal, true)
     // §13.7: живой кадр камеры живёт только в открытой деке.
     if (this.camLiveCanvas !== null) {
       this.deps.camLive?.detach()
@@ -763,6 +855,13 @@ export class HackView {
       return
     }
     const base = DENIED_TEXT[msg.reason] ?? t('hv.denied.generic', { reason: msg.reason })
+    // Запертая дверь (§16.7): подсказка ДЕЙСТВИЯ — код с клавиатуры у двери,
+    // а не общий «НУЖЕН TROJAN» (баг owner 2026-12-20 «взломал дверь, она
+    // не открывается — не понимаю, что делать»).
+    if (msg.reason === 'locked') {
+      this.toast(msg.dev !== undefined ? `${base} (${msg.dev.toUpperCase()})` : base)
+      return
+    }
     // firewall_scan несёт хост с фильтром (§13.5) — показываем, ГДЕ упёрся
     // и что с этим делать (плейтест M4: тост без действия бесполезен).
     this.toast(
@@ -821,15 +920,18 @@ export class HackView {
 
   /** Кооп (§18.2): мосты карты (switch → мост) и этажи для ярусов неткарты
    *  (снизу вверх: B10…B1); floors === null — арена. */
-  setCoopMap(bridges: Map<string, { id: string; yIn: number }>, floors: readonly { y: number; name: string }[] | null): void {
+  setCoopMap(bridges: Map<string, { id: string; yIn: number }>, floors: readonly { y: number; name: string }[] | null, building: [number, number, number, number] | null = null): void {
     this.bridges = bridges
+    this.building = floors !== null ? building : null
     if (floors !== null && floors.length > 1) {
       // /api/map отдаёт floors сверху вниз (floors[0] — подъезд, наибольший y),
       // а levelOf() ожидает base=нижний этаж и положительный шаг — иначе
       // формула зеркалит стек и устройства попадают на чужие ярусы.
       this.levelBase = Math.min(floors[0].y, floors[floors.length - 1].y)
       this.levelStep = Math.abs(floors[1].y - floors[0].y)
-      this.levelNames = [...floors].reverse().map((f) => f.name)
+      // Имена — по возрастанию y (не «перевернуть как пришло»: порядок
+      // массива от парсера менялся, и 0-й этаж получал имя «−7»).
+      this.levelNames = [...floors].sort((a, b) => a.y - b.y).map((f) => f.name)
     } else {
       this.levelNames = null
     }
@@ -850,6 +952,15 @@ export class HackView {
       } else if (p.kind === 'bridge' && p.y !== undefined && Math.abs((this.bridgeY.get(p.id) ?? -999) - p.y) > 0.05) {
         this.bridgeY.set(p.id, p.y)
         changed = true
+      } else if (p.st !== undefined || (p.kind !== undefined && isTrapKind(p.kind) && p.off !== undefined)) {
+        if (p.kind !== undefined && isTrapKind(p.kind)) this.trapOff.set(p.id, p.off === 1)
+        if ((this.trapPhases.get(p.id) ?? '') !== (p.st ?? '')) {
+        // §18.8: фаза ловушки — кольцо на её узле неткарты (запрос owner
+        // 2026-12-20: «нихрена не видел, где именно ловушка активируется»
+        // в кибер-режиме).
+          this.trapPhases.set(p.id, p.st ?? '')
+          changed = true
+        }
       }
     }
     for (const p of props) {
@@ -1126,6 +1237,10 @@ export class HackView {
     this.deps.send(
       needDev && target !== null ? { t: 'run', prog, dev: target } : { t: 'run', prog },
     )
+    // цель могла смениться (палитра «dev prog», кнопки деки) — перерисовка
+    // ИНАЧЕ: netmap-кольцо и табы показывают СТАРУЮ цель, пока не придёт
+    // новое событие (баг owner 2026-12-20 «uplink vulnscan — цель старая»).
+    this.schedule(() => this.render())
     // Сканы живут своей карточкой с % (плейтест: «бабл ушёл, а portscan
     // идёт») — тост-«ЗАПУЩЕНО» у них только дубль.
     if (SCAN_PROGS.has(prog)) {
@@ -2476,6 +2591,16 @@ export class HackView {
     const hadCands = cands.length
     if (lastTok !== '' && this.paletteTok >= 1) cands = cands.filter((c) => c.text !== lastTok)
     const complete = lastTok !== '' && hadCands > 0 && cands.length === 0
+    // §13.3/§16.2: порядок списка = порядок хоткеев: 7 DATA выше 8 SUBVERT
+    // (owner 2026-12-20: «почему subvert выше data, хотя под цифрой 8» —
+    // список шёл порядком программ, а DATA Shell-команда дописывалась в
+    // хвост, хотя её хоткей 7).
+    const di = cands.findIndex((c) => c.kind === 'datacmd')
+    const si = cands.findIndex((c) => c.kind === 'prog' && c.prog === 'subvert')
+    if (di !== -1 && si !== -1 && di > si) {
+      const [dc] = cands.splice(di, 1)
+      cands.splice(si, 0, dc)
+    }
     this.paletteCands = cands
     if (this.paletteSel >= cands.length) this.paletteSel = cands.length - 1
     pal.list.replaceChildren()
@@ -2829,8 +2954,8 @@ export class HackView {
     if (owner === null) return t('hv.owner.neutral')
     if (owner === this.myId) return t('hv.owner.you')
     // Ник вместо «ИГРОК #171» (плейтест M4: в чужом узле надо видеть, ЧЕЙ он).
-    const name = this.deps.nameOf(owner)
-    return (name !== null ? name : `player_${owner}`).toUpperCase()
+    // ИИ-защитник (без тела, вне снапшота) — FIREBIRD, не player_2^40+1.
+    return displayName(owner, this.deps.nameOf(owner)).toUpperCase()
   }
 
   /** Окрашенный спан владельца: чужая команда — красным (ownerColor). */
@@ -2861,7 +2986,7 @@ export class HackView {
     if (by === this.myId) return t('hv.fw.own')
     const myTeam = this.myId !== null ? this.deps.teamOf(this.myId) : null
     if (myTeam !== null && this.deps.teamOf(by) === myTeam) return t('hv.fw.ally')
-    return t('hv.fw.enemy', { name: this.deps.nameOf(by) ?? `player_${by}`.toUpperCase() })
+    return t('hv.fw.enemy', { name: displayName(by, this.deps.nameOf(by)).toUpperCase() })
   }
 
   /** Цвет бейджа/ореола firewall (§13.5): свой/союзный голубой, чужой красный. */
@@ -3163,6 +3288,31 @@ export class HackView {
       this.doorRefs.push({ dev, kind: 'bridge', status, btn, bridge: bridgeCtl })
       this.appendWatchPanel(body, dev, d)
       if (IS_TOUCH) this.attachPaneDock(body, dev) // §15.31/§15.33
+      return
+    }
+    // Кооп §18.8: контроллер ловушки — TOGGLE = обездвижить/включить (сервер:
+    // ctrl на trapKinds); срабатывание автономное (зона/датчик/джек-ин),
+    // поэтому в панели подсказка, а не «триггер».
+    if (isTrapKind(d.kind)) {
+      const wrap = el('div', 'door-ui')
+      const status = el('div', 'door-status')
+      wrap.append(status)
+      const own = el('div', 'door-owner')
+      own.append(t('hv.ownerPrefix'), this.ownerSpan(d.owner))
+      wrap.append(own)
+      const btn = el('button', 'hv-btn door-toggle')
+      btn.textContent = d.owner === this.myId && !IS_TOUCH ? t('hv.toggleSpace') : 'TOGGLE'
+      btn.disabled = d.owner !== this.myId // ctrl валидирует сервер, это только UX
+      btn.addEventListener('click', () => this.deps.send({ t: 'ctrl', dev, action: 'toggle' }))
+      wrap.append(btn)
+      if (d.owner !== this.myId) {
+        wrap.append(txt('div', 'hv-dim', t('hv.needTrojan')))
+      }
+      wrap.append(txt('div', 'hv-dim', t('hv.trapHelp')))
+      body.append(wrap)
+      this.doorRefs.push({ dev, kind: d.kind, status, btn })
+      this.appendWatchPanel(body, dev, d)
+      if (IS_TOUCH) this.attachPaneDock(body, dev)
       return
     }
     if (d.kind === 'door' || d.kind === 'gas' || d.kind === 'valve' || d.kind === 'breaker') {
@@ -3687,6 +3837,15 @@ export class HackView {
         if (ref.btn !== null) ref.btn.disabled = cd > 0
         continue
       }
+      if (isTrapKind(ref.kind)) {
+        const off = this.trapOff.get(ref.dev) === true
+        const ph = this.trapPhases.get(ref.dev) ?? ''
+        ref.status.textContent =
+          off ? t('hv.trapDisarmed') : ph === 'warn' ? t('hv.trapWarn') : ph === 'strike' || ph === 'hold' ? t('hv.trapStrike') : t('hv.trapArmed')
+        ref.status.classList.toggle('open', !off && ph === '')
+        ref.status.classList.toggle('closed', off || ph === 'warn' || ph === 'strike')
+        continue
+      }
       if (ref.kind === 'bridge' && ref.bridge !== undefined) {
         const y = this.bridgeY.get(ref.bridge.id)
         const out = y !== undefined && y > ref.bridge.yIn + 0.05
@@ -3866,7 +4025,7 @@ export class HackView {
    *  тоже пишутся); ник, а меты ещё нет — детерминированный player_N. */
   private logWhoName(who: number): string {
     if (who === this.myId) return t('hv.ownerMe')
-    return this.deps.nameOf(who) ?? `player_${who}`
+    return displayName(who, this.deps.nameOf(who))
   }
 
   /** Блок «ЛОГ СОБЫТИЙ» (§13.1 №1): последние сверху; данные — из
@@ -3936,6 +4095,7 @@ export class HackView {
    *  (§15.29). Старые hi-записи отсоединённых svg сбрасываем здесь. */
   private updateNetmaps(): void {
     this.netmapHi.clear()
+    this.netmapZoomParts.clear()
     for (const box of this.netmapBoxes) {
       box.replaceChildren()
       box.append(this.buildNetmapSvg())
@@ -4006,6 +4166,17 @@ export class HackView {
   /** §15.26: hi-слой каждой живой карты (svg → группа + позиции узлов) —
    *  deck-тик обновляет только её, не трогая каркас. */
   private netmapHi = new Map<SVGElement, { g: SVGElement; pos: Map<string, { x: number; y: number }> }>()
+  /** §18.15: элементы постоянного эконранного размера — при зуме viewBox
+   *  кружки и подписи делят размеры на зум (иначе гигантский текст). */
+  private netmapZoomParts = new Map<
+    SVGElement,
+    {
+      circles: { el: SVGElement; r: number }[]
+      labels: { el: SVGElement; rect: SVGElement; cx: number; cy: number; fs: number; w: number; h: number; slot: number; prio: number; always: boolean; id: string }[]
+      nodes: { id: string; cx: number; cy: number }[]
+      texts: { el: SVGElement; fs: number }[]
+    }
+  >()
   /** §15.26: structural render отложен на время активного пана/пинча. */
   private netmapRenderHeld = false
   // Пан (плейтест M3): активные указатели + порог drag→click.
@@ -4045,6 +4216,48 @@ export class HackView {
     this.netmapCenter.x = cx
     this.netmapCenter.y = cy
     svg.setAttribute('viewBox', `${cx - vw / 2} ${cy - vh / 2} ${vw} ${vh}`)
+    this.applyZoomScale(svg)
+  }
+
+  /** §18.15: зум не раздувает кружки и подписи — размеры делятся на зум,
+   *  на экране они остаются константными (запрос owner 2026-12-20). */
+  private applyZoomScale(svg: SVGElement): void {
+    const parts = this.netmapZoomParts.get(svg)
+    if (parts === undefined) return
+    const z = this.netmapZoom
+    for (const c of parts.circles) c.el.setAttribute('r', String(c.r / z))
+    for (const l of parts.labels) {
+      const fs = l.fs / z
+      const rect = nmLabelRect(l.cx, l.cy, l.w / z, l.h / z, l.slot, HackView.NETMAP_S / z)
+      l.rect.setAttribute('x', String(rect.x0))
+      l.rect.setAttribute('y', String(rect.y0))
+      l.rect.setAttribute('width', String(rect.x1 - rect.x0))
+      l.rect.setAttribute('height', String(rect.y1 - rect.y0))
+      l.el.setAttribute('x', String((rect.x0 + rect.x1) / 2))
+      l.el.setAttribute('y', String(rect.y0 + fs))
+      l.el.style.fontSize = `${fs}px`
+    }
+    for (const t of parts.texts) t.el.setAttribute('font-size', String(t.fs / z))
+    // «Кто влез — того и подпись» (решение owner 2026-12-20): подписи по
+    // приоритету; перекрывает уже видимую — прячется. При зуме размеры в
+    // единицах карты делятся на зум, поэтому при приближении скрытые
+    // подписи проявляются сами — пересчёт здесь, на каждом изменении зума.
+    const shown: NmRect[] = []
+    const nodeR = 14 * HackView.NETMAP_S / z
+    for (const l of [...parts.labels].sort((a, b) => a.prio - b.prio)) {
+      const rect = nmLabelRect(l.cx, l.cy, l.w / z, l.h / z, l.slot, HackView.NETMAP_S / z)
+      const blocked =
+        shown.some((v) => nmOverlap(rect, v) > 0) ||
+        parts.nodes.some((n) => {
+          if (n.id === l.id) return false
+          const box: NmRect = { x0: n.cx - nodeR, x1: n.cx + nodeR, y0: n.cy - nodeR, y1: n.cy + nodeR }
+          return nmOverlap(rect, box) > 0
+        })
+      const show = l.always || !blocked
+      l.el.style.display = show ? '' : 'none'
+      l.rect.style.display = show ? '' : 'none'
+      if (show) shown.push(rect)
+    }
   }
 
   private netmapZoomAt(svg: SVGElement, clientX: number, clientY: number, factor: number): void {
@@ -4219,20 +4432,41 @@ export class HackView {
       this.netmapCenter = { x: W / 2, y: H / 2 }
     }
     this.attachNetmapZoom(svg)
+    const parts = { circles: [] as { el: SVGElement; r: number }[], labels: [] as { el: SVGElement; rect: SVGElement; cx: number; cy: number; fs: number; w: number; h: number; slot: number; prio: number; always: boolean; id: string }[], nodes: [] as { id: string; cx: number; cy: number }[], texts: [] as { el: SVGElement; fs: number }[] }
+    this.netmapZoomParts.set(svg, parts)
+    // кружок постоянного экранного размера: r базовый, при зуме r/z
+    const circ = (cx: number, cy: number, r: number, cls: string): SVGCircleElement => {
+      const c = svgEl('circle') as SVGCircleElement
+      c.setAttribute('cx', String(cx))
+      c.setAttribute('cy', String(cy))
+      c.setAttribute('r', String(r))
+      if (cls !== '') c.classList.add(cls)
+      parts.circles.push({ el: c, r })
+      return c
+    }
 
     const nodes = [...this.devices.values()]
     const S = HackView.NETMAP_S
-    const label = (x: number, y: number, text: string, cls: string, plate = false): void => {
+    // Препятствия для раскладки подписей: кружки узлов, границы полосы и уже
+    // поставленные подписи (подписи ставятся по ходу рисования).
+    const placed: NmRect[] = []
+    // Подпись без явно заданной плашки — по центру (x, baseline y).
+    // С плашкой (узлы) — позицию подбирает nmPlaceLabel: слот, где подпись
+    // не наезжает на кружки узлов и соседние подписи.
+    const label = (x: number, y: number, text: string, cls: string, plate?: { rect: NmRect; fs: number }): void => {
       // Подложка под подпись узла: полупрозрачная тёмная плашка, чтобы
       // текст не перебивал соседние узлы/подписи (плейтест M3).
-      if (plate) {
-        const fs = 8 * S
-        const w = text.length * fs * 0.62 + 5
+      if (plate !== undefined) {
+        const fs = plate.fs
+        const { rect } = plate
+        x = (rect.x0 + rect.x1) / 2
+        y = rect.y0 + fs
+        const w = rect.x1 - rect.x0
         const r = svgEl('rect')
-        r.setAttribute('x', String(x - w / 2))
-        r.setAttribute('y', String(y - fs))
+        r.setAttribute('x', String(rect.x0))
+        r.setAttribute('y', String(rect.y0))
         r.setAttribute('width', String(w))
-        r.setAttribute('height', String(fs + 3))
+        r.setAttribute('height', String(rect.y1 - rect.y0))
         r.setAttribute('rx', '2')
         r.classList.add('svg-label-plate')
         svg.append(r)
@@ -4241,13 +4475,42 @@ export class HackView {
       t.setAttribute('x', String(x))
       t.setAttribute('y', String(y))
       t.setAttribute('text-anchor', 'middle')
-      t.classList.add(cls)
+      // multi-token классы ('a b') через split: у SVG-элементов classList.add
+      // с пробелом бросает InvalidCharacterError и убивает всю карту.
+      for (const c of cls.split(' ')) if (c !== '') t.classList.add(c)
       // CSS-класс держит базовый 8px; presentation-атрибут его не перебивает,
       // поэтому тач-увеличение (§15.7) — inline-стилем.
       if (S !== 1) t.style.fontSize = `${8 * S}px`
       t.textContent = text
       svg.append(t)
     }
+    // Подпись узла с плашкой: слот выбран nmPlaceLabel'ом, геометрия —
+    // nmLabelRect; при зуме пересчитывается applyZoomScale (константный
+    // экраный размер).
+    const nodeLabel = (cx: number, cy: number, text: string, cls: string, fs: number, slot: number, prio: number, always: boolean, id: string, wf = 0.62): void => {
+      const w = text.length * fs * wf + 5
+      const h = fs + 3
+      const rect = nmLabelRect(cx, cy, w, h, slot, S)
+      const r = svgEl('rect')
+      r.setAttribute('x', String(rect.x0))
+      r.setAttribute('y', String(rect.y0))
+      r.setAttribute('width', String(w))
+      r.setAttribute('height', String(h))
+      r.setAttribute('rx', '2')
+      r.classList.add('svg-label-plate')
+      svg.append(r)
+      const t = svgEl('text')
+      t.setAttribute('text-anchor', 'middle')
+      for (const c of cls.split(' ')) if (c !== '') t.classList.add(c)
+      t.style.fontSize = `${fs}px`
+      t.setAttribute('x', String((rect.x0 + rect.x1) / 2))
+      t.setAttribute('y', String(rect.y0 + fs))
+      t.textContent = text
+      svg.append(t)
+      parts.labels.push({ el: t, rect: r, cx, cy, fs, w, h, slot, prio, always, id })
+      placed.push(rect)
+    }
+
     // Связи — ортогональные трассы (ревью владельца по коопу «кабели…
     // должны сгибаться под прямым углом»; неткарта — та же aesthetics):
     // диагоналей нет — стояк идёт вверх/вниз до средней высоты, поперёк,
@@ -4281,13 +4544,29 @@ export class HackView {
     // уезжал на несуществующий этаж. Одноэтажная сеть = одна полоса.
     // Кооп (§18.2): этажи «Firebird.ai» идут шагом levelStep от levelBase — ярус
     // = этаж; арена: прежние два яруса (порог y<4).
+    // Возвращает ИНДЕКС ЭТАЖА (в levelNames, снизу вверх), а не порядковый
+    // номер раскрытой полосы: иначе при частичном скане полоса 0-го этажа
+    // подписывалась именем нижнего раскрытого (плейтест owner 2026-12-19:
+    // «прямая связь на −7» — это был 0-й этаж под чужой подписью).
     const levelOf = (y: number): number =>
       this.levelNames !== null
-        ? Math.min(this.levelNames.length - 1, Math.max(0, Math.floor((y - this.levelBase) / this.levelStep)))
+        ? Math.min(this.levelNames.length - 1, Math.max(0, Math.round((y - this.levelBase) / this.levelStep)))
         : y < 4
           ? 0
           : 1
-    const levels = [...new Set(nodes.map((d) => levelOf(d.y)))].sort((a, b) => a - b)
+    // Ярус устройства = этаж по высоте. Сеть ВНЕ контура здания (уличное
+    // радио, дека рядом с ним) остаётся на полосе своего этажа в мировых
+    // координатах — улица «вокруг» 0-го (решение владельца 2026-12-19: не
+    // отдельной полосой), контур здания на полосе — пунктиром (ниже).
+    const levelOfDev = (d: { x: number; y: number; z: number }): number => levelOf(d.y)
+    // снаружи ли контура: подпись узла помечается «УЛИЦА»
+    const isStreet = (d: { x: number; z: number }): boolean => {
+      const b = this.building
+      // допуск 1,5 м: двери и замки стоят на стенах — чуть за контуром, но не на улице
+      const m = 1.5
+      return this.levelNames !== null && b !== undefined && b !== null && (d.x < b[0] - m || d.x > b[2] + m || d.z < b[1] - m || d.z > b[3] + m)
+    }
+    const levels = [...new Set(nodes.map((d) => levelOfDev(d)))].sort((a, b) => a - b)
     const shelfIdx = new Map<number, number>() // levelOf → индекс снизу (0=низ)
     levels.forEach((lv, i) => shelfIdx.set(lv, i))
     // §15.29 side: полосы — ВЕРТИКАЛЬНЫЕ колонки рядом по ширине. Одна
@@ -4297,7 +4576,7 @@ export class HackView {
     const bandW = dim.side ? (W - 16 - SIDE_GAP * (levels.length - 1)) / levels.length : W
     // side: вертикальный extent колонки (bandTop=10..H-8); полосы: прежний расчёт
     const bandH = dim.side ? H - 18 : (H - 20 - 28 - BAND_GAP_V * (levels.length - 1)) / levels.length
-    const fits = new Map<number, { k: number; ox: number; oz: number; bandTop: number; bandLeft: number }>()
+    const fits = new Map<number, { k: number; kx: number; ox: number; oz: number; bandTop: number; bandLeft: number }>()
     for (const lv of levels) {
       const s = shelfIdx.get(lv) ?? 0
       let bx0: number, innerTop: number, innerBottom: number, bandTop: number
@@ -4318,7 +4597,7 @@ export class HackView {
       let lz0 = Number.POSITIVE_INFINITY
       let lz1 = Number.NEGATIVE_INFINITY
       for (const d of nodes) {
-        if (levelOf(d.y) !== lv) continue
+        if (levelOfDev(d) !== lv) continue
         lx0 = Math.min(lx0, d.x)
         lx1 = Math.max(lx1, d.x)
         lz0 = Math.min(lz0, d.z)
@@ -4328,18 +4607,24 @@ export class HackView {
       const sz = Math.max(lz1 - lz0, 1)
       const usable = dim.side ? bandW - 20 : W - PAD * 2 - 30
       const k = Math.min(usable / sx, (innerBottom - innerTop) / sz)
+      // Кооп: полоса широкая и низкая, а сеть — квадрат в плане, поэтому при
+      // равномерном fit всё сидит столбиком по центру (плейтест owner
+      // 2026-12-19 «перегружена»). X растягиваем до ширины полосы, но не
+      // более чем в 2.6× против Z — план остаётся узнаваемым.
+      const kx = this.levelNames !== null && !dim.side ? Math.min(usable / sx, k * 2.6) : k
       fits.set(lv, {
         k,
-        ox: (dim.side ? bx0 + 10 + (bandW - 20 - sx * k) / 2 : PAD + 14 + (W - PAD * 2 - 30 - sx * k) / 2) - lx0 * k,
+        kx,
+        ox: (dim.side ? bx0 + 10 + (bandW - 20 - sx * k) / 2 : PAD + 14 + (W - PAD * 2 - 30 - sx * kx) / 2) - lx0 * kx,
         oz: innerTop + (innerBottom - innerTop - sz * k) / 2 - lz0 * k,
         bandTop,
         bandLeft: bx0,
       })
     }
     const screenFor = (d: ScanDevice): { x: number; y: number } => {
-      const f = fits.get(levelOf(d.y))
+      const f = fits.get(levelOfDev(d))
       if (f === undefined) return { x: W / 2, y: H / 2 }
-      return { x: f.ox + d.x * f.k, y: f.oz + d.z * f.k }
+      return { x: f.ox + d.x * f.kx, y: f.oz + d.z * f.k }
     }
 
     // Declutter: мировые координаты дают наложения (в m1 cam1/d1 и cam2/d2
@@ -4355,9 +4640,13 @@ export class HackView {
     // псевдо-узел DECK_ID: старт рядом с хостом, дальше общая раздвижка.
     const DECK_ID = '__deck'
     const hostDev = this.devices.get(this.host)
-    const hostLevel = hostDev !== undefined ? levelOf(hostDev.y) : null
+    const hostLevel = hostDev !== undefined ? levelOfDev(hostDev) : null
     const hostPos = hostDev !== undefined ? pos.get(hostDev.id) : undefined
-    if (hostPos !== undefined && hostLevel !== null) {
+    // Кооп: дека больше не отдельный узел — хост помечается подписью «: ДЕКА»
+    // и кольцом (решение владельца 2026-12-20). Псевдо-узел с общей раздвижкой
+    // остался только на раскладке арены.
+    const deckAsNode = this.levelNames === null
+    if (deckAsNode && hostPos !== undefined && hostLevel !== null) {
       const hf = fits.get(hostLevel)
       const bandTop = hf?.bandTop ?? 10
       const dirY = bandTop + bandH / 2 - hostPos.y >= 0 ? 1 : -1
@@ -4372,10 +4661,42 @@ export class HackView {
       pos.set(DECK_ID, { x: deckX, y: deckY })
     }
 
-    const bodies = hostPos !== undefined ? [...nodes.map((d) => ({ id: d.id, lv: levelOf(d.y) })), { id: DECK_ID, lv: hostLevel as number }] : nodes.map((d) => ({ id: d.id, lv: levelOf(d.y) }))
+    // Кооп: дека НЕ участвует в раздвижке — иначе поток узлов уносит её от
+    // точки входа (баг-репорт owner 2026-12-19: «дека и r-street в разных
+    // местах»); её крепим к хосту после того, как узлы встали (ниже). Арена —
+    // прежняя схема, декой в общей раздвижке.
+    const deckInDeclutter = this.levelNames === null
+    const bodies =
+      hostPos !== undefined && deckInDeclutter
+        ? [...nodes.map((d) => ({ id: d.id, lv: levelOfDev(d) })), { id: DECK_ID, lv: hostLevel as number }]
+        : nodes.map((d) => ({ id: d.id, lv: levelOfDev(d) }))
     // MIN_DIST 34 и 24 прохода (M5-ревизия 1.5, плейтест: подпись R1
     // перекрывалась CAM1) + добивка после клампа ниже.
-    const MIN_DIST = 34 * S
+    // Кооп: узлов на полосе много, полоса широкая и низкая → разводим
+    // шире (подпись ~55 px) и преимущественно по горизонтали (вертикальный
+    // зазор считается с весом VF — узлы идут рядами, а не кучей в центре).
+    // Арена: прежние 34 px без анизотропии (раскладка выверена плейтестами).
+    const MIN_DIST = (this.levelNames !== null ? 54 : 34) * S
+    const VF = this.levelNames !== null ? 1.7 : 1
+    const separate = (a: { x: number; y: number }, b: { x: number; y: number }): number => {
+      let dx = b.x - a.x
+      let dy = (b.y - a.y) * VF
+      const d = Math.hypot(dx, dy)
+      if (d >= MIN_DIST) return 0
+      if (d < 0.01) {
+        dx = 0
+        dy = 1 // полный сдвиг: два узла в одной точке
+      } else {
+        dx /= d
+        dy /= d
+      }
+      const push = (MIN_DIST - d) / 2 + 0.5
+      a.x -= dx * push
+      a.y -= (dy * push) / VF
+      b.x += dx * push
+      b.y += (dy * push) / VF
+      return push
+    }
     for (let pass = 0; pass < 24; pass++) {
       let maxPush = 0
       for (let i = 0; i < bodies.length; i++) {
@@ -4383,23 +4704,7 @@ export class HackView {
           const a = pos.get(bodies[i].id)
           const b = pos.get(bodies[j].id)
           if (a === undefined || b === undefined) continue
-          let dx = b.x - a.x
-          let dy = b.y - a.y
-          const d = Math.hypot(dx, dy)
-          if (d >= MIN_DIST) continue
-          if (d < 0.01) {
-            dx = 0
-            dy = 1 // полный сдвиг: два узла в одной точке
-          } else {
-            dx /= d
-            dy /= d
-          }
-          const push = (MIN_DIST - d) / 2 + 0.5
-          maxPush = Math.max(maxPush, push)
-          a.x -= dx * push
-          a.y -= dy * push
-          b.x += dx * push
-          b.y += dy * push
+          maxPush = Math.max(maxPush, separate(a, b))
         }
       }
       if (maxPush < 0.5) break
@@ -4470,6 +4775,7 @@ export class HackView {
       tx.textContent =
         this.levelNames !== null ? (this.levelNames[lv] ?? `B${lv + 1}`) : t('hv.netmap.level', { n: lv + 1 })
       svg.append(tx)
+      parts.texts.push({ el: tx, fs: 9 * S })
     }
 
     // связи (дедуп по паре); координаты — после declutter. Связь между
@@ -4491,7 +4797,7 @@ export class HackView {
       const pb = pos.get(b.id)
       if (pa === undefined || pb === undefined) return
       const w = bwWidth(linkMbps(a, b))
-      if (levelOf(a.y) !== levelOf(b.y)) {
+      if (levelOfDev(a) !== levelOfDev(b)) {
         link(pa, pb, 'svg-link svg-riser', w)
         return
       }
@@ -4518,62 +4824,81 @@ export class HackView {
     this.drawNetmapHi(hiLayer, pos)
     this.netmapHi.set(svg, { g: hiLayer, pos })
 
-    // Дека — узел РЯДОМ с точкой джек-ина (плейтест M4: в углу она «вне
-    // этажей», а смысл — «откуда сижу»): позиция прошла общую раздвижку
-    // declutter (см. выше), так что маркер не тонет в куче нод. Подпись —
-    // ДЕКА·ID, двойной круг — «ты здесь».
-    const deckPos = hostDev !== undefined ? pos.get(DECK_ID) : undefined
-    const hostPosFinal = hostDev !== undefined ? pos.get(hostDev.id) : undefined
-    if (deckPos !== undefined && hostPosFinal !== undefined && hostDev !== undefined) {
-      link(deckPos, hostPosFinal, 'svg-link svg-link-deck')
-      const halo = svgEl('circle')
-      halo.setAttribute('cx', String(deckPos.x))
-      halo.setAttribute('cy', String(deckPos.y))
-      halo.setAttribute('r', String(10 * S))
-      halo.setAttribute('fill', 'none')
-      halo.setAttribute('stroke', 'rgba(55,255,155,0.45)')
-      halo.setAttribute('stroke-width', '1')
-      halo.setAttribute('stroke-dasharray', '2 3')
-      svg.append(halo)
-      const deck = svgEl('circle')
-      deck.setAttribute('cx', String(deckPos.x))
-      deck.setAttribute('cy', String(deckPos.y))
-      deck.setAttribute('r', String(6 * S))
-      deck.classList.add('svg-deck')
-      svg.append(deck)
-      label(deckPos.x, deckPos.y + 18 * S, t('hv.netmap.deckNode', { id: hostDev.id.toUpperCase() }), 'svg-label-deck', true)
+    const nmNodeBoxes = (p: Map<string, { x: number; y: number }>, ns: readonly ScanDevice[], sc: number): NmRect[] =>
+      ns.map((n) => {
+        const q = p.get(n.id)
+        const cx = q?.x ?? 0
+        const cy = q?.y ?? 0
+        return { x0: cx - 14 * sc, x1: cx + 14 * sc, y0: cy - 14 * sc, y1: cy + 14 * sc }
+      })
+    const boundsOf = (lv: number): NmRect => {
+      const f = fits.get(lv)
+      const left = (f?.bandLeft ?? 0) + (dim.side ? 14 : 14)
+      return {
+        x0: left,
+        x1: (f?.bandLeft ?? 0) + bandW - 14,
+        y0: (f?.bandTop ?? 0) + 8,
+        y1: (f?.bandTop ?? 0) + bandH - 4,
+      }
+    }
+
+    // Узел деки — только арена (прежняя раскладка M4). В коопе дека — метка
+    // на узле-хосте: подпись «: ДЕКА» и кольцо в цикле устройств ниже.
+    if (deckAsNode) {
+      const deckPos = hostDev !== undefined ? pos.get(DECK_ID) : undefined
+      const hostPosFinal = hostDev !== undefined ? pos.get(hostDev.id) : undefined
+      const deckBox: NmRect =
+        deckPos !== undefined
+          ? { x0: deckPos.x - 12, x1: deckPos.x + 12, y0: deckPos.y - 12, y1: deckPos.y + 12 }
+          : { x0: 0, x1: 0, y0: 0, y1: 0 }
+      if (deckPos !== undefined && hostPosFinal !== undefined && hostDev !== undefined) {
+        link(deckPos, hostPosFinal, 'svg-link svg-link-deck')
+        const halo = circ(deckPos.x, deckPos.y, 10 * S, '')
+        halo.setAttribute('fill', 'none')
+        halo.setAttribute('stroke', 'rgba(55,255,155,0.45)')
+        halo.setAttribute('stroke-width', '1')
+        halo.setAttribute('stroke-dasharray', '2 3')
+        svg.append(halo)
+        svg.append(circ(deckPos.x, deckPos.y, 6 * S, 'svg-deck'))
+        const deckFs = 9 * S
+        const deckText = t('hv.netmap.deckNode', { id: hostDev.id.toUpperCase() })
+        const dw = deckText.length * deckFs * 0.68 + 6
+        const dh = deckFs + 3
+        const below = nmLabelRect(deckPos.x, deckPos.y, dw, dh, NM_SLOT_BELOW, S)
+        const nodesBoxes = nmNodeBoxes(pos, nodes, S)
+        const deckSlot =
+          nmOverlap(below, boundsOf(hostLevel as number)) === 0 && nodesBoxes.every((o) => nmOverlap(below, o) === 0)
+            ? NM_SLOT_BELOW
+            : nmPlaceLabel(deckPos.x, deckPos.y, dw, dh, [...nodesBoxes, deckBox], boundsOf(hostLevel as number), S).slot
+        nodeLabel(deckPos.x, deckPos.y, deckText, 'svg-label-deck', deckFs, deckSlot, 0, true, 'deck', 0.68)
+      }
     }
 
     // устройства
-    for (const d of nodes) {
+
+    // устройства; выбранная цель рисуется ПОСЛЕДНЕЙ — её подпись поверх
+    // чужих (запрос owner 2026-12-20 «подпись должна выходить на первый план»)
+    const order = [...nodes].sort((a, b) => (a.id === this.target ? 1 : 0) - (b.id === this.target ? 1 : 0))
+    for (const d of order) {
       const p = pos.get(d.id)
       if (p === undefined) continue
       const cx = p.x
       const cy = p.y
       if (d.id === this.target) {
-        const ring = svgEl('circle')
-        ring.setAttribute('cx', String(cx))
-        ring.setAttribute('cy', String(cy))
-        ring.setAttribute('r', String(11 * S))
-        ring.classList.add('svg-sel')
-        svg.append(ring)
+        svg.append(circ(cx, cy, 11 * S, 'svg-sel'))
       }
       if (d.vulned === true) {
-        const vm = svgEl('circle')
-        vm.setAttribute('cx', String(cx))
-        vm.setAttribute('cy', String(cy))
-        vm.setAttribute('r', String(10 * S))
-        vm.classList.add('svg-vulned')
-        svg.append(vm)
+        svg.append(circ(cx, cy, 10 * S, 'svg-vulned'))
       }
       // Мой watcher на устройстве — янтарный пунктирный ореол (§13.1).
       if (d.watched === true) {
-        const wt = svgEl('circle')
-        wt.setAttribute('cx', String(cx))
-        wt.setAttribute('cy', String(cy))
-        wt.setAttribute('r', String(10 * S))
-        wt.classList.add('svg-watched')
-        svg.append(wt)
+        svg.append(circ(cx, cy, 10 * S, 'svg-watched'))
+      }
+      // §18.8: фаза ловушки: warn — янтарное пунктирное кольцо, удар — красное.
+      const tph = this.trapPhases.get(d.id)
+      if (tph === 'warn' || tph === 'strike' || tph === 'hold') {
+        const tr = circ(cx, cy, 12 * S, tph === 'warn' ? 'svg-trap-warn' : 'svg-trap-strike')
+        svg.append(tr)
       }
       // Firewall на устройстве (§13.5): пунктирный ореол + бейдж «FW» —
       // цвет по firewalledBy (свой/союзный голубой, чужой маджента), чей —
@@ -4581,12 +4906,8 @@ export class HackView {
       // выпадают из скана (сегмент визуально отсечён).
       if (d.firewalled === true) {
         const by = d.firewalledBy ?? 0
-        const fw = svgEl('circle')
-        fw.setAttribute('cx', String(cx))
-        fw.setAttribute('cy', String(cy))
-        fw.setAttribute('r', String(15 * S))
+        const fw = circ(cx, cy, 15 * S, 'svg-firewalled')
         fw.setAttribute('stroke', this.fwColor(by))
-        fw.classList.add('svg-firewalled')
         svg.append(fw)
         const badge = svgEl('text')
         badge.setAttribute('x', String(cx))
@@ -4599,36 +4920,24 @@ export class HackView {
         // tooltip узла (плейтест M3: длинные бейджи наезжали на подписи).
         badge.textContent = 'FW'
         svg.append(badge)
+        parts.texts.push({ el: badge, fs: 7 * S })
       }
       // Antivirus на устройстве (чей — не важно: резидентный процесс
       // наблюдаем из сети, §13.6) — фиолетовый пунктирный ореол.
       if (d.antivirused === true) {
-        const av = svgEl('circle')
-        av.setAttribute('cx', String(cx))
-        av.setAttribute('cy', String(cy))
-        av.setAttribute('r', String(12 * S))
-        av.classList.add('svg-antivirused')
-        svg.append(av)
+        svg.append(circ(cx, cy, 12 * S, 'svg-antivirused'))
       }
       // Захваченное устройство: жирное кольцо цвета команды владельца —
       // «это уже моё/ихнее» видно с первого взгляда (плейтест M2).
       if (d.owner !== null) {
-        const own = svgEl('circle')
-        own.setAttribute('cx', String(cx))
-        own.setAttribute('cy', String(cy))
-        own.setAttribute('r', String(13 * S))
+        const own = circ(cx, cy, 13 * S, 'svg-owned')
         own.setAttribute('stroke', this.ownerColor(d.owner))
         own.setAttribute('stroke-width', String((d.owner === this.myId ? 3 : 2) * S))
         own.setAttribute('fill', 'none')
-        own.classList.add('svg-owned')
         svg.append(own)
       }
-      const c = svgEl('circle')
-      c.setAttribute('cx', String(cx))
-      c.setAttribute('cy', String(cy))
-      c.setAttribute('r', String(7 * S))
+      const c = circ(cx, cy, 7 * S, 'svg-node')
       c.setAttribute('fill', this.ownerColor(d.owner))
-      c.classList.add('svg-node')
       c.addEventListener('click', () => {
         // После реального drag (≥4 px) клик по узлу гасится — это был пан.
         if (this.netmapSuppressClick) {
@@ -4644,8 +4953,36 @@ export class HackView {
       if (d.firewalled === true) tip += ` · FIREWALL: ${this.fwLabel(d.firewalledBy ?? 0)}`
       title.textContent = tip
       c.append(title)
-      label(cx, cy + 19 * S, d.id.toUpperCase(), 'svg-label', true)
+      // Хост (куда воткнута дека) — белое кольцо и подпись «: ДЕКА»: отдельного
+      // узла нет, поэтому метка не уплывает от точки входа (запрос owner
+      // 2026-12-20 «после portscan всё развалилось»).
+      const isHost = this.levelNames !== null && d.id === this.host
+      if (isHost) {
+        svg.append(circ(cx, cy, 12 * S, 'svg-host'))
+      }
+      const fs = 8 * S
+      const text =
+        (isHost ? `${d.id.toUpperCase()}${t('hv.netmap.deckSuffix')}` : d.id.toUpperCase()) +
+        (isStreet(d) ? ` · ${t('hv.netmap.streetTag')}` : '')
+      const w = text.length * fs * 0.62 + 5
+      const { slot } = nmPlaceLabel(cx, cy, w, fs + 3, [...nmNodeBoxes(pos, nodes, S), ...placed], boundsOf(levelOfDev(d)), S)
+      // приоритет подписи: 0 — всегда видна (хост/цель), 1 — магистраль
+      // (terminal/switch/radio), 2 — остальное прячется при перекрывании
+      // Приоритет подписи (§18.15): 0 — хост/цель/своё устройство (всегда
+      // видна); 1 — магистраль И ловушки (owner 2026-12-20 «где блять
+      // ловушки»: подписи ловушек с приоритетом 2 скрывались первыми на
+      // набитых полосах); 2 — остальное (двери/камеры прячутся при тесноте).
+      const isTrap =
+        d.kind === 'crusher' || d.kind === 'trapdoor' || d.kind === 'compactor' || d.kind === 'mine' ||
+        d.kind === 'turret' || d.kind === 'zap' || d.kind === 'laser' || d.kind === 'emptrap' || d.kind === 'flood'
+      const prio = isHost || d.id === this.target || d.owner !== null ? 0 : d.kind === 'terminal' || d.kind === 'switch' || d.kind === 'radio' || isTrap ? 1 : 2
+      nodeLabel(cx, cy, text, isHost ? 'svg-label svg-label-host' : 'svg-label', fs, slot, prio, prio === 0, d.id)
     }
+    for (const d of nodes) {
+      const q = pos.get(d.id)
+      if (q !== undefined) parts.nodes.push({ id: d.id, cx: q.x, cy: q.y })
+    }
+    this.applyZoomScale(svg)
     return svg
   }
 }
