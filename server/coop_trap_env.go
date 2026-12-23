@@ -70,6 +70,7 @@ func (w *world) tickEmpTrap(t *trap, dev *device, now time.Time) {
 	t.set("idle", now)
 	t.cdUntil = now.Add(empTrapCD)
 	n := 0
+	var victim *player // первое задетое тело — для сигнала watcher'у (§13.1 №5)
 	for _, pl := range w.players {
 		if !pl.alive {
 			continue
@@ -78,6 +79,9 @@ func (w *world) tickEmpTrap(t *trap, dev *device, now time.Time) {
 			if pl.bot.ally {
 				if w.inEmpRadius(pl.pos, t.pos) {
 					pl.bot.stunUntil = now.Add(empTrapStun)
+					if victim == nil {
+						victim = pl
+					}
 				}
 			}
 			continue
@@ -91,11 +95,17 @@ func (w *world) tickEmpTrap(t *trap, dev *device, now time.Time) {
 		if w.inEmpRadius(host, t.pos) || w.inEmpRadius(pl.pos, t.pos) {
 			pl.empBlockUntil = now.Add(empTrapBlock)
 			n++
+			if victim == nil {
+				victim = pl
+			}
 			if pl.jacked {
 				w.jackout(pl)
 				w.sendTo(pl.id, message{"t": "denied", "reason": "deck_emp", "prog": "jackin", "dev": t.id})
 			}
 		}
+	}
+	if victim != nil {
+		w.trapFireSignal(t, victim, now)
 	}
 	w.coopEv("emptrap", map[string]any{"id": t.id, "hit": n, "floor": w.m.Floors[t.floor].N})
 	log.Printf("coop: emptrap %s fired, %d decks hit", t.id, n)

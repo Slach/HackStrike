@@ -18,6 +18,13 @@ const (
 	coopRepathEvery = 500 * time.Millisecond
 	coopFollowDist  = 3.0 // союзный дроид держится в 3 м от хозяина
 	coopNodeReach   = 0.2 // узел сетки (0,5 м) считается пройденным в 20 см
+	// coopRoutesPerTick — бюджет поисков пути на тик. Дроиды пересчитывают
+	// маршрут одновременно (у всех срок 500 мс от спауна), а поиск до
+	// недостижимой цели заливает весь этаж (~5 мс, преследователь — все
+	// этажи): без бюджета 13 маршрутов в одном тике = 63 мс при лимите 33 мс.
+	// Преследователь стоит весь бюджет. Не успевшие пересчитаются в следующем
+	// тике — идёт ли дроид по старому пути, решает droidMove.
+	coopRoutesPerTick = 3
 )
 
 // droidType — v0-баланс дроидов (§18.3; править через ГДД).
@@ -50,7 +57,7 @@ type droidAI struct {
 	lastShot   time.Time
 	stunUntil  time.Time // ЭМИ-оглушение (§18.6)
 	home       vec3
-	ally       bool   // перепрошит (subvert, §18.7): team 0, слушается хозяина
+	ally       bool   // перепрошит (rootkit, §18.7): team 0, слушается хозяина
 	owner      uint64 // хакер, перепрошивший дроида
 	deadAt     time.Time
 	told       bool   // код шлюза уже извлечён из памяти
@@ -402,7 +409,12 @@ func (w *world) droidMove(b *player, to vec3, speed float64, now time.Time) {
 	if !ok {
 		return
 	}
-	if len(ai.path) == 0 || !now.Before(ai.repathAt) {
+	cost := 1
+	if ai.chaser {
+		cost = coopRoutesPerTick
+	}
+	if (len(ai.path) == 0 || !now.Before(ai.repathAt)) && cost <= w.cp.routesLeft {
+		w.cp.routesLeft -= cost
 		allow := w.droidAllow(ai.floor)
 		if ai.chaser {
 			allow = w.droidChaseAllow // любые этажи, вне безопасных зон

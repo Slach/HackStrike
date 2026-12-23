@@ -924,12 +924,18 @@ const sock = new GameSocket({
               ? t('main.install', { prog: (msg.prog ?? '').toUpperCase() })
               : msg.ev === 'owner'
                 ? t('main.ownerChange')
-                : t('main.jackin')
+                : msg.ev === 'trapfire'
+                  ? t('main.trapfire', { kind: (msg.prog ?? '').toUpperCase() })
+                  : t('main.jackin')
           text = t('main.watcher', { dev, who: whoName, ev: evText })
         } else if (msg.src === 'firewall') {
           text = `F ▸ ${dev} ← ${whoName}`
         } else if (msg.src === 'antivirus') {
           text = `A ▸ ${dev} ← ${whoName}`
+        } else if (msg.ev === 'trapfire') {
+          // §13.1 №5 (ред. 2026-12-22): ловушка сработала и задела тело;
+          // who = жертва, prog = kind — «W ▸ CR-1A · ЛОВУШКА CRUSHER · имя»
+          text = `W ▸ ${dev} · ${t('main.trapfire', { kind: (msg.prog ?? '').toUpperCase() })} · ${whoName}`
         } else {
           // Хозяин watcher'а: хакерская строка с контекстом события.
           text = `W ▸ ${dev} ← ${whoName}`

@@ -151,11 +151,11 @@ const PROG_LABEL: Readonly<Record<string, string>> = {
   mv: 'MV',
   rm: 'RM',
   decrypt: 'DECRYPT',
-  subvert: 'SUBVERT', // кооп §18.7
+  rootkit: 'ROOTKIT', // кооп §18.7
 }
 
 /** Скан-программы — у них живая карточка с % (deck.pct), не тост-«ЗАПУЩЕНО». */
-const SCAN_PROGS: ReadonlySet<string> = new Set(['portscan', 'vulnscan', 'trojan', 'watcher', 'firewall', 'antivirus', 'subvert'])
+const SCAN_PROGS: ReadonlySet<string> = new Set(['portscan', 'vulnscan', 'trojan', 'watcher', 'firewall', 'antivirus', 'rootkit'])
 
 /** Проги дока деки/таба: на тапе без цифр-хоткеев (§15.27), desktop с ними.
  *  Общий для `buildDeckPane` и дока таба устройства (§15.31). */
@@ -176,17 +176,34 @@ const DOCK_PROGS: readonly (readonly [string, RunProg])[] = IS_TOUCH
       ['5 FIREWALL', 'firewall'],
       ['6 ANTIVIRUS', 'antivirus'],
     ]
-// Кооп (§18.7): subvert без цели в сообщении — сервер сам берёт ближайшего
+// Кооп (§18.7): rootkit без цели в сообщении — сервер сам берёт ближайшего
 // оглушённого дроида; в арене программы нет.
-const DOCK_PROGS_COOP: readonly [string, RunProg] = IS_TOUCH ? ['SUBVERT', 'subvert'] : ['8 SUBVERT', 'subvert']
+const DOCK_PROGS_COOP: readonly [string, RunProg] = IS_TOUCH ? ['ROOTKIT', 'rootkit'] : ['8 ROOTKIT', 'rootkit']
+
+/** Kind'ы устройств, для которых rootkit с dev = радиус ЭТОГО излучателя
+ *  (§18.7, ред. 2026-12-22): остальные табы глотают кнопку как «общий»
+ *  rootkit от точки джек-ина, сервер dev не получает. */
+const ROOTKIT_DEV_KINDS: ReadonlySet<string> = new Set(['emp', 'emptrap'])
+
+/** Ключи легенды состояний цели (§13.3): явный union — i18n t() не принимает
+ *  шаблонные строки (MSG key — literal union). */
+type LegendKey =
+  | 'hv.leg.portscan'
+  | 'hv.leg.vulnscan'
+  | 'hv.leg.trojan'
+  | 'hv.leg.watcher'
+  | 'hv.leg.firewall'
+  | 'hv.leg.antivirus'
+  | 'hv.leg.data'
+  | 'hv.leg.rootkit'
 
 /** Программы слэш-палитры (ГДД §13.3) — порядок = порядок ряда хоткеев 1..6
- *  (в коопе + 8 SUBVERT). Функция, не константа: режим выбирается на
+ *  (в коопе + 8 ROOTKIT). Функция, не константа: режим выбирается на
  *  join-экране уже после загрузки модуля (§18.1) — константа навсегда
- *  оставалась по ссылке при загрузке, и в коопе не было SUBVERT. */
+ *  оставалась по ссылке при загрузке, и в коопе не было ROOTKIT. */
 function paletteProgs(): readonly RunProg[] {
   return gameMode() === 'coop'
-    ? ['portscan', 'vulnscan', 'trojan', 'watcher', 'firewall', 'antivirus', 'subvert']
+    ? ['portscan', 'vulnscan', 'trojan', 'watcher', 'firewall', 'antivirus', 'rootkit']
     : ['portscan', 'vulnscan', 'trojan', 'watcher', 'firewall', 'antivirus']
 }
 
@@ -882,8 +899,10 @@ export class HackView {
     const base = DENIED_TEXT[msg.reason] ?? t('hv.denied.generic', { reason: msg.reason })
     // Запертая дверь (§16.7): подсказка ДЕЙСТВИЯ — код с клавиатуры у двери,
     // а не общий «НУЖЕН TROJAN» (баг owner 2026-12-20 «взломал дверь, она
-    // не открывается — не понимаю, что делать»).
-    if (msg.reason === 'locked') {
+    // не открывается — не понимаю, что делать»). Отбитый antivirus (§13.6,
+    // ред. 2026-12-22: denied с dev) — тот же вид: хост в скобках, без
+    // «НУЖЕН TROJAN» (там trojan и не нужен — установка отбита).
+    if (msg.reason === 'locked' || msg.reason === 'antivirus') {
       this.toast(msg.dev !== undefined ? `${base} (${msg.dev.toUpperCase()})` : base)
       return
     }
@@ -1198,7 +1217,7 @@ export class HackView {
       this.runProgAt('antivirus', tabDev)
     } else if (e.code === 'Digit8' && gameMode() === 'coop') {
       e.preventDefault()
-      this.runProgAt('subvert', tabDev)
+      this.runProgAt('rootkit', tabDev)
     } else if (e.code === 'Digit7') {
       e.preventDefault()
       this.dataEntry()
@@ -1272,7 +1291,15 @@ export class HackView {
   /** Запуск программы; dev — до-поленная цель слэш-палитры (null = this.target).
    *  Гейты и протокол те же, что у кнопок/хоткеев деки (§13.3). */
   private runProgAt(prog: RunProg, dev: string | null): void {
-    const needDev = prog !== 'portscan' && prog !== 'subvert' // subvert цель выбирает сервер (§18.7)
+    // rootkit (§18.7): цель выбирает сервер. dev уходит в протоколе только
+    // для устройств-излучателей (emp/emptrap): rootkit перепрошивает дроида,
+    // оглушённого ЭТОМ излучателем; иначе rootkit общий, от точки джек-ина.
+    let rkDev: string | null = null
+    if (prog === 'rootkit') {
+      const cand = dev ?? this.target
+      if (cand !== null && ROOTKIT_DEV_KINDS.has(this.devices.get(cand)?.kind ?? '')) rkDev = cand
+    }
+    const needDev = prog !== 'portscan' && prog !== 'rootkit' // rootkit цель выбирает сервер (§18.7)
     const target = dev ?? this.target
     if (needDev && target === null) {
       this.toast(t('hv.pickTarget'))
@@ -1280,7 +1307,13 @@ export class HackView {
     }
     if (dev !== null) this.target = dev
     this.deps.send(
-      needDev && target !== null ? { t: 'run', prog, dev: target } : { t: 'run', prog },
+      prog === 'rootkit'
+        ? rkDev !== null
+          ? { t: 'run', prog, dev: rkDev }
+          : { t: 'run', prog }
+        : needDev && target !== null
+          ? { t: 'run', prog, dev: target }
+          : { t: 'run', prog },
     )
     // цель могла смениться (палитра «dev prog», кнопки деки) — перерисовка
     // ИНАЧЕ: netmap-кольцо и табы показывают СТАРУЮ цель, пока не придёт
@@ -2636,12 +2669,12 @@ export class HackView {
     const hadCands = cands.length
     if (lastTok !== '' && this.paletteTok >= 1) cands = cands.filter((c) => c.text !== lastTok)
     const complete = lastTok !== '' && hadCands > 0 && cands.length === 0
-    // §13.3/§16.2: порядок списка = порядок хоткеев: 7 DATA выше 8 SUBVERT
-    // (owner 2026-12-20: «почему subvert выше data, хотя под цифрой 8» —
+    // §13.3/§16.2: порядок списка = порядок хоткеев: 7 DATA выше 8 ROOTKIT
+    // (owner 2026-12-20: «почему rootkit выше data, хотя под цифрой 8» —
     // список шёл порядком программ, а DATA Shell-команда дописывалась в
     // хвост, хотя её хоткей 7).
     const di = cands.findIndex((c) => c.kind === 'datacmd')
-    const si = cands.findIndex((c) => c.kind === 'prog' && c.prog === 'subvert')
+    const si = cands.findIndex((c) => c.kind === 'prog' && c.prog === 'rootkit')
     if (di !== -1 && si !== -1 && di > si) {
       const [dc] = cands.splice(di, 1)
       cands.splice(si, 0, dc)
@@ -3190,10 +3223,11 @@ export class HackView {
       run.append(b)
     }
     if (gameMode() === 'coop') {
-      // Кооп §18.7: цель подбирает сервер — суффикс цели не нужен
+      // Кооп §18.7: цель подбирает сервер — суффикс цели не нужен; на табе
+      // emp/emptrap уходит dev (радиус устройства), остальное — общий
       const b = el('button', 'hv-btn')
       b.textContent = DOCK_PROGS_COOP[0]
-      b.addEventListener('click', () => (dev !== null ? this.runProgAt('subvert', dev) : this.runProg('subvert')))
+      b.addEventListener('click', () => (dev !== null ? this.runProgAt('rootkit', dev) : this.runProg('rootkit')))
       run.append(b)
     }
     // §16.2: одна кнопка данных — палитра с листингом активного таба
@@ -3233,6 +3267,9 @@ export class HackView {
     this.deckMemLine = memLine
 
     const run = this.buildRunDock()
+    // §13.3 (ред. 2026-12-22): легенда состояний цели вокруг цифр 1–8 —
+    // свотч идентичен ореолу неткарты, текст states после применения
+    const legend = this.buildLegend()
 
     const right = el('div', 'deck-right')
     const netmapBox = el('div', 'hv-netmap')
@@ -3258,7 +3295,7 @@ export class HackView {
       const status = el('div', 'deck-status')
       status.append(memBox, progsBox)
       const wrap = el('div', 'deck-wrap')
-      wrap.append(sparks, right, status, run)
+      wrap.append(sparks, right, status, run, legend)
       body.append(wrap)
       return
     }
@@ -3268,8 +3305,62 @@ export class HackView {
     wrap.append(sparks, cols)
     body.append(wrap)
     const left = el('div', 'deck-left')
-    left.append(progsBox, memBox, run)
+    left.append(progsBox, memBox, run, legend)
     cols.append(left, right)
+  }
+
+  /** Легенда состояний цели (§13.3, ред. 2026-12-22): строка на хоткей 1–8 —
+   *  номер, имя программы, свотч (кольцо, идентичное ореолу неткарты: тот же
+   *  класс SVG, цвет и пунктир) и состояние, которое получает ЦЕЛЬ. Свотчи —
+   *  те же классы, что рисует netmap, — игрок сверяет «как выглядит» по
+   *  карте сети, не гадай («легенда соответствующая состоянию после
+   *  применения», owner 2026-12-22). */
+  private buildLegend(): HTMLElement {
+    const box = el('div', 'hv-legend')
+    box.append(txt('div', 'hv-legend-title', t('hv.legendTitle')))
+    const rows: [string, string, LegendKey, () => SVGElement][] = [
+      ['1', 'PORTSCAN', 'hv.leg.portscan', () => this.legendSwatch('', '#37ff9b')],
+      ['2', 'VULNSCAN', 'hv.leg.vulnscan', () => this.legendSwatch('svg-vulned')],
+      ['3', 'TROJAN', 'hv.leg.trojan', () => this.legendSwatch('svg-owned', '#ffffff')],
+      ['4', 'WATCHER', 'hv.leg.watcher', () => this.legendSwatch('svg-watched')],
+      ['5', 'FIREWALL', 'hv.leg.firewall', () => this.legendSwatch('svg-firewalled', '#ff4d5e')],
+      ['6', 'ANTIVIRUS', 'hv.leg.antivirus', () => this.legendSwatch('svg-antivirused')],
+      ['7', 'DATA', 'hv.leg.data', () => this.legendSwatch('', 'rgba(170, 255, 210, 0.35)')],
+      ['8', 'ROOTKIT', 'hv.leg.rootkit', () => this.legendSwatch('', '#37ff9b', true)],
+    ]
+    for (const [num, prog, key, swatch] of rows) {
+      // Имя программы на кнопке дока над легендой (тот же номер) — в строке
+      // только номер, свотч и состояние цели: строка обязана влезать в
+      // колонку деки одной строкой (§13.3).
+      const row = el('div', 'hv-legend-row')
+      row.title = prog
+      row.append(txt('span', 'hv-legend-num', num))
+      row.append(swatch())
+      row.append(txt('span', 'hv-legend-state', t(key)))
+      box.append(row)
+    }
+    return box
+  }
+
+  /** Свотч легенды: кольцо 14×14, класс/цвет — как ореол netmap; ring=true —
+   *  сплошное кольцо (владение/союзный дроид), иначе точка-узел. */
+  private legendSwatch(cls: string, color?: string, ring = false): SVGElement {
+    const s = svgEl('svg')
+    s.setAttribute('width', '14')
+    s.setAttribute('height', '14')
+    s.setAttribute('class', 'hv-legend-sw')
+    const c = svgEl('circle')
+    c.setAttribute('cx', '7')
+    c.setAttribute('cy', '7')
+    c.setAttribute('r', ring ? '5' : '4')
+    if (cls !== '') c.classList.add(cls)
+    else c.setAttribute('fill', color ?? '#37ff9b')
+    if (color !== undefined && cls !== '') {
+      c.setAttribute('stroke', color)
+      if (ring) c.setAttribute('stroke-width', '2')
+    }
+    s.append(c)
+    return s
   }
 
   private targetSuffix(): string {
@@ -3313,11 +3404,18 @@ export class HackView {
       btn.textContent = t('hv.empPulse')
       btn.addEventListener('click', () => this.deps.send({ t: 'ctrl', dev, action: 'toggle' }))
       wrap.append(btn)
+      // §18.7 (ред. 2026-12-22): ROOTKIT рядом с импульсом — перепрошивка
+      // дроида, оглушённого ЭТИМ излучателем («а-ля switch», owner)
+      const rk = el('button', 'hv-btn door-toggle')
+      rk.textContent = 'ROOTKIT'
+      rk.addEventListener('click', () => this.runProgAt('rootkit', dev))
+      wrap.append(rk)
       if (d.owner === 0) {
         wrap.append(txt('div', 'hv-dim', t('hv.needTrojan')))
       } else {
         wrap.append(txt('div', 'hv-dim', t('hv.empHelp')))
       }
+      wrap.append(txt('div', 'hv-dim', t('hv.rootkitHelp')))
       body.append(wrap)
       this.doorRefs.push({ dev, kind: 'emp', status, btn })
       this.appendWatchPanel(body, dev, d)
@@ -3360,10 +3458,20 @@ export class HackView {
       btn.disabled = d.owner !== this.myId // ctrl валидирует сервер, это только UX
       btn.addEventListener('click', () => this.deps.send({ t: 'ctrl', dev, action: 'toggle' }))
       wrap.append(btn)
+      // §18.7 (ред. 2026-12-22): на табе ЭМИ-ловушки — ROOTKIT оглушённых
+      // дроида в радиусе ловушки (остальным ловушкам кнопка не нужна:
+      // они не оглушают)
+      if (ROOTKIT_DEV_KINDS.has(d.kind)) {
+        const rk = el('button', 'hv-btn door-toggle')
+        rk.textContent = 'ROOTKIT'
+        rk.addEventListener('click', () => this.runProgAt('rootkit', dev))
+        wrap.append(rk)
+      }
       if (d.owner !== this.myId) {
         wrap.append(txt('div', 'hv-dim', t('hv.needTrojan')))
       }
       wrap.append(txt('div', 'hv-dim', d.kind === 'drain' ? t('hv.drainHelp') : t('hv.trapHelp')))
+      if (ROOTKIT_DEV_KINDS.has(d.kind)) wrap.append(txt('div', 'hv-dim', t('hv.rootkitHelp')))
       body.append(wrap)
       this.doorRefs.push({ dev, kind: d.kind, status, btn })
       this.appendWatchPanel(body, dev, d)
@@ -4078,6 +4186,9 @@ export class HackView {
         return t('hv.ownerShort')
       case 'scanhit':
         return t('hv.ev.scanhit')
+      case 'trapfire':
+        // §13.1 №5: ловушка сработала и задела тело; prog = kind (§18.8)
+        return t('hv.ev.trapfire', { kind: (prog ?? '').toUpperCase() })
       default:
         return t('hv.ev.jackin') // старые записи без ev трактуются как jackin (§13.2)
     }

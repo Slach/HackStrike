@@ -1478,6 +1478,20 @@
         gap: 10px;
         width: 240px;
         flex: none;
+        min-height: 0;
+      }
+      /* Легенда состояний (§13.3, ред. 2026-12-22) и док кнопок должны
+         быть ВСЕГДА в поле зрения — «легенда вокруг цифр 1–8»: переполнение
+         колонки поглощает список процессов (scroll внутри), dock и легенда
+         фиксированы и не уходят за нижний край панели. */
+      .deck-left > .hv-progs {
+        overflow-y: auto;
+        flex: 0 1 auto;
+        min-height: 0;
+      }
+      .deck-left > .hv-run,
+      .deck-left > .hv-legend {
+        flex: none;
       }
       .deck-right {
         flex: 1;
@@ -2224,6 +2238,47 @@
         stroke-width: 2;
         stroke-dasharray: 5 3;
         pointer-events: none;
+      }
+      /* Легенда состояний цели (§13.3, ред. 2026-12-22): строки вокруг
+         хоткеев 1–8 в левой колонке деки; свотч = тот же ореол, что на
+         неткарте (классы SVG выше), поэтому сверять можно по карте сети. */
+      /* Две колонки: восемь строк states — четыре строки сетки, легенда
+         обязана влезать под док кнопок без скролла (§13.3). */
+      .hv-legend {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        column-gap: 8px;
+        row-gap: 2px;
+        margin-top: 8px;
+      }
+      .hv-legend-title {
+        grid-column: 1 / -1;
+        font-size: 9px;
+        letter-spacing: 1px;
+        color: rgba(170, 255, 210, 0.55);
+        margin-bottom: 2px;
+      }
+      .hv-legend-row {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 9px;
+        font-family: ui-monospace, Menlo, Consolas, monospace;
+        color: rgba(170, 255, 210, 0.85);
+        min-width: 0;
+      }
+      .hv-legend-num {
+        flex: none;
+        color: rgba(170, 255, 210, 0.55);
+      }
+      .hv-legend-sw {
+        flex: none;
+      }
+      .hv-legend-state {
+        color: rgba(170, 255, 210, 0.7);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       .svg-deck {
         fill: #eafff3;

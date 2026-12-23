@@ -44,6 +44,9 @@ type trap struct {
 	burst  int
 	// cdUntil — время готовности (лазер после срабатывания, ЭМИ)
 	cdUntil time.Time
+	// sigAt — момент последнего сигнала watcher'у (trapfire, §13.1 №5):
+	// троттл очереди турели и циклических разрядов
+	sigAt time.Time
 	// level — затопление: уровень воды, м (0 — сухо)
 	level float64
 	// box — корпус ловушки для луча игрока (расстрелять, §18.8)
@@ -193,17 +196,23 @@ func (w *world) trapTick() {
 	w.m.dynamic = dyn
 }
 
+// trapFireSigWindow — троттл сигнала watcher'у (trapfire, §13.1 №5): очередь
+// турели (3 выстрела) и циклический разряд = одно событие, не три.
+const trapFireSigWindow = 1500 * time.Millisecond
+
 // trapKill — смерть от ловушки обычным путём окружения (счёт, киллфид,
 // респаун на чекпойнте).
 func (w *world) trapKill(t *trap, pl *player) {
 	log.Printf("coop: trap %s (%s) killed %d", t.id, t.kind, pl.id)
 	w.envDamage(pl, 9999, 0)
+	w.trapFireSignal(t, pl, w.now())
 }
 
 // trapHurt — урон ловушки: игроку — envDamage, дроиду — напрямую.
 func (w *world) trapHurt(t *trap, pl *player, dmg int) {
 	if pl.bot == nil {
 		w.envDamage(pl, dmg, 0)
+		w.trapFireSignal(t, pl, w.now())
 		return
 	}
 	pl.hp -= dmg
@@ -212,6 +221,36 @@ func (w *world) trapHurt(t *trap, pl *player, dmg int) {
 		pl.bot.deadAt = w.now()
 		w.coopBotDied(pl, nil)
 		w.broadcast(message{"t": "envkill", "victim": pl.id, "owner": 0})
+	}
+	w.trapFireSignal(t, pl, w.now())
+}
+
+// trapFireSignal — watcher-триггер №5 (§13.1, ред. 2026-12-22): ловушка
+// сработала и задела тело (урон/оглушение/смерть). Alert всем хозяевам
+// watcher'ов контроллера — ВКЛЮЧАЯ самого пострадавшего (это событие сети, а
+// не «своё действие», owner'а не исключали), ретрансляция союзникам (§13.1
+// №4), запись журнала ev=trapfire (who = жертва, prog = kind ловушки).
+// Троттл trapFireSigWindow на ловушку.
+func (w *world) trapFireSignal(t *trap, victim *player, now time.Time) {
+	dev := w.cyber.devices[t.id]
+	if dev == nil || len(dev.watcherBy) == 0 {
+		return
+	}
+	if !t.sigAt.IsZero() && now.Sub(t.sigAt) < trapFireSigWindow {
+		return
+	}
+	t.sigAt = now
+	w.logWatcherEvent(dev, "trapfire", victim, t.kind)
+	for ownerID := range dev.watcherBy {
+		owner, ok := w.players[ownerID]
+		if !ok || !owner.alive {
+			continue
+		}
+		w.sendWatcherAlert(owner, dev, victim, "trapfire", t.kind, false)
+		w.relayWatcherAllies(owner, dev, victim, "trapfire", t.kind)
+		if w.coop && owner.bot != nil && owner.bot.aiDefender {
+			w.aiNotice(dev.id, victim.id, "trapfire") // ИИ видит то же, что и его watcher
+		}
 	}
 }
 
@@ -222,6 +261,7 @@ func (w *world) trapReset() {
 		t := &w.cp.traps[i]
 		t.st, t.stAt, t.dead, t.hp, t.strikeHit = "idle", now, false, trapHP(t.kind), false
 		t.target, t.burst, t.cdUntil = 0, 0, time.Time{}
+		t.sigAt = time.Time{}
 		t.level = 0
 		// автоциклы соседних плит чередуются: сдвиг phase отсчитывается от
 		// старта матча, поэтому точка отсчёта общая — now

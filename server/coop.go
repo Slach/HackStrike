@@ -13,7 +13,7 @@ import (
 // записи *player с bot != nil (coop_droid.go), поэтому стрельба, ловушки и
 // снапшот арены работают на них без специального кода. Здесь: этажи и
 // чекпойнты, волны, реген, коды и записки. Мосты/бездна — в coop_world.go,
-// ЭМИ/subvert/реле — в coop_hack.go, диалог — в coop_dialogue.go.
+// ЭМИ/rootkit/реле — в coop_hack.go, диалог — в coop_dialogue.go.
 
 const (
 	coopMatchLen       = 60 * time.Minute
@@ -91,6 +91,9 @@ type noteState struct {
 // coopState — всё состояние режима; трогает только горутина комнаты.
 type coopState struct {
 	nav *walkGrid
+	// routesLeft — поиски пути, разрешённые в текущем тике (сбрасывает
+	// coopTick): хор дроидов с одним расписанием не съедает тик.
+	routesLeft int
 	// empFields — активные ЭМИ-поля (§18.6): дроиды, входящие в радиус,
 	// оглушены до конца поля
 	empFields []empField
@@ -365,6 +368,7 @@ func (w *world) coopTick() {
 	w.coopPassTick() // §18.6: убитый носитель пропуска — код команды
 	w.coopWaveTick(now)
 	w.aiTick(now)
+	cp.routesLeft = coopRoutesPerTick
 	for _, pl := range w.players {
 		if pl.bot != nil && pl.alive {
 			w.droidTick(pl, now)

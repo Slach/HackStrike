@@ -53,7 +53,7 @@ export interface KeysState {
   interact: number
 }
 
-export type RunProg = 'portscan' | 'vulnscan' | 'trojan' | 'watcher' | 'firewall' | 'antivirus' | 'cp' | 'mv' | 'rm' | 'decrypt' | 'subvert' // GDD §12.4, §13.1-13.6, §16.2 (cp=копия, mv=перенос), §16.4 decrypt
+export type RunProg = 'portscan' | 'vulnscan' | 'trojan' | 'watcher' | 'firewall' | 'antivirus' | 'cp' | 'mv' | 'rm' | 'decrypt' | 'rootkit' // GDD §12.4, §13.1-13.6, §16.2 (cp=копия, mv=перенос), §16.4 decrypt, §18.7 rootkit
 
 export type ClientMessage =
   | { t: 'join'; name: string; cls: Cls; team: number; mode?: GameMode } // team: -1 авто | 0 | 1; mode — комната (§18.1)
@@ -326,7 +326,7 @@ export type ServerMessage =
   // или джек-ин в сам сейф (без пени).
   | { t: 'slow'; dev: string; prog: string; mult: number; eta: number }
   // Кооп (ГДД §18.10): событие режима (floor/exit/wave/emp/secret/relay/pit/
-  // subvert), узел диалога с копией ИИ и доска пятнашек.
+  // rootkit), узел диалога с копией ИИ и доска пятнашек.
   | { t: 'coop'; ev: string; n?: number; label?: string; name?: string; obj?: string; story?: string; floor?: number; left?: number; hit?: number; text?: string; code?: string; gives?: string; part?: number; id?: number | string; dev?: string; by?: string; st?: string; on?: boolean }
   | { t: 'dlg'; node: string; who?: string; lines: string[]; options: { id: string; text: string }[]; next?: string }
   | { t: 'puzzle'; size: number; tiles: number[]; solved: boolean; moves: number }
