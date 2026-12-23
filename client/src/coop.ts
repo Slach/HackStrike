@@ -425,7 +425,7 @@ export class CoopUI {
       case 'pit':
         this.toast(t('coop.abyssDrop'), 4000)
         break
-      case 'subvert':
+      case 'rootkit':
         this.toast(t('coop.droidReprogrammed'), 5000)
         break
       case 'trap':

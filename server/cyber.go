@@ -977,8 +977,8 @@ func progWork(name string) float64 {
 		return firewallWork
 	case "antivirus":
 		return antivirusWork
-	case "subvert":
-		return subvertWork // §18.7: только кооп (в арене цель-дроида не существует)
+	case "rootkit":
+		return rootkitWork // §18.7: только кооп (в арене цель-дроида не существует)
 	}
 	return 0
 }
@@ -1791,11 +1791,12 @@ func (w *world) handleRun(pl *player, msg message) {
 		w.handleDecrypt(pl, str(msg, "dev"), str(msg, "data"))
 		return
 	}
-	if prog == "subvert" {
+	if prog == "rootkit" {
 		// §18.7: цель — дроид, а не устройство; подбирает сервер (ближайший
-		// оглушённый в радиусе от точки входа), поэтому ветка до device-lookup.
+		// оглушённый: от точки входа или от устройства-излучателя на табе),
+		// поэтому ветка до device-lookup.
 		if w.coop {
-			w.coopSubvertStart(pl)
+			w.coopRootkitStart(pl, str(msg, "dev"))
 		}
 		return
 	}
@@ -2858,10 +2859,10 @@ func (w *world) cyberTick(pl *player, dt float64) {
 
 func (w *world) completeProgram(pl *player, p *program) {
 	switch p.prog {
-	case "subvert":
+	case "rootkit":
 		// §18.7: дроид перепрошит, команда узнаёт код шлюза этажа
 		if w.coop {
-			w.coopSubvertDone(pl, p)
+			w.coopRootkitDone(pl, p)
 		}
 	case "portscan":
 		// Прогрессивное открытие (решение владельца): один portscan добавляет
@@ -3031,7 +3032,10 @@ func (w *world) completeProgram(pl *player, p *program) {
 						w.sendTo(av, message{"t": "alert", "dev": dev.id, "who": pl.id, "src": "antivirus"})
 					}
 					dev.antivirused = 0 // сигнатуры пробиты — фильтр изношен
-					w.denied(pl, "antivirus")
+					// §13.2: denied antivirus тоже с dev — где упёрся (как
+					// firewall_scan); общий denied() dev в wire не несёт
+					log.Printf("room: player %d denied: antivirus (%s)", pl.id, dev.id)
+					w.sendTo(pl.id, message{"t": "denied", "reason": "antivirus", "dev": dev.id})
 					w.resendScanFor(p.dev) // ореол antivirused исчез с карты
 					return
 				}

@@ -204,21 +204,40 @@ func (g *walkGrid) neighbors(n navPt) []navPt {
 	return out
 }
 
+// routeVisits — узлов, просмотренных последним вызовом route (тесты: ранний
+// выход действительно режет заливку).
+var routeVisits int
+
 // route — путь от from к достижимому (по allow) узлу, ближайшему к точке
 // to: BFS заливает всё разрешённое, из достигнутых берётся ближайший по
 // горизонтали + |Δвысоты|·2 (иначе цель на другом этаже «ближе всего»
 // прямо над собой — через плиту; для цели на своём этаже слагаемое ноль),
 // при равенстве — найденный раньше, он короче. Путь включает
 // from и конечный узел; nil — разрешённых соседей нет (дроид стоит).
+//
+// Ранний выход: первый достигнутый узел в клетке цели на её высоте —
+// конец пути (BFS идёт по числу шагов, так что путь до него кратчайший;
+// droidMove ведёт дроида в саму точку, раз конец пути в её клетке).
+// Полная заливка остаётся для недостижимой цели (безопасная зона, другой
+// этаж) — там без обзора всего не узнать, что ближе. Без раннего выхода
+// каждый маршрут стоил ~5 мс (весь этаж), дроиды пересчитывают их хором
+// раз в 500 мс — 13 маршрутов в одном тике = 63 мс при бюджете 33 мс, и
+// комната теряла тики (фризы коопа на стенде, §11 от 2026-12-23).
 func (g *walkGrid) route(from navPt, to vec3, allow navAllow) []navPt {
 	prev := map[navPt]navPt{from: from}
 	queue := []navPt{from}
 	best, bestD := from, math.Inf(1)
+	goal := g.key(to[0], to[2])
+	routeVisits = 0
 	for len(queue) > 0 {
 		c := queue[0]
 		queue = queue[1:]
+		routeVisits++
 		if d := math.Hypot(c.x()-to[0], c.z()-to[2]) + math.Abs(c.y()-to[1])*2; d < bestD {
 			best, bestD = c, d
+		}
+		if c.ix == goal.ix && c.iz == goal.iz && math.Abs(c.y()-to[1]) <= 0.3 {
+			return tracePath(prev, c, from)
 		}
 		for _, n := range g.neighbors(c) {
 			if _, seen := prev[n]; seen || !allow(n) {
@@ -231,8 +250,13 @@ func (g *walkGrid) route(from navPt, to vec3, allow navAllow) []navPt {
 	if best == from {
 		return []navPt{from}
 	}
+	return tracePath(prev, best, from)
+}
+
+// tracePath — восстановление пути от from до last по карте предков.
+func tracePath(prev map[navPt]navPt, last, from navPt) []navPt {
 	var path []navPt
-	for n := best; n != from; n = prev[n] {
+	for n := last; n != from; n = prev[n] {
 		path = append([]navPt{n}, path...)
 	}
 	return append([]navPt{from}, path...)

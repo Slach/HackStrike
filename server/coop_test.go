@@ -302,22 +302,49 @@ func TestCoopShaftMasked(t *testing.T) {
 	}
 }
 
-// TestCoopSubvertSecrets — перепрошитый дроид отдаёт код следующего шлюза и
-// обрывок кода лифта (§18.4, §18.6, §18.9).
-func TestCoopSubvertSecrets(t *testing.T) {
+// TestCoopRootkitSecrets — перепрошитый дроид отдаёт код следующего шлюза и
+// обрывок кода лифта (§18.4, §18.6, §18.7).
+func TestCoopRootkitSecrets(t *testing.T) {
 	w, _, pl := coopTestWorld(t)
 	i := floorIndex(w, -2)
 	b := w.spawnDroid("guard", i, vec3{60, w.m.Floors[i].Y, 52})
-	w.coopSubvertDone(pl, &program{prog: "subvert", dev: "droid:" + strconv.FormatUint(b.id, 10)})
+	w.coopRootkitDone(pl, &program{prog: "rootkit", dev: "droid:" + strconv.FormatUint(b.id, 10)})
 	if b.team != 0 || !b.bot.ally {
-		t.Fatalf("droid not subverted: team=%d", b.team)
+		t.Fatalf("droid not reflashed: team=%d", b.team)
 	}
 	if !w.cp.known["floor3"] {
-		t.Fatalf("subverted droid did not reveal the next gate code")
+		t.Fatalf("reflashed droid did not reveal the next gate code")
 	}
 	if w.cp.shaftParts == 0 {
-		t.Fatalf("subverted droid on -2 did not reveal a shaft fragment")
+		t.Fatalf("reflashed droid on -2 did not reveal a shaft fragment")
 	}
+}
+
+// TestCoopRootkitTarget — цель rootkit'а с таба устройства (§18.7, ред.
+// 2026-12-22): ближайший ОГЛУШЁННЫЙ враг в радиусе центра; неоглушённый и
+// союзный — мимо.
+func TestCoopRootkitTarget(t *testing.T) {
+	w, _, pl := coopTestWorld(t)
+	i := floorIndex(w, -1)
+	y := w.m.Floors[i].Y
+	center := vec3{40, y, 40}
+	near := w.spawnDroid("scout", i, vec3{46, y, 40})
+	far := w.spawnDroid("guard", i, vec3{52, y, 40})
+	wake := w.spawnDroid("scout", i, vec3{41, y, 40}) // оглушения нет — мимо
+	now := w.now()
+	near.bot.stunUntil = now.Add(10 * time.Second)
+	far.bot.stunUntil = now.Add(10 * time.Second)
+	if got := w.coopRootkitTarget(pl, center, 18); got == nil || got.id != near.id {
+		t.Fatalf("nearest stunned enemy expected, got %v", got)
+	}
+	if got := w.coopRootkitTarget(pl, center, 5); got != nil {
+		t.Fatalf("outside radius must be ignored, got %v", got.id)
+	}
+	near.bot.stunUntil = time.Time{} // оглушение кончилось — следующий по радиусу
+	if got := w.coopRootkitTarget(pl, center, 18); got == nil || got.id != far.id {
+		t.Fatalf("unstunned nearest must be skipped, got %v", got)
+	}
+	_ = wake
 }
 
 // TestCoopRelayOpensDoor — реле у входа в инженерную: разбито — дверь
