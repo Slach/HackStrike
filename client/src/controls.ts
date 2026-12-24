@@ -32,6 +32,25 @@ export class Controls {
     window.addEventListener('blur', this.resetKeys)
   }
 
+  /** Состояние тела меняют hackview/меню/вид камеры/спаун в main.ts — только
+   *  через эти методы: look() и обработчики клавиш читают те же поля. */
+  setYaw(yaw: number): void {
+    this.yaw = yaw
+  }
+
+  setFrozen(frozen: boolean): void {
+    this.frozen = frozen
+  }
+
+  setInvertY(on: boolean): void {
+    this.invertY = on
+  }
+
+  /** Множитель 0.3..4 (настройки §15.5), значения вне — обрезаются. */
+  setSensScale(k: number): void {
+    this.sensScale = Math.max(0.3, Math.min(4, k))
+  }
+
   requestLock(): void {
     if (this.locked || TOUCH) return // на touch lock недостижим: палец на круге прицела (§15.1)
     // Older browsers return undefined, newer a promise — handle both.
@@ -111,6 +130,7 @@ export class Controls {
   /** Перехват «ДЕЙСТВИЯ» до отправки на сервер (§16.7: space у клавиатуры
    *  замка открывает пад кода, а не джек-ин). true = обработано, interact
    *  не выставляется и на сервер не уходит. */
+  // tsuka-ignore[field-leak]: колбэк подключается main.ts один раз при сборке мира (после PropsView.build) и больше не меняется
   interactInterceptor: (() => boolean) | null = null
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {

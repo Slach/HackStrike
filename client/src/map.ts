@@ -68,7 +68,7 @@ export interface WallRect {
   y1: number
 }
 
-function tuple3(v: unknown): [number, number, number] | null {
+export function tuple3(v: unknown): [number, number, number] | null {
   if (!Array.isArray(v) || v.length !== 3) return null
   const ok = v.every((n) => typeof n === 'number' && Number.isFinite(n))
   return ok ? [v[0] as number, v[1] as number, v[2] as number] : null

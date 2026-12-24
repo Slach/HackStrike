@@ -538,7 +538,7 @@ function handleSnap(snap: SnapMsg): void {
   // нечётный — на север (yaw π).
   if (gameMode() === 'coop' && me !== undefined && me.alive && !myWasAlive) {
     const f = 10 - Math.floor((me.y - 1) / 5 + 0.001)
-    controls.yaw = f % 2 === 0 ? 0 : Math.PI
+    controls.setYaw(f % 2 === 0 ? 0 : Math.PI)
   }
   myWasAlive = me !== undefined && me.alive
   hud.setCarry(me?.safe === true) // §16.6: ноша PHYSAFE — постоянная плашка
@@ -1033,7 +1033,7 @@ function hackviewOn(msg: JackinMsg): void {
   camView.close() // §13.7: вид камер — meatview-режим, дека его вытесняет
   hackview.activate(msg, propsView?.hostKind(msg.host) ?? null)
   document.body.classList.add('hackmode') // прячет FPS-HUD (CSS)
-  controls.frozen = true // взгляд и клавиши не меняют состояние тела
+  controls.setFrozen(true) // взгляд и клавиши не меняют состояние тела
   controls.resetKeys()
   touch?.reset() // крестина/прицел скрыты CSS — не оставляем «удержание» (§15.1)
   // Курсор нужен для кликов по WM (карта сети, кнопки); upon jackout
@@ -1045,7 +1045,7 @@ function hackviewOff(relock: boolean): void {
   if (!hackview.active) return
   hackview.deactivate()
   document.body.classList.remove('hackmode')
-  controls.frozen = false
+  controls.setFrozen(false)
   controls.resetKeys()
   touch?.reset()
   if (relock && playing) controls.requestLock()
@@ -1270,12 +1270,12 @@ window.addEventListener('keydown', (e) => {
 })
 
 hud.onSensScale = (k) => {
-  controls.sensScale = Math.max(0.3, Math.min(4, k))
+  controls.setSensScale(k)
 }
 hud.reapplySens() // конструктор Hud отработал до этой строки — применяем заново (§15.5)
 hud.onJoin = (name, cls, team) => {
   myCls = cls
-  controls.invertY = hud.invertYOn // settings checkbox on the join screen
+  controls.setInvertY(hud.invertYOn) // settings checkbox on the join screen
   sock.join(name, cls, team, gameMode()) // mode выбирает комнату на сервере (§18.1)
   // The deploy click is a user gesture: grab the mouse right away, no extra
   // "click to lock" step.
@@ -1368,11 +1368,11 @@ function gameMenu(open: boolean): void {
   if (open) {
     hud.showMenu()
     controls.resetKeys()
-    controls.frozen = true
+    controls.setFrozen(true)
     if (document.pointerLockElement !== null) document.exitPointerLock()
   } else {
     hud.hideMenu()
-    controls.frozen = false
+    controls.setFrozen(false)
     controls.resetKeys()
     if (playing && !hackview.active) controls.requestLock()
   }
@@ -1617,8 +1617,8 @@ engine.runRenderLoop(() => {
   // (его yaw сохраняется, выход в ту же сторону), а WASD ходит по-прежнему
   // (GDD «монитор охраны»). frozen иерархичен: hackview/menu держат свой
   // флаг сами, камерный снимается только когда они не активны.
-  if (camView.active) controls.frozen = true
-  else if (!hackview.active && !menuOpen) controls.frozen = false
+  if (camView.active) controls.setFrozen(true)
+  else if (!hackview.active && !menuOpen) controls.setFrozen(false)
 
   views.sync(states, myId)
 

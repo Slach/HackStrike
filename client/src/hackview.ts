@@ -317,7 +317,7 @@ export const NM_SLOT_ABOVE = 3
 
 /** Прямоугольник подписи в слоте относительно центра узла (cx, cy): текст
  *  с anchor middle, w/h — плашка. Слоты: под узлом, справа, слева, над узлом. */
-export function nmLabelRect(cx: number, cy: number, w: number, h: number, slot: number, s = 1): NmRect {
+export function nmLabelRect(cx: number, cy: number, w: number, h: number, slot: number, s: number): NmRect {
   // отступ 16 px от центра: не задевает ни кружок (r 7), и кольцо владельца (r 13)
   const r = 16 * s
   if (slot === NM_SLOT_RIGHT) return { x0: cx + r, x1: cx + r + w, y0: cy - h / 2, y1: cy + h / 2 }
@@ -394,6 +394,13 @@ function drawSpark(canvas: HTMLCanvasElement, samples: readonly number[]): void 
   ctx.strokeStyle = 'rgba(55,255,155,0.25)'
   ctx.lineWidth = 1
   ctx.strokeRect(0.5, 0.5, SPARK_W - 1, SPARK_H - 1)
+}
+
+/** Пропускная способность канала между двумя устройствами (Мбит/с, §16.3):
+ *  запись ищется в списке соседей любой из сторон; нет канала или 0 — 20. */
+function netmapMbps(a: ScanDevice, b: ScanDevice): number {
+  const e = a.net?.find((n) => n.id === b.id) ?? b.net?.find((n) => n.id === a.id)
+  return e !== undefined && e.mbps > 0 ? e.mbps : 20
 }
 
 function keyIndex(code: string, prefix: 'Digit' | 'F'): number | null {
@@ -1234,7 +1241,7 @@ export class HackView {
     // Плейтест 2026-11-20: сплит от таба камеры брал деку («везде деку
     // пытаются запихнуть») — новый пан берёт СКРЫТЫЙ таб того же типа,
     // иначе любой скрытый, иначе дублирует активный (как раньше)
-    const kindOf = (t: Tab): string | null =>
+    const kindOf = (t: Tab): string =>
       t.dev === null ? 'deck' : this.devices.get(t.dev)?.kind ?? 'other'
     const activeKey = this.panes[this.activePane]?.tabKey ?? this.tabs[0].key
     const kind = kindOf(this.tabs.find((t) => t.key === activeKey) ?? this.tabs[0])
@@ -1268,13 +1275,13 @@ export class HackView {
     this.schedule(() => this.render())
   }
 
-  private ensureTab(dev: string, focus: boolean): void {
+  private ensureTab(dev: string): void {
     let tab = this.tabs.find((t) => t.dev === dev)
     if (tab === undefined) {
       tab = { key: `dev:${dev}`, dev }
       this.tabs.push(tab)
     }
-    if (focus) this.panes[this.activePane].tabKey = tab.key
+    this.panes[this.activePane].tabKey = tab.key
   }
 
   private activatePane(i: number): void {
@@ -2077,7 +2084,7 @@ export class HackView {
       b.append(hintSpan)
       b.addEventListener('click', () => {
         if (this.paletteMode === 'tab') {
-          this.ensureTab(d.id, true)
+          this.ensureTab(d.id)
           this.closePalette()
           this.toast(t('hv.tabOpened', { dev: d.id.toUpperCase() }))
           this.schedule(() => this.render())
@@ -2813,7 +2820,7 @@ export class HackView {
         this.toast(tokens.length === 0 ? t('hv.specifyDev') : t('hv.noSuchDev'))
         return
       }
-      this.ensureTab(devT, true)
+      this.ensureTab(devT)
       this.closePalette()
       this.toast(t('hv.tabOpened', { dev: devT.toUpperCase() }))
       this.schedule(() => this.render())
@@ -3746,7 +3753,7 @@ export class HackView {
         chip.dataset.link = l // для восстановления фокуса после render()
         chip.addEventListener('click', (e) => {
           e.stopPropagation()
-          this.ensureTab(l, true)
+          this.ensureTab(l)
           this.toast(t('hv.tabOpened', { dev: l.toUpperCase() }))
           this.schedule(() => this.render())
         })
@@ -3908,7 +3915,7 @@ export class HackView {
       const b = el('button', 'menu-dev')
       b.addEventListener('click', () => {
         this.menuOpen = false
-        this.ensureTab(d.id, true)
+        this.ensureTab(d.id)
         this.schedule(() => this.render())
       })
       b.append(txt('span', 'dev-id', `${d.id.toUpperCase()} ${KIND_LABEL[d.kind]}`))
@@ -4309,15 +4316,10 @@ export class HackView {
         l.setAttribute('d', orthoPathD(pa, pb))
         l.setAttribute('fill', 'none')
         l.setAttribute('class', 'svg-link svg-link-hi')
-        l.style.strokeWidth = String(Math.round(this.netmapBwWidth(this.netmapMbps(a, b)) * 1.7 * 100) / 100)
+        l.style.strokeWidth = String(Math.round(this.netmapBwWidth(netmapMbps(a, b)) * 1.7 * 100) / 100)
         gEl.append(l)
       }
     }
-  }
-
-  private netmapMbps(a: ScanDevice, b: ScanDevice): number {
-    const e = a.net?.find((n) => n.id === b.id) ?? b.net?.find((n) => n.id === a.id)
-    return e !== undefined && e.mbps > 0 ? e.mbps : 20
   }
 
   private netmapBwWidth(mbps: number): number {
@@ -4990,10 +4992,6 @@ export class HackView {
     // «сквозь перекрытие», а не как соседство на плане (§13.3.1).
     // M5-ревизия 1.5 (плейтест): ТОЛЩИНА линии = bw канала (§16.3) —
     // магистраль 40 заметно жирнее ветки 10 и радио-пунктира 5.
-    const linkMbps = (a: ScanDevice, b: ScanDevice): number => {
-      const e = a.net?.find((n) => n.id === b.id) ?? b.net?.find((n) => n.id === a.id)
-      return e !== undefined && e.mbps > 0 ? e.mbps : 20
-    }
     const bwWidth = (mbps: number): number => (1 + mbps / 10) * S
     const seen = new Set<string>()
     const drawLink = (a: ScanDevice, b: ScanDevice): void => {
@@ -5003,7 +5001,7 @@ export class HackView {
       const pa = pos.get(a.id)
       const pb = pos.get(b.id)
       if (pa === undefined || pb === undefined) return
-      const w = bwWidth(linkMbps(a, b))
+      const w = bwWidth(netmapMbps(a, b))
       if (levelOfDev(a) !== levelOfDev(b)) {
         link(pa, pb, 'svg-link svg-riser', w)
         return

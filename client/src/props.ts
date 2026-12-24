@@ -16,7 +16,7 @@ import { Texture } from '@babylonjs/core/Materials/Textures/texture'
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color'
 import { Vector3 } from '@babylonjs/core/Maths/math.vector'
 import type { Scene } from '@babylonjs/core/scene'
-import type { GameMap } from './map'
+import { tuple3, type GameMap } from './map'
 import type { MiniProp } from './minimap'
 import type { CyberKind, PropKind, SnapProp } from './net'
 import { TrapViews, type TrapProp } from './traps'
@@ -84,11 +84,6 @@ const PROP_KINDS: readonly PropKind[] = ['terminal', 'radio', 'switch', 'door', 
   // финал (§18.11): кассета с копией весов и зона эвакуации на улице
   'tape', 'extract']
 
-function tuple3(v: unknown): [number, number, number] | null {
-  if (!Array.isArray(v) || v.length !== 3) return null
-  const ok = v.every((n) => typeof n === 'number' && Number.isFinite(n))
-  return ok ? [v[0] as number, v[1] as number, v[2] as number] : null
-}
 
 /** Tolerant parse of map.props (GDD §12.3); invalid entries are skipped. */
 function parseMapProps(raw: readonly unknown[]): MapProp[] {
@@ -1827,8 +1822,8 @@ export class PropsView {
    *     (§12.1 «дорогой вход», канал 6 с). */
   /** §16.7: ближайшая клавиатура замка в том же этаже — space у неё
    *  открывает пад кода вместо джек-ина. */
-  nearestKeypad(x: number, z: number, playerY?: number): { door: string; id: string; dist: number; len: number } | null {
-    const eyeY = (playerY ?? 0) + 1.6
+  nearestKeypad(x: number, z: number, playerY: number): { door: string; id: string; dist: number; len: number } | null {
+    const eyeY = playerY + 1.6
     let best: { door: string; id: string; dist: number; len: number } | null = null
     for (const k of this.codeDoors.values()) {
       if (Math.abs(k.y + 1.3 - eyeY) > 2.6) continue
@@ -1850,10 +1845,10 @@ export class PropsView {
 
   /** Кооп §18.6: ближайшая записка в радиусе взаимодействия (горизонталь
    *  2,6 м — как coopInteractRadius на сервере). */
-  nearestNote(x: number, z: number, playerY?: number): { id: string; dist: number } | null {
+  nearestNote(x: number, z: number, playerY: number): { id: string; dist: number } | null {
     let best: { id: string; dist: number } | null = null
     for (const [id, info] of this.coopInfo) {
-      if (info.kind !== 'note' || Math.abs(info.pos[1] - (playerY ?? 0)) > 2) continue
+      if (info.kind !== 'note' || Math.abs(info.pos[1] - playerY) > 2) continue
       const dist = Math.hypot(info.pos[0] - x, info.pos[2] - z)
       if (dist <= 2.6 && (best === null || dist < best.dist)) best = { id, dist }
     }
@@ -1874,13 +1869,13 @@ export class PropsView {
   nearestJackPoint(
     x: number,
     z: number,
-    dir?: { x: number; y: number; z: number },
-    playerY?: number,
+    dir: { x: number; y: number; z: number },
+    playerY: number,
   ): { id: string; label: string; dist: number; range: number } | null {
     // §12.1, плейтест 2026-11-17 («в комнате только D1/D2, а хинт — D3»):
     // цель — только УСТРОЙСТВА ТОГО ЖЕ ЭТАЖА: центр порта не дальше 2.6 м
     // по вертикали от глаз (взгляд сквозь перекрытие не джекает).
-    const eyeY = (playerY ?? 0) + 1.6
+    const eyeY = playerY + 1.6
     const sameFloor = (ty: number): boolean => Math.abs(ty - eyeY) <= 2.6
     type P = { id: string; label: string; dist: number; range: number; dx: number; dz: number; ty: number }
     const pts: P[] = []
@@ -1924,7 +1919,7 @@ export class PropsView {
       ...pts.filter((p) => p.dist <= p.range),
       ...ports,
     ]
-    if (cands.length > 0 && dir !== undefined && (dir.x !== 0 || dir.z !== 0 || dir.y !== 0)) {
+    if (cands.length > 0 && (dir.x !== 0 || dir.z !== 0 || dir.y !== 0)) {
       const dl = Math.hypot(dir.x, dir.y, dir.z)
       const ux = dir.x / dl
       const uy = dir.y / dl
@@ -1955,7 +1950,7 @@ export class PropsView {
 
     if (pts.length > 0) {
       // (3) ни одной в радиусе — куда смотрим: maxcos, tie — d/range.
-      if (dir !== undefined && (dir.x !== 0 || dir.z !== 0)) {
+      if (dir.x !== 0 || dir.z !== 0) {
         const dl = Math.hypot(dir.x, dir.z)
         const ux = dir.x / dl
         const uz = dir.z / dl
@@ -1993,8 +1988,8 @@ export class PropsView {
   /** Ближайший порт устройства в 2 м — «дорогой вход» (§12.1, канал 6 с):
    *  свитч/дверь/камера/клапан/газ. Точки входа не участвуют (их радиусы —
    *  свои). */
-  private devicePortsInRadius(x: number, z: number, playerY?: number): { id: string; label: string; dist: number; range: number; ty: number; dx: number; dz: number }[] {
-    const eyeY = (playerY ?? 0) + 1.6
+  private devicePortsInRadius(x: number, z: number, playerY: number): { id: string; label: string; dist: number; range: number; ty: number; dx: number; dz: number }[] {
+    const eyeY = playerY + 1.6
     // ty — примерная высота порта: нужна для конуса взгляда (камера над
     // проёмом двери — те же x/z, но разные ty, §12.1).
     const out: { id: string; label: string; dist: number; range: number; ty: number; dx: number; dz: number }[] = []

@@ -63,7 +63,7 @@ let rafOn = false
 /** Transport аплоада: main.ts вешает sock.send-обёртку (в type протокола —
  *  diagrec). Вызов каждый раз проверяет installed — выключили, и не шлём. */
 let sender: ((m: ClientMessage) => void) | null = null
-export function setDiagSender(fn: ((m: ClientMessage) => void) | null): void {
+export function setDiagSender(fn: (m: ClientMessage) => void): void {
   sender = fn
 }
 
