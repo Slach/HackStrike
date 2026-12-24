@@ -213,6 +213,7 @@ const en: Record<MsgKey, string> = {
   'main.installSuffix': ' ▸ INSTALLING {prog}',
   'main.ownerSuffix': ' ▸ OWNER',
   'main.trapfire': 'TRAP {kind} FIRED',
+  'main.avWorn': 'A ▸ {dev}{who} · ANTIVIRUS WORN OUT — REINSTALL [6]',
   'main.mapUnavailable': 'MAP UNAVAILABLE (ATTEMPT {attempt})…',
   'main.evacHold': 'WEIGHT EVACUATION — HOLD POSITION',
   'main.evac': 'WEIGHT EVACUATION',

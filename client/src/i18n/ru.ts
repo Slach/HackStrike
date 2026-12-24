@@ -210,6 +210,7 @@ const ru = {
   'main.installSuffix': ' ▸ УСТАНОВКА {prog}',
   'main.ownerSuffix': ' ▸ ВЛАДЕЛЕЦ',
   'main.trapfire': 'ЛОВУШКА {kind} СРАБОТАЛА',
+  'main.avWorn': 'A ▸ {dev}{who} · ANTIVIRUS ИЗНОШЕН — СТАВЬ ЗАНОВО [6]',
   'main.mapUnavailable': 'КАРТА НЕДОСТУПНА (ПОПЫТКА {attempt})…',
   'main.evacHold': 'ЭВАКУАЦИЯ ВЕСОВ — СТОЙ НА МЕСТЕ',
   'main.evac': 'ЭВАКУАЦИЯ ВЕСОВ',

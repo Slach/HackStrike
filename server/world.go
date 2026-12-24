@@ -273,6 +273,7 @@ func (w *world) spawnPlayer(pl *player, cls string) {
 	pl.grounded = true
 	pl.hp = st.hp
 	pl.alive = true
+	w.flushAvWorn(pl) // §13.6: износ AV за смерть — хозяин узнаёт на респауне
 }
 
 // protected — игрок под защитой после респауна.

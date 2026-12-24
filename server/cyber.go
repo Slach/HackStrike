@@ -75,6 +75,10 @@ const (
 	watcherWork       = 1.0 // §13.1: пассивный слушатель — дешевле vulnscan'а
 	firewallWork      = 1.5 // §13.5: активный фильтр — дороже watcher'а, дешевле trojan'а
 	antivirusWork     = 1.5 // §13.6: активная защита — тот же ярус, что firewall
+	// enemyTrojanMult — trojan на устройство во владении вражеской команды
+	// (§13.6, ред. 2026-12-24, v0): перехват чужого не может стоить столько
+	// же, сколько захват нейтрального, — иначе владение текло за 2 с молча.
+	enemyTrojanMult = 2.0
 
 	camVisionRadius = 12.0  // §13.7: зона видимости камеры, м (радиус + LOS)
 	camConeHalf     = 0.5   // §13.7 M6: полуугол конуса (рад) — как полу-fov рендера 1.0
@@ -1843,6 +1847,9 @@ func (w *world) handleRun(pl *player, msg message) {
 		// NB: firewall ставится на любое сетевое устройство (§13.5, ред.
 		// плейтеста M3 2026-11-15): switch режет транзитные линки, конечные
 		// устройства — чужой доступ через них. kind-ограничения нет.
+		if prog == "trojan" && w.enemyHolds(dev, pl) {
+			work *= enemyTrojanMult // §13.6: перехват чужого владения дороже
+		}
 	}
 	// §16.2/§16.3: путь widest-path к цели фиксируется на старте (чужие
 	// firewall'ы исключают транзит; бутылочка = bw кабелей + backplane
@@ -1884,6 +1891,32 @@ func (w *world) handleRun(pl *player, msg message) {
 	pl.progs = append(pl.progs, &program{id: pl.nextProgID, prog: prog, dev: devID, work: work, path: path})
 	pl.nextProgID++
 	log.Printf("room: player %d run %s %s", pl.id, prog, devID)
+}
+
+// enemyHolds — устройство во владении вражеской команды относительно pl
+// (§13.6: trojan на такое дороже). Нейтральное, своё и союзное — false.
+// Мёртвый хозяин всё ещё «держит»: trojan живёт в сети (§5.5).
+func (w *world) enemyHolds(dev *device, pl *player) bool {
+	if dev.owner == 0 || dev.owner == pl.id {
+		return false
+	}
+	owner, ok := w.players[dev.owner]
+	return ok && owner.team != pl.team
+}
+
+// avWornAlert — хозяину antivirus'а: попытка trojan отбита, AV изношен
+// (§13.6, ev:"worn"; who = атакующий).
+func avWornAlert(devID string, who uint64) message {
+	return message{"t": "alert", "dev": devID, "who": who, "src": "antivirus", "ev": "worn"}
+}
+
+// flushAvWorn — заметки об износе, накопленные за смерть, отдаются при
+// респауне (§13.6): по одному alert'у на устройство, who = 0.
+func (w *world) flushAvWorn(pl *player) {
+	for _, devID := range pl.avWorn {
+		w.sendTo(pl.id, avWornAlert(devID, 0))
+	}
+	pl.avWorn = nil
 }
 
 // handleCp — §16.2: {"t":"run","prog":"cp|mv","dev":src,"dst":deck|id}.
@@ -3028,10 +3061,17 @@ func (w *world) completeProgram(pl *player, p *program) {
 			// antivirus trojan не встречает.
 			if av := dev.antivirused; av != 0 && av != pl.id {
 				if owner, ok := w.players[av]; !ok || owner.team != pl.team {
-					if ok && owner.alive {
-						w.sendTo(av, message{"t": "alert", "dev": dev.id, "who": pl.id, "src": "antivirus"})
-					}
 					dev.antivirused = 0 // сигнатуры пробиты — фильтр изношен
+					// §13.6 (ред. 2026-12-24): износ не молчит — alert хозяину
+					// с ev:"worn". Мёртвому не шлём (§5.5), но копим: хозяин
+					// узнает на респауне, что защита ушла.
+					if ok {
+						if owner.alive {
+							w.sendTo(av, avWornAlert(dev.id, pl.id))
+						} else {
+							owner.avWornNote(dev.id)
+						}
+					}
 					// §13.2: denied antivirus тоже с dev — где упёрся (как
 					// firewall_scan); общий denied() dev в wire не несёт
 					log.Printf("room: player %d denied: antivirus (%s)", pl.id, dev.id)
@@ -3107,9 +3147,15 @@ func (w *world) completeProgram(pl *player, p *program) {
 			// в закрытое состояние; свой метка остаётся (он вскрыл, чтобы
 			// поставить). Правка M2 «навсегда»: навсегда, пока не встал AV.
 			for uid := range dev.vulnedBy {
-				if uid != pl.id {
-					delete(dev.vulnedBy, uid)
+				if uid == pl.id {
+					continue
 				}
+				// Союзная метка не «чужая» (ред. 2026-12-24): иначе союзный
+				// хакер после чужого AV заново вскрывал общее устройство.
+				if o, ok := w.players[uid]; ok && o.team == pl.team {
+					continue
+				}
+				delete(dev.vulnedBy, uid)
 			}
 			// §13.1 №2: установка antivirus — кибер-событие для watcher'ов
 			// (ev=install); wipe чужих меток — отдельная строка журнала.
