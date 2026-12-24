@@ -111,10 +111,24 @@ type player struct {
 	// Кооп «СПУСК» (§18): bot != nil — запись принадлежит дроиду ИИ, а не
 	// клиенту; dlg — открытый узел диалога с архивной копией; hurtAt —
 	// последний полученный урон (база регена §18.1).
-	bot             *droidAI
-	dlg             string
-	empBlockUntil   time.Time // §18.8: ЭМИ-ловушка — до этого момента джек-ин закрыт
-	protectUntil    time.Time // §18.11 casual: защита после респауна (урон не проходит, дроиды не целиваются)
+	bot           *droidAI
+	dlg           string
+	empBlockUntil time.Time // §18.8: ЭМИ-ловушка — до этого момента джек-ин закрыт
+	protectUntil  time.Time // §18.11 casual: защита после респауна (урон не проходит, дроиды не целиваются)
+	// avWorn — antivirus'ы хозяина, изношенные пока он был мёртв (§13.6):
+	// alert'ы мёртвому не шлём (§5.5) — отдаются на респауне
+	avWorn          []string
 	dlgAt, puzzleAt time.Time
 	hurtAt          time.Time
+}
+
+// avWornNote — износ antivirus'а пока хозяин был мёртв (§13.6, ред.
+// 2026-12-24): мёртвому alert не шлём (§5.5) — запоминаем устройство.
+func (pl *player) avWornNote(devID string) {
+	for _, id := range pl.avWorn {
+		if id == devID {
+			return
+		}
+	}
+	pl.avWorn = append(pl.avWorn, devID)
 }

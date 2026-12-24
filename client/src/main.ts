@@ -931,7 +931,12 @@ const sock = new GameSocket({
         } else if (msg.src === 'firewall') {
           text = `F ▸ ${dev} ← ${whoName}`
         } else if (msg.src === 'antivirus') {
-          text = `A ▸ ${dev} ← ${whoName}`
+          // §13.6 (ред. 2026-12-24): ev:"worn" — отбито И изношено (AV снят);
+          // who = 0 — заметка с респауна (износ случился, пока хозяин был мёртв).
+          text =
+            msg.ev === 'worn'
+              ? t('main.avWorn', { dev, who: msg.who === 0 ? '' : ` ← ${whoName}` })
+              : `A ▸ ${dev} ← ${whoName}`
         } else if (msg.ev === 'trapfire') {
           // §13.1 №5 (ред. 2026-12-22): ловушка сработала и задела тело;
           // who = жертва, prog = kind — «W ▸ CR-1A · ЛОВУШКА CRUSHER · имя»

@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "lint": {
+      "commit": "17fb757c48e71d3511bb72e65486ad211dc06543",
+      "computedHash": "3c2856ecd312eb8de1136a8f16994719b3c1484fc13f3d474bd9a0344a6e793a",
+      "skillPath": "skills/lint/SKILL.md",
+      "source": "PfauLabs/linters-agent-plugins",
+      "sourceType": "github"
+    },
+    "setup": {
+      "commit": "17fb757c48e71d3511bb72e65486ad211dc06543",
+      "computedHash": "4eadb783f8e1db05a5e15911de0b3caf476e7d09a8abeeee1345a6d755201b0f",
+      "skillPath": "skills/setup/SKILL.md",
+      "source": "PfauLabs/linters-agent-plugins",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

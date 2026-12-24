@@ -2066,6 +2066,10 @@ func TestAntivirus(t *testing.T) {
 			if om.msg["src"] != "antivirus" {
 				t.Fatalf("alert src = %v, want antivirus", om.msg["src"])
 			}
+			// ред. 2026-12-24: износ не молчит — тот же alert с ev:"worn"
+			if om.msg["ev"] != "worn" || om.msg["who"] != foe.id {
+				t.Fatalf("worn alert must carry ev:worn and the attacker, got %v", om.msg)
+			}
 		}
 	}
 	if alerts != 1 {
@@ -2532,6 +2536,13 @@ func TestAntivirusWipesForeignVuln(t *testing.T) {
 	if w.cyber.devices["d1"].vulnedBy[b.id] {
 		t.Fatalf("foreign vuln mark must be wiped by AV")
 	}
+	// Ред. 2026-12-24: СОЮЗНАЯ метка не «чужая» — остаётся.
+	c := w.addPlayer(3, "h3", "hacker", 0)
+	w.cyber.devices["d1"].vulnedBy[c.id] = true
+	runAndWaitM2(w, a, message{"t": "run", "prog": "antivirus", "dev": "d1"})
+	if !w.cyber.devices["d1"].vulnedBy[c.id] || w.cyber.devices["d1"].vulnedBy[b.id] {
+		t.Fatalf("AV must wipe enemy marks only: ally=%v enemy=%v", w.cyber.devices["d1"].vulnedBy[c.id], w.cyber.devices["d1"].vulnedBy[b.id])
+	}
 	// Следствие: чужой watcher на d1 теперь denied not_vulned.
 	w.handleMessage(b, message{"t": "run", "prog": "watcher", "dev": "d1"})
 	out := w.takeOut()
@@ -2543,6 +2554,112 @@ func TestAntivirusWipesForeignVuln(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("watcher after AV must be denied not_vulned")
+	}
+}
+
+// TestAntivirusWornWhileDead — §13.6 (ред. 2026-12-24): AV хозяина в смерти
+// продолжает отбивать и изнашиваться (процесс живёт в сети, §5.5), alert
+// мёртвому не шлётся, но копится и отдаётся на респауне — один на устройство.
+func TestAntivirusWornWhileDead(t *testing.T) {
+	w, _ := cyberTestWorld(t)
+	h := w.addPlayer(1, "h", "hacker", 0)
+	foe := w.addPlayer(2, "f", "hacker", 1)
+	w.takeOut()
+	// Запуск до завершения, с исходящими сообщениями (как runCollect в
+	// TestAntivirus).
+	collect := func(pl *player, msg message) []outMsg {
+		w.handleMessage(pl, msg)
+		for i := 0; i < 400 && len(pl.progs) > 0; i++ {
+			w.simulateTick()
+		}
+		if len(pl.progs) > 0 {
+			t.Fatalf("program did not finish: %v", msg)
+		}
+		return w.takeOut()
+	}
+
+	jackAt(w, h, "t1")
+	for i := 0; i < 3; i++ {
+		runAndWaitM2(w, h, message{"t": "run", "prog": "portscan"})
+	}
+	foePrepTrojan(t, w, foe)
+	for _, dev := range []string{"t2", "d1"} {
+		ensureVulned(w, h, dev)
+		runAndWaitM2(w, h, message{"t": "run", "prog": "antivirus", "dev": dev})
+		ensureVulned(w, foe, dev) // AV стёр метку foe — вскрывает заново
+	}
+	w.takeOut()
+
+	h.alive = false // хозяин обоих AV мёртв
+	for i, dev := range []string{"t2", "d1"} {
+		out := collect(foe, message{"t": "run", "prog": "trojan", "dev": dev})
+		assertDeniedOut(t, out, foe, "antivirus")
+		for _, om := range out {
+			if om.msg["t"] == "alert" && om.to == h.id {
+				t.Fatalf("dead owner must not receive alerts (§5.5): %v", om.msg)
+			}
+		}
+		if w.cyber.devices[dev].antivirused != 0 {
+			t.Fatalf("AV of a dead owner must still wear out (%s)", dev)
+		}
+		if len(h.avWorn) != i+1 {
+			t.Fatalf("worn notes must accumulate per device, got %v", h.avWorn)
+		}
+	}
+	// Респавн — тем же путём, что и в игре: по одной заметке на устройство.
+	w.spawnPlayer(h, "hacker")
+	worn := 0
+	for _, om := range w.takeOut() {
+		if om.to == h.id && om.msg["src"] == "antivirus" && om.msg["ev"] == "worn" {
+			worn++
+		}
+	}
+	if worn != 2 {
+		t.Fatalf("respawn must deliver one worn alert per device, got %d", worn)
+	}
+	w.spawnPlayer(h, "hacker")
+	for _, om := range w.takeOut() {
+		if om.msg["src"] == "antivirus" {
+			t.Fatalf("worn notes must be flushed once: %v", om.msg)
+		}
+	}
+}
+
+// TestTrojanEnemyHeldCostlier — §13.6 (ред. 2026-12-24): trojan на чужое
+// владение дороже (×enemyTrojanMult); нейтральное и своё — базовая работа.
+func TestTrojanEnemyHeldCostlier(t *testing.T) {
+	w := netTestWorld(t, 60)
+	a := w.addPlayer(1, "h1", "hacker", 0)
+	b := w.addPlayer(2, "h2", "hacker", 1)
+	w.takeOut()
+	jackIn(t, w, a, "t1")
+	jackIn(t, w, b, "t2")
+	ensureVulned(w, a, "d1")
+	ensureVulned(w, b, "d1")
+
+	started := func(pl *player) float64 {
+		w.handleMessage(pl, message{"t": "run", "prog": "trojan", "dev": "d1"})
+		if len(pl.progs) != 1 {
+			t.Fatalf("trojan must start")
+		}
+		work := pl.progs[0].work
+		pl.progs = nil
+		return work
+	}
+	if got := started(a); got != trojanWork {
+		t.Fatalf("neutral device: base work expected, got %v", got)
+	}
+	runAndWaitM2(w, b, message{"t": "run", "prog": "trojan", "dev": "d1"}) // d1 — владение врага
+	if got := started(a); got != trojanWork*enemyTrojanMult {
+		t.Fatalf("enemy-held device: work x%v expected, got %v", enemyTrojanMult, got)
+	}
+	if got := started(b); got != trojanWork {
+		t.Fatalf("own device: base work expected, got %v", got)
+	}
+	// Мёртвый хозяин всё ещё «держит» (процесс живёт в сети).
+	b.alive = false
+	if got := started(a); got != trojanWork*enemyTrojanMult {
+		t.Fatalf("dead holder: work x%v expected, got %v", enemyTrojanMult, got)
 	}
 }
 
