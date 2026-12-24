@@ -158,13 +158,15 @@ export class TouchOverlay {
   aiming = false
 
   /** Мгновенный flush input при смене контрольного состояния (ГДД §15.13):
-   *  pointerdown/смена сектора/pointerup/ДЕЙСТВИЕ. Без коллбэка — noop. */
+   *  pointerdown/смена сектора/pointerup/ДЕЙСТВИЕ. Без колбэка — noop. */
+  // tsuka-ignore[field-leak]: колбэк подключается main.ts один раз сразу после создания TouchOverlay и больше не меняется
   onActivity: (() => void) | null = null
 
   /** §13.7: кнопка КАМЕРЫ — тап-эквивалент V (открыть вид камеры / следующая).
    *  §15.35 (ревебр owner): переименована из «КАМ», показывается только когда
    *  есть захваченная камера союзников — setCamVisible вызывается из
    *  snap-хэндлера main.ts. */
+  // tsuka-ignore[field-leak]: колбэк подключается main.ts один раз сразу после создания TouchOverlay и больше не меняется
   onCam: (() => void) | null = null
 
   private readonly root: HTMLElement

@@ -133,19 +133,17 @@ export class CamView {
 
   /** Открыть вид в панели hackview (таб камеры) — без подмены основной картинки.
    *  Сплит: у каждого таба своя панель, attach по id камеры. */
-  attachPanel(canvas: HTMLCanvasElement, camId?: string): void {
+  attachPanel(canvas: HTMLCanvasElement, camId: string): void {
     const first = this.panels.size === 0
-    if (camId !== undefined) {
-      const arr = this.panels.get(camId)
-      if (arr !== undefined) arr.push(canvas)
-      else this.panels.set(camId, [canvas])
-      // индекс — на ПЕРВОЙ прикрепленной панели: V-цикл стартует с неё,
-      // сплит с 2+ камерами не должен гонять fullscreen по списку
-      if (first) {
-        const i = this.list.findIndex((c) => c.id === camId)
-        if (i >= 0) this.idx = i
-        this.apply()
-      }
+    const arr = this.panels.get(camId)
+    if (arr !== undefined) arr.push(canvas)
+    else this.panels.set(camId, [canvas])
+    // индекс — на ПЕРВОЙ прикрепленной панели: V-цикл стартует с неё,
+    // сплит с 2+ камерами не должен гонять fullscreen по списку
+    if (first) {
+      const i = this.list.findIndex((c) => c.id === camId)
+      if (i >= 0) this.idx = i
+      this.apply()
     }
     this.onChange?.()
   }

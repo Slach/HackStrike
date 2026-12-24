@@ -1154,10 +1154,10 @@ export class Hud {
     return this.splashPromise
   }
 
-  setLoading(pct: number, text?: string): void {
+  setLoading(pct: number, text: string): void {
     if (!this.loadVisible) return
     this.el.loadFill.style.width = `${Math.max(0, Math.min(100, pct))}%`
-    if (text !== undefined) this.el.loadStatus.textContent = text
+    this.el.loadStatus.textContent = text
   }
 
   /** Карта построена, мир готов — гасим загрузку, join уже собран под ней. */
@@ -1444,11 +1444,11 @@ export class Hud {
     }, KILLFEED_FADE_MS)
   }
 
-  showDeath(killer: string, respawnAtMs: number, lastCls?: Cls): void {
+  showDeath(killer: string, respawnAtMs: number, lastCls: Cls): void {
     // На touch карточки смерти листать некогда (и непонятно, что они решают):
     // предвыбираем текущий класс, иначе молча возрождаешься assault'ом и
     // джек-ин «пропадает» (§15.5). Десктопное поведение не меняем.
-    if (IS_TOUCH && lastCls !== undefined) {
+    if (IS_TOUCH) {
       this.deathCls = lastCls
       for (const c of this.el.deathCards.querySelectorAll<HTMLElement>('.card')) {
         c.classList.toggle('selected', c.dataset.cls === lastCls)
@@ -1599,5 +1599,6 @@ export class Hud {
   }
 
   /** CRT-выключение перед рестартом (§16.6 end-анимация), ставит main.ts. */
+  // tsuka-ignore[field-leak]: колбэк подключается main.ts один раз при старте; меняет его только сам Hud (сброс после срабатывания)
   onCrtOff: (() => void) | null = null
 }
