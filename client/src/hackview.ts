@@ -197,7 +197,9 @@ const NETMAP_HI_ADD = 0.8
 
 /** Радиусы ореолов узла неткарты (единицы карты, узел r=7): каждое
  *  состояние — свой радиус, различимы без цвета (owner 2026-12-26). */
-const NM_R = { vulned: 9, watched: 11, antivirused: 13, owned: 14.5, firewalled: 16.5, outer: 16.5 } as const
+const NM_R = { vulned: 10.5, watched: 13, antivirused: 15.5, owned: 18, firewalled: 20.5, outer: 23.5 } as const
+/** Отступ подписи узла: за внешним кольцом firewall. */
+const NM_LABEL_R = 21
 
 interface NmStroke {
   el: SVGElement
@@ -234,7 +236,9 @@ function nmApplyStroke(st: NmStroke, z: number): void {
  *  цель после применения программы (§13.3, ред. 2026-12-26): класс SVG
  *  неткарты (цвет и пунктир совпадают один в один) либо [класс, stroke]. */
 type Halo = string | readonly [string, string]
-/** Радиус кольца на кнопке = радиус ореола цели × 0.8: соотношение размеров
+const DOCK_RING_K = 0.65
+
+/** Радиус кольца на кнопке = радиус ореола цели × DOCK_RING_K: соотношение размеров
  *  как на неткарте (watcher уже antivirus, тот уже firewall). */
 const DOCK_R: Readonly<Record<string, number>> = {
   portscan: NM_R.vulned,
@@ -246,7 +250,7 @@ const DOCK_R: Readonly<Record<string, number>> = {
   data: NM_R.vulned,
   rootkit: NM_R.watched,
 }
-const DOCK_KEY_HALF = Math.ceil(DOCK_R.firewall * 0.8 + 2.5) // 32px: firewall целиком, «ANTIVIRUS → TARGET?» в одну строку
+const DOCK_KEY_HALF = Math.ceil(DOCK_R.firewall * DOCK_RING_K + 2.5) // 32px: firewall целиком, «ANTIVIRUS → TARGET?» в одну строку
 const DOCK_HALO: Readonly<Record<string, Halo>> = {
   portscan: 'svg-scan', // узел проявился на карте — серый кружок
   vulnscan: 'svg-vulned',
@@ -395,8 +399,8 @@ export const NM_SLOT_ABOVE = 3
 /** Прямоугольник подписи в слоте относительно центра узла (cx, cy): текст
  *  с anchor middle, w/h — плашка. Слоты: под узлом, справа, слева, над узлом. */
 export function nmLabelRect(cx: number, cy: number, w: number, h: number, slot: number, s: number): NmRect {
-  // отступ 16 px от центра: не задевает ни кружок (r 7), и кольцо владельца (r 13)
-  const r = 16 * s
+  // отступ от центра — за внешним кольцом firewall (NM_LABEL_R)
+  const r = NM_LABEL_R * s
   if (slot === NM_SLOT_RIGHT) return { x0: cx + r, x1: cx + r + w, y0: cy - h / 2, y1: cy + h / 2 }
   if (slot === NM_SLOT_LEFT) return { x0: cx - r - w, x1: cx - r, y0: cy - h / 2, y1: cy + h / 2 }
   if (slot === NM_SLOT_ABOVE) return { x0: cx - w / 2, x1: cx + w / 2, y0: cy - r - h, y1: cy - r }
@@ -3579,7 +3583,7 @@ export class HackView {
     const k = el('span', 'hv-key')
     const halo = DOCK_HALO[prog] ?? 'svg-scan'
     const s = svgEl('svg')
-    const R = (DOCK_R[prog] ?? NM_R.vulned) * 0.8
+    const R = (DOCK_R[prog] ?? NM_R.vulned) * DOCK_RING_K
     // коробочка ОДИНАКОВАЯ на все кнопки — по самому большому кольцу
     // (firewall): иначе цифры стоят лесенкой (owner 2026-12-26)
     const half = DOCK_KEY_HALF
@@ -5345,7 +5349,7 @@ export class HackView {
       const cx = p.x
       const cy = p.y
       if (d.id === this.target) {
-        svg.append(circ(cx, cy, 11 * S, 'svg-sel'))
+        svg.append(circ(cx, cy, 4.5 * S, 'svg-sel')) // цель — пунктир ВНУТРИ диска узла: не конкурирует с кольцами состояний
       }
       // Статусы M3 (vulned/watched/antivirused) — ОДИН пунктирный ореол на
       // узел (приоритет watched > antivirused > vulned): стек из четырёх
@@ -5362,7 +5366,7 @@ export class HackView {
       // §18.8: фаза ловушки: warn — янтарное пунктирное кольцо, удар — красное.
       const tph = this.trapPhases.get(d.id)
       if (tph === 'warn' || tph === 'strike' || tph === 'hold') {
-        const tr = circ(cx, cy, 12 * S, tph === 'warn' ? 'svg-trap-warn' : 'svg-trap-strike')
+        const tr = circ(cx, cy, NM_R.outer * S, tph === 'warn' ? 'svg-trap-warn' : 'svg-trap-strike')
         svg.append(tr)
       }
       // Firewall на устройстве (§13.5): пунктирный ореол (бейдж «FW» над
@@ -5411,7 +5415,7 @@ export class HackView {
       // 2026-12-20 «после portscan всё развалилось»).
       const isHost = this.levelNames !== null && d.id === this.host
       if (isHost) {
-        svg.append(circ(cx, cy, 12 * S, 'svg-host'))
+        svg.append(circ(cx, cy, 9 * S, 'svg-host'))
       }
       const fs = 8 * S
       const text =
