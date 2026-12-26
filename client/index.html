@@ -3648,6 +3648,53 @@
         margin-top: 6px;
         font-size: 10px;
       }
+ /* §15.44 (ревебр owner «не влезает на iphone11 — join экран, padding у кнопок
+         меньше»): в ландшафте 844×390 низ кнопок обрезался. Главный виновник —
+         иконка .btnIco 44px (десктопная) распирала ПРИГЛАСИТЬ/НАСТРОЙКИ до ~66px
+         при min-height 44; на touch она 18px. Одних кнопок не хватило (арена
+         +8px, кооп +27px перелива) — ужаты и строки: логотип 24, сегменты,
+         тег, ник, карточки, описание коопа. Замер iframe 844×390: арена и кооп
+         без скролла. Кнопки остаются 44px (тап-таргет), desktop побайтно прежний */
+      body.touch .joinBtns .btnIco {
+        font-size: 18px;
+        margin-right: 8px;
+      }
+      body.touch .langSeg {
+        margin-top: -6px;
+        margin-bottom: 4px;
+      }
+      body.touch #nameInput {
+        padding: 4px 12px;
+      }
+      body.touch .cards {
+        margin-bottom: 4px;
+      }
+      body.touch .btnRow {
+        margin: 6px 0 2px;
+      }
+      body.touch #joinScreen .logo {
+        font-size: 24px;
+      }
+      body.touch #joinScreen .tag {
+        margin: 2px 0 4px;
+      }
+      body.touch #joinScreen .segBtn {
+        padding: 3px 10px;
+      }
+      body.touch #joinScreen .joinRow {
+        margin-bottom: 4px;
+      }
+      body.touch #joinScreen .card {
+        padding: 4px 9px;
+      }
+      body.touch #joinScreen .card-note {
+        margin-top: 2px;
+      }
+      body.touch #coopBlurb {
+        margin-top: 4px;
+        margin-bottom: 4px;
+        line-height: 1.3;
+      }
       /* Классы не влезают по ширине — идут вертикально в одну колонку (§15.3).
          Медиазапрос, не body.touch: решает ширина, телефон в ландшафте тоже
          попадает при <720px логической ширины. */
