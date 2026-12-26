@@ -30,7 +30,7 @@ func (w *world) coopAlarm(f int, pos vec3, lock, arm []string) {
 	}
 	for _, id := range lock {
 		if d := w.cyber.devices[id]; d != nil && d.kind == "door" && !d.locked {
-			d.open = false
+			w.doorShut(d) // дроидов из проёма выталкивает — не застревают в створке
 			cp.lockedUntil[id] = now.Add(alarmHold)
 		}
 	}
