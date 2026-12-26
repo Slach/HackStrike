@@ -787,6 +787,10 @@ func TestCoopShaft(t *testing.T) {
 		t.Fatalf("lift must return to 0: top=%.2f player y=%.2f", lift.top, pl.pos[1])
 	}
 	// вызов с −8: кабина вниз, к кнопке (код шахты уже вводили)
+	// Верный код выше поднял тревогу (§18.10, ред. 2026-12-26): волна на этаже
+	// шахты за время поездок убивает неподвижного тестового игрока, а мёртвый
+	// кнопку не жмёт. Здесь проверяется лифт, не бой — возвращаем игрока.
+	pl.alive, pl.hp = true, 100
 	call := vec3{42.4, -48, 38.8}
 	pl.pos = call
 	coopPress(w, pl)
@@ -926,5 +930,126 @@ func TestAIDefenderRespectsFirewall(t *testing.T) {
 	}
 	if root.firewalled != pl.id {
 		t.Fatalf("AI must not break the firewall without a trojan")
+	}
+}
+
+// TestAIKeypad — §18.10 (ред. 2026-12-26): ИИ видит клавиатуры своих дверей
+// без watcher'а. Перебор — тревога с троттлом; верный код — тревога и
+// закрытие створки тем же handleCtrl; без питания и на чужой двери — мимо.
+func TestAIKeypad(t *testing.T) {
+	w, clock, pl := coopTestWorld(t)
+	// подземная кодовая дверь ИИ без рубильника и её клавиатура
+	var door, pad *device
+	for _, p := range w.m.props {
+		if p.Kind != "door" || p.CodeLen == 0 || p.Pos[1] >= 0 || p.Needs != "" {
+			continue
+		}
+		d := w.cyber.devices[p.ID]
+		if d == nil || d.owner != aiID || d.code == "" {
+			continue
+		}
+		for _, q := range w.m.props {
+			if q.Kind == "keypad" && q.To == p.ID {
+				door, pad = d, w.cyber.devices[q.ID]
+			}
+		}
+		if door != nil {
+			break
+		}
+	}
+	if door == nil || pad == nil {
+		t.Fatalf("no underground AI-owned code door with a keypad in the level")
+	}
+	if len(door.watcherBy) != 0 {
+		t.Fatalf("setup: the door must have no watchers")
+	}
+	pl.pos = pad.pos
+	pl.alive, pl.jacked = true, false
+	wrong := "0000"
+	if wrong == door.code {
+		wrong = "1111"
+	}
+	alarms := func(out []outMsg) int {
+		n := 0
+		for _, om := range out {
+			if om.msg["t"] == "coop" && om.msg["ev"] == "alarm" {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Перебор без watcher'а — тревога; сразу снова — тишина (троттл 20 с).
+	w.handleMessage(pl, message{"t": "enter", "dev": pad.id, "code": wrong})
+	if n := alarms(w.takeOut()); n != 1 {
+		t.Fatalf("brute force without a watcher must alarm once, got %d", n)
+	}
+	pad.freezeUntil, pl.enterAt = time.Time{}, time.Time{}
+	w.handleMessage(pl, message{"t": "enter", "dev": pad.id, "code": wrong})
+	if n := alarms(w.takeOut()); n != 0 {
+		t.Fatalf("second brute-force attempt inside the throttle must be silent, got %d", n)
+	}
+	*clock = clock.Add(aiKeypadEvery + time.Second)
+	pad.freezeUntil, pl.enterAt = time.Time{}, time.Time{}
+	w.handleMessage(pl, message{"t": "enter", "dev": pad.id, "code": wrong})
+	if n := alarms(w.takeOut()); n != 1 {
+		t.Fatalf("brute force after the throttle must alarm again, got %d", n)
+	}
+
+	// Верный код: дверь открылась, тревога, ИИ закрывает её через реакцию.
+	pad.freezeUntil, pl.enterAt = time.Time{}, time.Time{}
+	w.handleMessage(pl, message{"t": "enter", "dev": pad.id, "code": door.code})
+	out := w.takeOut()
+	if !door.open || door.locked {
+		t.Fatalf("valid code must open the door")
+	}
+	if n := alarms(out); n != 1 {
+		t.Fatalf("cracked lock must alarm, got %d", n)
+	}
+	closed, seen := false, false
+	for i := 0; i < 30*15 && !closed; i++ {
+		for _, om := range advance(w, clock, 1) {
+			if om.msg["t"] == "coop" && om.msg["ev"] == "ai" {
+				seen = true
+			}
+		}
+		closed = !door.open
+	}
+	if !closed {
+		t.Fatalf("AI must close the cracked gate within 15 s (owner=%d open=%v)", door.owner, door.open)
+	}
+	if !seen {
+		t.Fatalf("AI closing the gate must be visible to the team (toast)")
+	}
+
+	// Без питания ИИ дверь не закрывает — иначе клавиатура не отвечала бы.
+	brk := ""
+	for id, d := range w.cyber.devices {
+		if d.kind == "breaker" && !d.open {
+			brk = id
+			break
+		}
+	}
+	if brk == "" {
+		t.Fatalf("no powered-off breaker in the level")
+	}
+	door.needs, door.locked, door.open = brk, false, true
+	w.aiKeypad(door, pl.id, true)
+	advance(w, clock, 30*12)
+	if !door.open {
+		t.Fatalf("AI must not close a door whose breaker is off (dead end)")
+	}
+	door.needs = ""
+
+	// Дверь, отобранная trojan'ом, — уже не его: ИИ её не видит.
+	door.owner = pl.id
+	door.open = true
+	w.aiKeypad(door, pl.id, true)
+	if n := alarms(w.takeOut()); n != 0 {
+		t.Fatalf("AI must not react to a keypad of a door it no longer owns, got %d alarms", n)
+	}
+	advance(w, clock, 30*12)
+	if !door.open {
+		t.Fatalf("AI must not close a door owned by the team")
 	}
 }
