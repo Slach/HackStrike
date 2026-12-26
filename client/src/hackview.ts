@@ -159,43 +159,104 @@ const SCAN_PROGS: ReadonlySet<string> = new Set(['portscan', 'vulnscan', 'trojan
 
 /** Проги дока деки/таба: на тапе без цифр-хоткеев (§15.27), desktop с ними.
  *  Общий для `buildDeckPane` и дока таба устройства (§15.31). */
-const DOCK_PROGS: readonly (readonly [string, RunProg])[] = IS_TOUCH
+const DOCK_PROGS: readonly (readonly [string, string, RunProg])[] = IS_TOUCH
   ? [
-      ['PORTSCAN', 'portscan'],
-      ['VULNSCAN', 'vulnscan'],
-      ['TROJAN', 'trojan'],
-      ['WATCHER', 'watcher'],
-      ['FIREWALL', 'firewall'],
-      ['ANTIVIRUS', 'antivirus'],
+      ['', 'PORTSCAN', 'portscan'],
+      ['', 'VULNSCAN', 'vulnscan'],
+      ['', 'TROJAN', 'trojan'],
+      ['', 'WATCHER', 'watcher'],
+      ['', 'FIREWALL', 'firewall'],
+      ['', 'ANTIVIRUS', 'antivirus'],
     ]
   : [
-      ['1 PORTSCAN', 'portscan'],
-      ['2 VULNSCAN', 'vulnscan'],
-      ['3 TROJAN', 'trojan'],
-      ['4 WATCHER', 'watcher'],
-      ['5 FIREWALL', 'firewall'],
-      ['6 ANTIVIRUS', 'antivirus'],
+      ['1', 'PORTSCAN', 'portscan'],
+      ['2', 'VULNSCAN', 'vulnscan'],
+      ['3', 'TROJAN', 'trojan'],
+      ['4', 'WATCHER', 'watcher'],
+      ['5', 'FIREWALL', 'firewall'],
+      ['6', 'ANTIVIRUS', 'antivirus'],
     ]
-// Кооп (§18.7): rootkit без цели в сообщении — сервер сам берёт ближайшего
-// оглушённого дроида; в арене программы нет.
-const DOCK_PROGS_COOP: readonly [string, RunProg] = IS_TOUCH ? ['ROOTKIT', 'rootkit'] : ['8 ROOTKIT', 'rootkit']
+const DOCK_PROGS_COOP: readonly [string, string, RunProg] = IS_TOUCH ? ['', 'ROOTKIT', 'rootkit'] : ['8', 'ROOTKIT', 'rootkit']
 
 /** Kind'ы устройств, для которых rootkit с dev = радиус ЭТОГО излучателя
  *  (§18.7, ред. 2026-12-22): остальные табы глотают кнопку как «общий»
  *  rootkit от точки джек-ина, сервер dev не получает. */
 const ROOTKIT_DEV_KINDS: ReadonlySet<string> = new Set(['emp', 'emptrap'])
 
-/** Ключи легенды состояний цели (§13.3): явный union — i18n t() не принимает
- *  шаблонные строки (MSG key — literal union). */
-type LegendKey =
-  | 'hv.leg.portscan'
-  | 'hv.leg.vulnscan'
-  | 'hv.leg.trojan'
-  | 'hv.leg.watcher'
-  | 'hv.leg.firewall'
-  | 'hv.leg.antivirus'
-  | 'hv.leg.data'
-  | 'hv.leg.rootkit'
+/** Толщина кабеля по пропускной способности (единицы карты, до множителя
+ *  NETMAP_S): 10 Мбит/с → 0.85, 40 → 1.6. Было 1 + mbps/10 (до 5 при радиусе
+ *  узла 7) — «провода слишком толстые, мешают восприятию» (owner
+ *  2026-12-26); пропорция сохранена, всё стало тоньше. */
+function netmapBwWidth(mbps: number): number {
+  return 0.6 + mbps / 40
+}
+
+/** На сколько активный канал (svg-link-hi) шире обычного: было ×1.7 —
+ *  40 Мбит/с давало 8.5 единицы поверх узла r=7. */
+const NETMAP_HI_ADD = 0.8
+
+/** Радиусы ореолов узла неткарты (единицы карты, узел r=7): каждое
+ *  состояние — свой радиус, различимы без цвета (owner 2026-12-26). */
+const NM_R = { vulned: 9, watched: 11, antivirused: 13, owned: 14.5, firewalled: 16.5, outer: 16.5 } as const
+
+interface NmStroke {
+  el: SVGElement
+  w: number
+  dash: number[]
+}
+
+/** Снять с элементов карты базовую обводку (skipHi — мимо активных
+ *  каналов: их слой перерисовывается, обводки учитываются в drawNetmapHi).: толщина (px) и шаг пунктира
+ *  (единицы карты) — из computed style, поэтому классы CSS остаются
+ *  единственным источником внешнего вида. */
+function nmStrokes(root: Element, skipHi = false): NmStroke[] {
+  const out: NmStroke[] = []
+  for (const el of root.querySelectorAll('*')) {
+    if (!(el instanceof SVGElement)) continue
+    if (skipHi && el.classList.contains('svg-link-hi')) continue
+    const cs = getComputedStyle(el)
+    if (cs.stroke === 'none' || cs.strokeWidth === '0px') continue
+    const w = parseFloat(cs.strokeWidth)
+    if (!Number.isFinite(w)) continue
+    const dash = cs.strokeDasharray === 'none' ? [] : cs.strokeDasharray.split(/[ ,]+/).filter((v) => v !== '').map((v) => parseFloat(v))
+    out.push({ el, w, dash })
+  }
+  return out
+}
+
+/** Экранно-постоянная обводка: в единицах карты всё делится на зум. */
+function nmApplyStroke(st: NmStroke, z: number): void {
+  st.el.style.strokeWidth = `${st.w / z}px`
+  if (st.dash.length > 0) st.el.style.strokeDasharray = st.dash.map((v) => v / z).join(' ')
+}
+
+/** Ореол вокруг цифры кнопки дока — ТОТ ЖЕ кружок, каким неткарта помечает
+ *  цель после применения программы (§13.3, ред. 2026-12-26): класс SVG
+ *  неткарты (цвет и пунктир совпадают один в один) либо [класс, stroke]. */
+type Halo = string | readonly [string, string]
+/** Радиус кольца на кнопке = радиус ореола цели × 0.8: соотношение размеров
+ *  как на неткарте (watcher уже antivirus, тот уже firewall). */
+const DOCK_R: Readonly<Record<string, number>> = {
+  portscan: NM_R.vulned,
+  vulnscan: NM_R.vulned,
+  trojan: NM_R.owned,
+  watcher: NM_R.watched,
+  firewall: NM_R.firewalled,
+  antivirus: NM_R.antivirused,
+  data: NM_R.vulned,
+  rootkit: NM_R.watched,
+}
+const DOCK_KEY_HALF = Math.ceil(DOCK_R.firewall * 0.8 + 2.5) // 32px: firewall целиком, «ANTIVIRUS → TARGET?» в одну строку
+const DOCK_HALO: Readonly<Record<string, Halo>> = {
+  portscan: 'svg-scan', // узел проявился на карте — серый кружок
+  vulnscan: 'svg-vulned',
+  trojan: 'svg-owned-ring',
+  watcher: 'svg-watched',
+  firewall: 'svg-fw-own',
+  antivirus: 'svg-antivirused',
+  data: 'svg-data',
+  rootkit: 'svg-rootkit',
+}
 
 /** Программы слэш-палитры (ГДД §13.3) — порядок = порядок ряда хоткеев 1..6
  *  (в коопе + 8 ROOTKIT). Функция, не константа: режим выбирается на
@@ -248,7 +309,23 @@ const HISTORY_MAX = 60 // 30 с истории при 2 Гц deck-сообщен
 const SPARK_W = 176
 const SPARK_H = 34
 const MAX_PANES = 4
-const TOAST_MS = 2600
+/** Экранирование литерала для RegExp (id устройств: «entry-s», «sw-8»…). */
+function reEscape(v: string): string {
+  return v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** Строк лога в DOM: полная история с скроллом, старейшие за этим порогом уходят. */
+const LOG_CAP = 300
+
+type LogKind = 'info' | 'ok' | 'warn' | 'deny'
+
+/** Метка типа строки в строке статуса на тапе. */
+const LOG_KIND_LABEL: Readonly<Record<LogKind, string>> = {
+  info: '·',
+  ok: '✓',
+  warn: '!',
+  deny: '✗',
+}
 
 interface Tab {
   key: string // 'deck' | `dev:${id}`
@@ -449,6 +526,18 @@ export class HackView {
 
   private readonly root: HTMLElement
   private readonly main: HTMLElement
+  /** Лог деки (§13.9, ред. 2026-12-26): все текстовые сообщения деки —
+   *  строками с историей и скроллом вместо тающих баблов. Один узел: на
+   *  десктопе — колонка справа от пейнов (кнопка «на всю ширину» накрывает
+   *  поле пейнов, кнопки слева не трогает), на тапе — строка статуса над
+   *  пейнами, по тапу раскрывается на весь экран. Карточки операций
+   *  (cp/mv/rm, DECRYPT, живой vulnscan) живут в шапке лога. */
+  private log: HTMLDivElement
+  private logBody: HTMLDivElement
+  private logOpen = false
+  private logWide = false
+  private logline: HTMLElement | null = null
+  private logLast: { row: HTMLElement; text: string; n: HTMLElement } | null = null
   private readonly toasts: HTMLElement
   private raf: number | null = null
   private pendingJobs: (() => void)[] = []
@@ -628,6 +717,29 @@ export class HackView {
     this.main = el('div', 'hv-main')
     this.toasts = el('div', 'hv-toasts')
     this.root.append(this.main, this.toasts)
+    this.log = el('div', 'hv-log')
+    const logHead = el('div', 'hv-log-head')
+    logHead.append(txt('span', 'hv-log-title', t('hv.log.title')))
+    const wide = el('button', 'hv-log-btn')
+    wide.textContent = '⟷'
+    wide.title = t('hv.log.wide')
+    wide.addEventListener('click', () => {
+      this.logWide = !this.logWide
+      this.log.classList.toggle('wide', this.logWide)
+      wide.title = t(this.logWide ? 'hv.log.narrow' : 'hv.log.wide')
+    })
+    const close = el('button', 'hv-log-btn')
+    close.textContent = '×'
+    close.title = t('hv.log.close')
+    close.addEventListener('click', () => this.logHide())
+    logHead.append(wide, close)
+    this.logBody = el('div', 'hv-log-body')
+    if (!IS_TOUCH) {
+      // карточки операций — в шапке лога, а не баблом поверх карты
+      this.logBody.append(this.toasts)
+    }
+    this.log.append(logHead, this.logBody)
+    if (!IS_TOUCH) this.log.classList.add('hidden') // на тапе лог — оверлей, классом не рулим
     window.addEventListener('keydown', this.onKeyDown)
     // §15.29: раскрой карты привязан к ориентации (landscape — широкие
     // колонки-полосы) — при повороте экрана карта перестраивается сама,
@@ -696,6 +808,11 @@ export class HackView {
     this.cpToasts = []
     this.scanCards = []
     this.toasts.replaceChildren()
+    this.logBody.querySelectorAll<HTMLElement>('.hv-log-row').forEach((n) => n.remove())
+    this.logLast = null
+    this.logWide = false
+    this.log.classList.remove('wide')
+    this.logHide()
     // Дедупликаторы тостов-«находок» живут в синглтоне страницы и переживали
     // смерть/реконнект: повторный vulnscan той же цели приходил как «не новое»
     // и тост «УЯЗВИМОСТЬ НАЙДЕНА» глох — выглядело «vulnscan не находит»
@@ -764,6 +881,11 @@ export class HackView {
     this.cpToasts = []
     this.scanCards = []
     this.toasts.replaceChildren()
+    this.logBody.querySelectorAll<HTMLElement>('.hv-log-row').forEach((n) => n.remove())
+    this.logLast = null
+    this.logWide = false
+    this.log.classList.remove('wide')
+    this.logHide()
     this.sparkRefs = []
     this.progLists = []
     this.netmapBoxes = []
@@ -796,14 +918,14 @@ export class HackView {
     // увидеть (иначе «нажал 2 и ничего не произошло»).
     for (const d of msg.devices) {
       if (d.vulned && !this.vulned.has(d.id)) {
-        this.toast(t('hv.vulnFound', { id: d.id.toUpperCase() }))
+        this.toast(t('hv.vulnFound', { id: d.id.toUpperCase() }), 'ok', d.id)
       }
     }
     this.vulned = new Map([...next].filter(([, d]) => d.vulned === true).map(([id]) => [id, true] as const))
     // Обратная связь watcher'а (§13.1): установка видна на карте и тостом.
     for (const d of msg.devices) {
       if (d.watched === true && !this.watched.has(d.id)) {
-        this.toast(t('hv.watcherActive', { id: d.id.toUpperCase() }))
+        this.toast(t('hv.watcherActive', { id: d.id.toUpperCase() }), 'ok', d.id)
       }
     }
     this.watched = new Map([...next].filter(([, d]) => d.watched === true).map(([id]) => [id, true] as const))
@@ -812,7 +934,7 @@ export class HackView {
     for (const d of msg.devices) {
       const by = d.firewalled === true ? d.firewalledBy ?? 0 : 0
       if (by !== 0 && this.firewalled.get(d.id) !== by) {
-        this.toast(`FIREWALL: ${d.id.toUpperCase()} (${this.fwLabel(by)})`)
+        this.toast(`FIREWALL: ${d.id.toUpperCase()} (${this.fwLabel(by)})`, 'warn', d.id)
       }
     }
     this.firewalled = new Map(
@@ -824,7 +946,7 @@ export class HackView {
     // скавшим; износ (oreol исчез) — атакующий видит, что путь открыт.
     for (const d of msg.devices) {
       if (d.antivirused === true && !this.antivirused.has(d.id)) {
-        this.toast(`ANTIVIRUS: ${d.id.toUpperCase()}`)
+        this.toast(`ANTIVIRUS: ${d.id.toUpperCase()}`, 'warn', d.id)
       }
     }
     this.antivirused = new Map([...next].filter(([, d]) => d.antivirused === true).map(([id]) => [id, true] as const))
@@ -833,7 +955,7 @@ export class HackView {
       if (d.owner !== null && d.owner === this.myId && !this.tabs.some((t) => t.dev === d.id)) {
         this.tabs.push({ key: `dev:${d.id}`, dev: d.id })
         if (this._active) {
-          this.toast(t('hv.captured', { id: d.id.toUpperCase(), kind: KIND_LABEL[d.kind], n: this.tabs.length - 1 }))
+          this.toast(t('hv.captured', { id: d.id.toUpperCase(), kind: KIND_LABEL[d.kind], n: this.tabs.length - 1 }), 'ok')
         }
       }
     }
@@ -910,7 +1032,8 @@ export class HackView {
     // ред. 2026-12-22: denied с dev) — тот же вид: хост в скобках, без
     // «НУЖЕН TROJAN» (там trojan и не нужен — установка отбита).
     if (msg.reason === 'locked' || msg.reason === 'antivirus') {
-      this.toast(msg.dev !== undefined ? `${base} (${msg.dev.toUpperCase()})` : base)
+      // имя хоста в тексте — само станет кнопкой (logText)
+      this.toast(msg.dev !== undefined ? `${base} (${msg.dev.toUpperCase()})` : base, 'deny')
       return
     }
     // firewall_scan несёт хост с фильтром (§13.5) — показываем, ГДЕ упёрся
@@ -919,6 +1042,8 @@ export class HackView {
       msg.dev !== undefined
         ? t('hv.denied.firewallAction', { base, dev: msg.dev.toUpperCase() })
         : base,
+      // хост с фильтром назван в тексте — кнопка из него
+      'deny',
     )
   }
 
@@ -937,14 +1062,20 @@ export class HackView {
     const base = DENIED_TEXT[reason] ?? t('hv.denied.generic', { reason })
     const status = txt('div', 'cpstatus', base)
     wrap.append(row, bar, status)
-    this.toasts.append(wrap)
+    this.pushCards(wrap)
     this.fadeCard(wrap, 2600)
   }
 
   /** Сработал watcher (M3 §13.2): чужой джек-ин в устройство с моим триггером. */
   onAlert(text: string): void {
     if (!this._active) return
-    this.toast(text)
+    this.toast(text, 'warn')
+  }
+
+  /** Событие режима для лога деки (§18.10: действия FIREBIRD — «мои
+   *  watcher + ИИ», owner 2026-12-26); приходит только при открытой деке. */
+  logCoop(text: string, dev?: string): void {
+    this.toast(text, 'warn', dev)
   }
 
   /** Лента камеры (M3 §13.7): «кадр» 2 Гц по моей камере. Храним даже вне
@@ -1337,6 +1468,8 @@ export class HackView {
       needDev && target !== null
         ? t('hv.startedTarget', { prog: progLabel, dev: target.toUpperCase() })
         : t('hv.started', { prog: progLabel }),
+      'ok',
+      target ?? undefined,
     )
   }
 
@@ -1363,7 +1496,7 @@ export class HackView {
     bar.append(fill)
     const status = txt('div', 'cpstatus', '0%')
     wrap.append(row, bar, status)
-    this.toasts.append(wrap)
+    this.pushCards(wrap)
     this.scanCards.push({ prog, dev, wrap, fill, status, missed: 0, seen: false })
     this.capToasts() // §15.30
   }
@@ -1493,6 +1626,8 @@ export class HackView {
           host === 'deck'
             ? t('hv.data.notOnDeck', { name: name.toUpperCase() })
             : t('hv.data.notOnHost', { name: name.toUpperCase(), host: host.toUpperCase() }),
+          'warn',
+          host === 'deck' ? undefined : host,
         )
         return null
       }
@@ -1620,6 +1755,8 @@ export class HackView {
         src === 'deck'
           ? t('hv.data.rmDeck', { key: key.toUpperCase() })
           : t('hv.data.rmHost', { key: key.toUpperCase(), host: src.toUpperCase() }),
+        'ok',
+        src === 'deck' ? undefined : src,
       )
       return
     }
@@ -1654,7 +1791,7 @@ export class HackView {
     bar.append(fill)
     const status = txt('div', 'cpstatus', mb > 0 ? t('hv.mb', { mb }) : t('hv.transfer'))
     wrap.append(row, bar, status)
-    this.toasts.append(wrap)
+    this.pushCards(wrap)
     this.cpToasts.push({ key: `${prog}:${src}>${dst}/${key}`, prog, dev: src, dst, data: key, mb, wrap, fill, status, missed: 0, seen: false })
     this.capToasts() // §15.30
   }
@@ -1753,7 +1890,7 @@ export class HackView {
     const scr = txt('span', 'decscr', '')
     meta.append(pct, scr)
     wrap.append(row, bar, meta)
-    this.toasts.append(wrap)
+    this.pushCards(wrap)
     const rec: (typeof this.jobCards)[number] = {
       key, dev, data, wrap, fill, pct, scr, seen: false, missed: 0, timer: 0,
     }
@@ -1841,14 +1978,135 @@ export class HackView {
     for (let i = 0; i < vis.length - 3; i++) (vis[i] as HTMLElement).style.display = 'none'
   }
 
-  private toast(text: string): void {
-    const t = el('div', 'hv-toast')
-    t.textContent = text
-    this.toasts.append(t)
-    window.setTimeout(() => {
-      t.classList.add('fade')
-      window.setTimeout(() => t.remove(), 500)
-    }, TOAST_MS)
+  /** Текстовое сообщение деки — строка лога (§13.9). dev — устройство, к
+   *  которому относится сообщение: получает кнопку-имя, даже если в тексте
+   *  оно не названо. */
+  private toast(text: string, kind: LogKind = 'info', dev?: string): void {
+    this.logMsg(kind, text, dev)
+  }
+
+  private logMsg(kind: LogKind, text: string, dev?: string): void {
+    if (!this._active) return
+    // подряд одна и та же строка — счётчик, а не десяток дублей (перебор
+    // кода, спам watcher'а)
+    if (this.logLast !== null && this.logLast.text === text && this.logLast.row.dataset.kind === kind) {
+      const n = Number(this.logLast.n.dataset.n ?? '1') + 1
+      this.logLast.n.dataset.n = String(n)
+      this.logLast.n.textContent = `×${n}`
+    } else {
+      const row = el('div', `hv-log-row ${kind}`)
+      row.dataset.kind = kind
+      row.append(this.logText(text, dev))
+      const n = txt('span', 'hv-log-n', '')
+      n.dataset.n = '1'
+      row.append(n)
+      this.logBody.append(row)
+      this.logLast = { row, text, n }
+      // история ограничена: старейшие уходят, скролл — по последним 300
+      const rows = this.logBody.querySelectorAll<HTMLElement>('.hv-log-row')
+      if (rows.length > LOG_CAP) for (let i = 0; i < rows.length - LOG_CAP; i++) rows[i].remove()
+      // узел назван в тексте — кнопка уже есть; иначе добавляем в конец строки
+      if (dev !== undefined && !this.logHasDev(row, dev)) row.append(txt('span', 'hv-log-sep', '·'), this.logDev(dev))
+    }
+    this.logBody.scrollTop = this.logBody.scrollHeight
+    this.loglineUpdate(kind, text)
+    this.logShow()
+  }
+
+  /** Текст строки с кнопками-именами узлов: каждое известное по скану
+   *  устройство в тексте — кнопка (выбор целью + закладка). */
+  private logText(text: string, extraDev?: string): DocumentFragment {
+    const frag = document.createDocumentFragment()
+    const ids = [...this.devices.keys()]
+    if (extraDev !== undefined && !ids.includes(extraDev)) ids.push(extraDev)
+    if (ids.length === 0) {
+      frag.append(text)
+      return frag
+    }
+    const re = new RegExp(
+      `(?<![A-Za-z0-9_-])(?:${[...ids].sort((x, y) => y.length - x.length).map(reEscape).join('|')})(?![A-Za-z0-9_-])`,
+      'gi', // gi: matchAll требует глобальный флаг
+    )
+    let last = 0
+    for (const m of text.matchAll(re)) {
+      const at = m.index ?? 0
+      if (at > last) frag.append(text.slice(last, at))
+      const id = this.devices.has(m[0]) ? m[0] : m[0].toLowerCase()
+      if (this.devices.has(id) || id === extraDev) frag.append(this.logDev(id))
+      else frag.append(m[0])
+      last = at + m[0].length
+    }
+    if (last < text.length) frag.append(text.slice(last))
+    return frag
+  }
+
+  private logHasDev(row: HTMLElement, dev: string): boolean {
+    return [...row.querySelectorAll<HTMLElement>('.hv-log-dev')].some((b) => b.dataset.dev === dev)
+  }
+
+  /** Имя узла в логе — кнопка (owner 2026-12-26): выбор целью и переход на
+   *  закладку устройства (нет закладки — открывается). */
+  private logDev(dev: string): HTMLButtonElement {
+    const b = el('button', 'hv-log-dev')
+    b.textContent = dev.toUpperCase()
+    b.dataset.dev = dev
+    b.title = t('hv.log.pick')
+    b.addEventListener('click', () => {
+      if (!this.devices.has(dev)) return
+      this.target = dev
+      const shown = this.panes.findIndex((p) => this.tabs.find((tb) => tb.key === p.tabKey)?.dev === dev)
+      if (shown >= 0) this.activePane = shown
+      else this.ensureTab(dev)
+      if (IS_TOUCH) this.logHide() // оверлей лога закрыть, деку — показать
+      this.schedule(() => this.render())
+    })
+    return b
+  }
+
+  /** Десктоп: лог свёрнут до первого события и раскрыт, пока игрок его не
+   *  закроет (owner 2026-12-26: «сворачен до события»). */
+  private logShow(): void {
+    if (IS_TOUCH || this.logOpen) return
+    this.logOpen = true
+    this.log.classList.remove('hidden')
+  }
+
+  private logHide(): void {
+    if (IS_TOUCH) {
+      this.log.classList.remove('open')
+      return
+    }
+    this.logOpen = false
+    this.log.classList.add('hidden')
+  }
+
+  /** Тап: строка статуса над пейнами — последняя строка лога; отказ
+   *  остаётся до следующего сообщения. Тап по строке — лог на весь экран. */
+  private loglineUpdate(kind: LogKind, text: string): void {
+    if (this.logline === null) return
+    this.logline.className = `hv-logline ${kind}`
+    this.logline.replaceChildren(txt('span', 'hv-logline-kind', LOG_KIND_LABEL[kind]), document.createTextNode(text))
+  }
+
+  private buildLogBox(): HTMLElement {
+    if (!IS_TOUCH) return this.log
+    const line = el('div', 'hv-logline')
+    line.append(txt('span', 'hv-logline-kind', ''), txt('span', 'hv-logline-text', t('hv.log.empty')))
+    line.addEventListener('click', () => {
+      this.log.classList.add('open')
+      this.logBody.scrollTop = this.logBody.scrollHeight
+    })
+    this.logline = line
+    // оверлей лога — тот же узел, живёт поверх деки
+    this.root.append(this.log)
+    return line
+  }
+
+  /** Карточка операции добавлена: на десктопе карточки живут в логе —
+   *  закрытый лог их прятал бы. */
+  private pushCards(...nodes: (HTMLElement | SVGElement)[]): void {
+    this.toasts.append(...nodes)
+    if (this._active) this.logShow()
   }
 
   // ── слэш-палитра (ГДД §13.3) ────────────────────────────────────────────
@@ -3005,6 +3263,8 @@ export class HackView {
             dev: dev.toUpperCase(),
             how: IS_TOUCH ? t('hv.targetHowTouch') : t('hv.targetHowKeys'),
           }),
+          'ok',
+          dev,
         )
         this.schedule(() => this.render())
         return
@@ -3168,7 +3428,12 @@ export class HackView {
 
     const grid = el('div', `hv-grid ${gridClass(this.panes.length, this.splitDir)}`)
     this.panes.forEach((pane, i) => grid.append(this.buildPane(pane, i)))
-    main.append(grid)
+    // §13.9: пейны + лог (десктоп — колонка справа, тап — строка над пейнами)
+    const cols = el('div', 'hv-cols')
+    if (IS_TOUCH) cols.append(this.buildLogBox())
+    cols.append(grid)
+    if (!IS_TOUCH) cols.append(this.log)
+    main.append(cols)
 
     const foot = el('div', 'hv-foot')
     // Хоткей-строка — клавиатурная; на touch она бессмысленна, подсказываем
@@ -3223,25 +3488,17 @@ export class HackView {
    *  цели), палитра сразу на уровне программ, суффикс цели не нужен. */
   private buildRunDock(dev: string | null = null): HTMLElement {
     const run = el('div', 'hv-run' + (dev !== null ? ' pane-run' : ''))
-    for (const [label, prog] of DOCK_PROGS) {
-      const b = el('button', 'hv-btn')
-      b.textContent = dev !== null ? label : label + this.targetSuffix()
-      b.addEventListener('click', () => (dev !== null ? this.runProgAt(prog, dev) : this.runProg(prog)))
-      run.append(b)
+    for (const [key, name, prog] of DOCK_PROGS) {
+      run.append(this.dockBtn(key, name + (dev !== null ? '' : this.targetSuffix()), prog, () => (dev !== null ? this.runProgAt(prog, dev) : this.runProg(prog))))
     }
+    run.append(this.dockBtn(IS_TOUCH ? '' : '7', IS_TOUCH ? t('hv.data') : 'DATA', 'data', () => this.dataEntry()))
     if (gameMode() === 'coop') {
       // Кооп §18.7: цель подбирает сервер — суффикс цели не нужен; на табе
       // emp/emptrap уходит dev (радиус устройства), остальное — общий
-      const b = el('button', 'hv-btn')
-      b.textContent = DOCK_PROGS_COOP[0]
-      b.addEventListener('click', () => (dev !== null ? this.runProgAt('rootkit', dev) : this.runProg('rootkit')))
-      run.append(b)
+      const [key, name] = DOCK_PROGS_COOP
+      run.append(this.dockBtn(key, name, 'rootkit', () => (dev !== null ? this.runProgAt('rootkit', dev) : this.runProg('rootkit'))))
     }
     // §16.2: одна кнопка данных — палитра с листингом активного таба
-    const dataBtn = el('button', 'hv-btn')
-    dataBtn.textContent = IS_TOUCH ? t('hv.data') : '7 DATA'
-    dataBtn.addEventListener('click', () => this.dataEntry())
-    run.append(dataBtn)
     // [ / ] — тап-эквивалент клавиши '/' (ГДД §15.2): на мобильнике хоткея нет.
     const slash = el('button', 'hv-btn hv-btn-slash')
     slash.textContent = IS_TOUCH ? t('hv.palette') : t('hv.slashBtn')
@@ -3274,9 +3531,6 @@ export class HackView {
     this.deckMemLine = memLine
 
     const run = this.buildRunDock()
-    // §13.3 (ред. 2026-12-22): легенда состояний цели вокруг цифр 1–8 —
-    // свотч идентичен ореолу неткарты, текст states после применения
-    const legend = this.buildLegend()
 
     const right = el('div', 'deck-right')
     const netmapBox = el('div', 'hv-netmap')
@@ -3302,7 +3556,7 @@ export class HackView {
       const status = el('div', 'deck-status')
       status.append(memBox, progsBox)
       const wrap = el('div', 'deck-wrap')
-      wrap.append(sparks, right, status, run, legend)
+      wrap.append(sparks, right, status, run)
       body.append(wrap)
       return
     }
@@ -3312,62 +3566,40 @@ export class HackView {
     wrap.append(sparks, cols)
     body.append(wrap)
     const left = el('div', 'deck-left')
-    left.append(progsBox, memBox, run, legend)
+    left.append(progsBox, memBox, run)
     cols.append(left, right)
   }
 
-  /** Легенда состояний цели (§13.3, ред. 2026-12-22): строка на хоткей 1–8 —
-   *  номер, имя программы, свотч (кольцо, идентичное ореолу неткарты: тот же
-   *  класс SVG, цвет и пунктир) и состояние, которое получает ЦЕЛЬ. Свотчи —
-   *  те же классы, что рисует netmap, — игрок сверяет «как выглядит» по
-   *  карте сети, не гадай («легенда соответствующая состоянию после
-   *  применения», owner 2026-12-22). */
-  private buildLegend(): HTMLElement {
-    const box = el('div', 'hv-legend')
-    box.append(txt('div', 'hv-legend-title', t('hv.legendTitle')))
-    const rows: [string, string, LegendKey, () => SVGElement][] = [
-      ['1', 'PORTSCAN', 'hv.leg.portscan', () => this.legendSwatch('', '#37ff9b')],
-      ['2', 'VULNSCAN', 'hv.leg.vulnscan', () => this.legendSwatch('svg-vulned')],
-      ['3', 'TROJAN', 'hv.leg.trojan', () => this.legendSwatch('svg-owned', '#ffffff')],
-      ['4', 'WATCHER', 'hv.leg.watcher', () => this.legendSwatch('svg-watched')],
-      ['5', 'FIREWALL', 'hv.leg.firewall', () => this.legendSwatch('svg-firewalled', '#ff4d5e')],
-      ['6', 'ANTIVIRUS', 'hv.leg.antivirus', () => this.legendSwatch('svg-antivirused')],
-      ['7', 'DATA', 'hv.leg.data', () => this.legendSwatch('', 'rgba(170, 255, 210, 0.35)')],
-      ['8', 'ROOTKIT', 'hv.leg.rootkit', () => this.legendSwatch('', '#37ff9b', true)],
-    ]
-    for (const [num, prog, key, swatch] of rows) {
-      // Имя программы на кнопке дока над легендой (тот же номер) — в строке
-      // только номер, свотч и состояние цели: строка обязана влезать в
-      // колонку деки одной строкой (§13.3).
-      const row = el('div', 'hv-legend-row')
-      row.title = prog
-      row.append(txt('span', 'hv-legend-num', num))
-      row.append(swatch())
-      row.append(txt('span', 'hv-legend-state', t(key)))
-      box.append(row)
-    }
-    return box
-  }
-
-  /** Свотч легенды: кольцо 14×14, класс/цвет — как ореол netmap; ring=true —
-   *  сплошное кольцо (владение/союзный дроид), иначе точка-узел. */
-  private legendSwatch(cls: string, color?: string, ring = false): SVGElement {
+  /** Кнопка дока (§13.3, ред. 2026-12-26): вокруг цифры-хоткея нарисован
+   *  ореол — тот же кружок, каким неткарта помечает ЦЕЛЬ после применения
+   *  программы. Отдельной легенды с фразами нет: длинные строки в колонку
+   *  деки не влезали (owner 2026-12-26). На тапе цифры нет — ореол один. */
+  private dockBtn(key: string, name: string, prog: string, onClick: () => void): HTMLButtonElement {
+    const b = el('button', 'hv-btn')
+    const k = el('span', 'hv-key')
+    const halo = DOCK_HALO[prog] ?? 'svg-scan'
     const s = svgEl('svg')
-    s.setAttribute('width', '14')
-    s.setAttribute('height', '14')
-    s.setAttribute('class', 'hv-legend-sw')
+    const R = (DOCK_R[prog] ?? NM_R.vulned) * 0.8
+    // коробочка ОДИНАКОВАЯ на все кнопки — по самому большому кольцу
+    // (firewall): иначе цифры стоят лесенкой (owner 2026-12-26)
+    const half = DOCK_KEY_HALF
+    s.setAttribute('width', String(half * 2))
+    s.setAttribute('height', String(half * 2))
+    s.setAttribute('class', 'hv-key-halo')
     const c = svgEl('circle')
-    c.setAttribute('cx', '7')
-    c.setAttribute('cy', '7')
-    c.setAttribute('r', ring ? '5' : '4')
-    if (cls !== '') c.classList.add(cls)
-    else c.setAttribute('fill', color ?? '#37ff9b')
-    if (color !== undefined && cls !== '') {
-      c.setAttribute('stroke', color)
-      if (ring) c.setAttribute('stroke-width', '2')
-    }
+    c.setAttribute('cx', String(half))
+    c.setAttribute('cy', String(half))
+    c.setAttribute('r', String(R))
+    c.classList.add(typeof halo === 'string' ? halo : halo[0])
+    if (typeof halo !== 'string') c.setAttribute('stroke', halo[1])
     s.append(c)
-    return s
+    // px обязателен: значение без единиц браузер отбрасывает, коробочка
+    // оставалась 22px и кружок большего радиуса уезжал от цифры
+    k.style.width = k.style.height = `${half * 2}px`
+    k.append(s, txt('span', 'hv-key-num', key))
+    b.append(k, txt('span', 'hv-btn-name', name))
+    b.addEventListener('click', onClick)
+    return b
   }
 
   private targetSuffix(): string {
@@ -4278,7 +4510,16 @@ export class HackView {
     this.netmapZoomParts.clear()
     for (const box of this.netmapBoxes) {
       box.replaceChildren()
-      box.append(this.buildNetmapSvg())
+      const svg = this.buildNetmapSvg()
+      box.append(svg)
+      // §18.15: обводки и пунктиры — как радиусы, экранно-константные.
+      // Замер — только ПОДКЛЮЧЁННОЙ карты: с отсоединённого svg браузер
+      // отдаёт пустые computed-стили
+      const parts = this.netmapZoomParts.get(svg)
+      if (parts !== undefined) {
+        parts.strokes = nmStrokes(svg, true)
+        this.applyZoomScale(svg)
+      }
     }
   }
 
@@ -4316,14 +4557,21 @@ export class HackView {
         l.setAttribute('d', orthoPathD(pa, pb))
         l.setAttribute('fill', 'none')
         l.setAttribute('class', 'svg-link svg-link-hi')
-        l.style.strokeWidth = String(Math.round(this.netmapBwWidth(netmapMbps(a, b)) * 1.7 * 100) / 100)
+        l.style.strokeWidth = String(Math.round((this.netmapBwWidth(netmapMbps(a, b)) + NETMAP_HI_ADD) * 100) / 100)
         gEl.append(l)
       }
     }
+    // §18.15: у активного канала та же экранная толщина на любом зуме. Слой
+    // перерисовывается каждые полсекунды — его обводки живут отдельно от
+    // strokes карты и заменяются целиком при каждой перерисовке
+    const parts = this.netmapZoomParts.get(gEl.ownerSVGElement as SVGElement)
+    if (parts === undefined) return
+    parts.hiStrokes = nmStrokes(gEl)
+    for (const st of parts.hiStrokes) nmApplyStroke(st, this.netmapZoom)
   }
 
   private netmapBwWidth(mbps: number): number {
-    return (1 + mbps / 10) * HackView.NETMAP_S
+    return netmapBwWidth(mbps) * HackView.NETMAP_S
   }
 
   /** SVG-карта сети: узлы = discovered устройства, цвет = владелец, клик = цель.
@@ -4352,6 +4600,8 @@ export class HackView {
       texts: { el: SVGElement; fs: number }[]
       plates: { el: SVGElement; w: number; h: number }[]
       titles: { x: number; y: number; w: number; h: number }[]
+      strokes: NmStroke[]
+      hiStrokes: NmStroke[]
     }
   >()
   /** §15.26: structural render отложен на время активного пана/пинча. */
@@ -4403,6 +4653,11 @@ export class HackView {
     if (parts === undefined) return
     const z = this.netmapZoom
     for (const c of parts.circles) c.el.setAttribute('r', String(c.r / z))
+    // толщина обводки и шаг пунктира — в единицах карты; без деления на зум
+    // ореолы состояний и кабели толстели при приближении, «легенда на узлах
+    // масштабировалась неравномерно» (owner 2026-12-26, §18.15)
+    for (const st of parts.strokes) nmApplyStroke(st, z)
+    for (const st of parts.hiStrokes) nmApplyStroke(st, z)
     for (const l of parts.labels) {
       const fs = l.fs / z
       const rect = nmLabelRect(l.cx, l.cy, l.w / z, l.h / z, l.slot, HackView.NETMAP_S / z)
@@ -4430,7 +4685,7 @@ export class HackView {
     // полосах их подписи наезжали друг на друга пачкой (баг owner 2026-12-20
     // «неткарта перегружена»); теперь они делят общий порядок коллизий.
     const shown: NmRect[] = []
-    const nodeR = 14 * HackView.NETMAP_S / z
+    const nodeR = NM_R.outer * HackView.NETMAP_S / z
     for (const l of [...parts.labels].sort((a, b) => a.prio - b.prio)) {
       const rect = nmLabelRect(l.cx, l.cy, l.w / z, l.h / z, l.slot, HackView.NETMAP_S / z)
       const blocked =
@@ -4620,7 +4875,7 @@ export class HackView {
       this.netmapCenter = { x: W / 2, y: H / 2 }
     }
     this.attachNetmapZoom(svg)
-    const parts = { circles: [] as { el: SVGElement; r: number }[], labels: [] as { el: SVGElement; rect: SVGElement; cx: number; cy: number; fs: number; w: number; h: number; slot: number; prio: number; always: boolean; id: string }[], nodes: [] as { id: string; cx: number; cy: number }[], texts: [] as { el: SVGElement; fs: number }[], plates: [] as { el: SVGElement; w: number; h: number }[], titles: [] as { x: number; y: number; w: number; h: number }[] }
+    const parts = { circles: [] as { el: SVGElement; r: number }[], labels: [] as { el: SVGElement; rect: SVGElement; cx: number; cy: number; fs: number; w: number; h: number; slot: number; prio: number; always: boolean; id: string }[], nodes: [] as { id: string; cx: number; cy: number }[], texts: [] as { el: SVGElement; fs: number }[], plates: [] as { el: SVGElement; w: number; h: number }[], titles: [] as { x: number; y: number; w: number; h: number }[], strokes: [] as NmStroke[], hiStrokes: [] as NmStroke[] }
     this.netmapZoomParts.set(svg, parts)
     // кружок постоянного экранного размера: r базовый, при зуме r/z
     const circ = (cx: number, cy: number, r: number, cls: string): SVGCircleElement => {
@@ -4992,7 +5247,7 @@ export class HackView {
     // «сквозь перекрытие», а не как соседство на плане (§13.3.1).
     // M5-ревизия 1.5 (плейтест): ТОЛЩИНА линии = bw канала (§16.3) —
     // магистраль 40 заметно жирнее ветки 10 и радио-пунктира 5.
-    const bwWidth = (mbps: number): number => (1 + mbps / 10) * S
+    const bwWidth = (mbps: number): number => netmapBwWidth(mbps) * S
     const seen = new Set<string>()
     const drawLink = (a: ScanDevice, b: ScanDevice): void => {
       const key = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`
@@ -5034,7 +5289,7 @@ export class HackView {
         const q = p.get(n.id)
         const cx = q?.x ?? 0
         const cy = q?.y ?? 0
-        return { x0: cx - 14 * sc, x1: cx + 14 * sc, y0: cy - 14 * sc, y1: cy + 14 * sc }
+        return { x0: cx - NM_R.outer * sc, x1: cx + NM_R.outer * sc, y0: cy - NM_R.outer * sc, y1: cy + NM_R.outer * sc }
       })
     const boundsOf = (lv: number): NmRect => {
       const f = fits.get(lv)
@@ -5097,48 +5352,35 @@ export class HackView {
       // концентрических кружков с owned/trap/FW делал плотную полосу
       // нечитаемой (баг owner 2026-12-20 «неткарта перегружена»). Какие
       // именно статусы — в tooltip узла.
-      const st =
-        d.watched === true
-          ? { cls: 'svg-watched', tip: 'WATCHER' }
-          : d.antivirused === true
-            ? { cls: 'svg-antivirused', tip: 'ANTIVIRUS' }
-            : d.vulned === true
-              ? { cls: 'svg-vulned', tip: 'EXPLOIT' }
-              : null
-      if (st !== null) svg.append(circ(cx, cy, 10 * S, st.cls))
+      // Ред. 2026-12-26 (owner: «firewall и watcher одним радиусом?
+      // watcher + antivirus?»): каждое состояние — СВОЙ радиус, кольца
+      // вложены и рисуются все присутствующие — раньше на узле показывался
+      // только один ореол и все три были r=10 (различие лишь цветом).
+      if (d.vulned === true) svg.append(circ(cx, cy, NM_R.vulned * S, 'svg-vulned'))
+      if (d.watched === true) svg.append(circ(cx, cy, NM_R.watched * S, 'svg-watched'))
+      if (d.antivirused === true) svg.append(circ(cx, cy, NM_R.antivirused * S, 'svg-antivirused'))
       // §18.8: фаза ловушки: warn — янтарное пунктирное кольцо, удар — красное.
       const tph = this.trapPhases.get(d.id)
       if (tph === 'warn' || tph === 'strike' || tph === 'hold') {
         const tr = circ(cx, cy, 12 * S, tph === 'warn' ? 'svg-trap-warn' : 'svg-trap-strike')
         svg.append(tr)
       }
-      // Firewall на устройстве (§13.5): пунктирный ореол + бейдж «FW» —
+      // Firewall на устройстве (§13.5): пунктирный ореол (бейдж «FW» над
+      // узлом убран 2026-12-26 — owner: «бессмысленна, убери») —
       // цвет по firewalledBy (свой/союзный голубой, чужой маджента), чей —
       // в tooltip. Рёбра за чужим фильтром не рисуются: устройства за ним
       // выпадают из скана (сегмент визуально отсечён).
       if (d.firewalled === true) {
         const by = d.firewalledBy ?? 0
-        const fw = circ(cx, cy, 15 * S, 'svg-firewalled')
+        const fw = circ(cx, cy, NM_R.firewalled * S, 'svg-firewalled')
         fw.setAttribute('stroke', this.fwColor(by))
         svg.append(fw)
-        const badge = svgEl('text')
-        badge.setAttribute('x', String(cx))
-        badge.setAttribute('y', String(cy - 19 * S))
-        badge.setAttribute('text-anchor', 'middle')
-        badge.setAttribute('fill', this.fwColor(by))
-        badge.setAttribute('font-size', String(Math.round(7 * S)))
-        badge.classList.add('svg-fwbadge')
-        // Короткий бейдж: цвет уже кодирует свой/чужой, полный текст — в
-        // tooltip узла (плейтест M3: длинные бейджи наезжали на подписи).
-        badge.textContent = 'FW'
-        svg.append(badge)
-        parts.texts.push({ el: badge, fs: 7 * S })
       }
       // (Antivirus — в общем ореоле статусов выше, §13.6: чей — не важно.)
       // Захваченное устройство: жирное кольцо цвета команды владельца —
       // «это уже моё/ихнее» видно с первого взгляда (плейтест M2).
       if (d.owner !== null) {
-        const own = circ(cx, cy, 13 * S, 'svg-owned')
+        const own = circ(cx, cy, NM_R.owned * S, 'svg-owned')
         own.setAttribute('stroke', this.ownerColor(d.owner))
         own.setAttribute('stroke-width', String((d.owner === this.myId ? 3 : 2) * S))
         own.setAttribute('fill', 'none')
@@ -5158,7 +5400,9 @@ export class HackView {
       svg.append(c)
       const title = svgEl('title')
       let tip = `${d.id.toUpperCase()} ${KIND_LABEL[d.kind]}`
-      if (st !== null) tip += ` · ${st.tip}`
+      if (d.watched === true) tip += ' · WATCHER'
+      if (d.antivirused === true) tip += ' · ANTIVIRUS'
+      if (d.vulned === true) tip += ' · EXPLOIT'
       if (d.firewalled === true) tip += ` · FIREWALL: ${this.fwLabel(d.firewalledBy ?? 0)}`
       title.textContent = tip
       c.append(title)
