@@ -1480,17 +1480,14 @@
         flex: none;
         min-height: 0;
       }
-      /* Легенда состояний (§13.3, ред. 2026-12-22) и док кнопок должны
-         быть ВСЕГДА в поле зрения — «легенда вокруг цифр 1–8»: переполнение
-         колонки поглощает список процессов (scroll внутри), dock и легенда
-         фиксированы и не уходят за нижний край панели. */
+      /* Док кнопок всегда в поле зрения: переполнение колонки поглощает
+         список процессов (scroll внутри), док не уходит за нижний край. */
       .deck-left > .hv-progs {
         overflow-y: auto;
         flex: 0 1 auto;
         min-height: 0;
       }
-      .deck-left > .hv-run,
-      .deck-left > .hv-legend {
+      .deck-left > .hv-run {
         flex: none;
       }
       .deck-right {
@@ -2227,10 +2224,6 @@
         stroke-dasharray: 2 4;
         pointer-events: none;
       }
-      .svg-fwbadge {
-        font-family: inherit;
-        pointer-events: none;
-      }
       /* antivirus на устройстве — фиолетовый пунктир (M3 §13.6) */
       .svg-antivirused {
         fill: none;
@@ -2239,46 +2232,69 @@
         stroke-dasharray: 5 3;
         pointer-events: none;
       }
-      /* Легенда состояний цели (§13.3, ред. 2026-12-22): строки вокруг
-         хоткеев 1–8 в левой колонке деки; свотч = тот же ореол, что на
-         неткарте (классы SVG выше), поэтому сверять можно по карте сети. */
-      /* Две колонки: восемь строк states — четыре строки сетки, легенда
-         обязана влезать под док кнопок без скролла (§13.3). */
-      .hv-legend {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        column-gap: 8px;
-        row-gap: 2px;
-        margin-top: 8px;
-      }
-      .hv-legend-title {
-        grid-column: 1 / -1;
-        font-size: 9px;
-        letter-spacing: 1px;
-        color: rgba(170, 255, 210, 0.55);
-        margin-bottom: 2px;
-      }
-      .hv-legend-row {
+      /* Кнопка дока (§13.3, ред. 2026-12-26): цифра-хоткей внутри ореола —
+         тот же кружок, что неткарта рисует на ЦЕЛИ после применения.
+         Классы ореола — классы неткарты выше (svg-vulned, svg-watched,
+         svg-antivirused); остальные заданы здесь теми же цветами/пунктиром. */
+      .hv-btn {
         display: flex;
         align-items: center;
-        gap: 4px;
-        font-size: 9px;
-        font-family: ui-monospace, Menlo, Consolas, monospace;
-        color: rgba(170, 255, 210, 0.85);
+        gap: 5px;
+      }
+      .hv-btn-name {
+        letter-spacing: 1.5px;
+      }
+      .hv-key {
+        position: relative;
+        flex: none;
+        margin-left: 2px;
+        width: 22px; /* размер задаёт dockBtn по радиусу кольца */
+        height: 22px;
+        box-sizing: content-box;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .hv-key-halo {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      .hv-key-num {
+        position: relative;
+        font-size: 11px;
+        font-weight: 700;
+        color: #eafff3;
+      }
+      .hv-btn-name {
         min-width: 0;
       }
-      .hv-legend-num {
-        flex: none;
-        color: rgba(170, 255, 210, 0.55);
+      .svg-scan {
+        fill: none;
+        stroke: #8fa39b;
+        stroke-width: 2;
       }
-      .hv-legend-sw {
-        flex: none;
+      .svg-owned-ring {
+        fill: none;
+        stroke: #eafff3;
+        stroke-width: 3;
       }
-      .hv-legend-state {
-        color: rgba(170, 255, 210, 0.7);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+      .svg-fw-own {
+        fill: none;
+        stroke: #5fd7ff;
+        stroke-width: 2;
+        stroke-dasharray: 2 4;
+      }
+      .svg-data {
+        fill: none;
+        stroke: rgba(170, 255, 210, 0.55);
+        stroke-width: 2;
+        stroke-dasharray: 1 3;
+      }
+      .svg-rootkit {
+        fill: none;
+        stroke: #37ff9b;
+        stroke-width: 2.5;
       }
       .svg-deck {
         fill: #eafff3;
@@ -2664,6 +2680,202 @@
         align-items: flex-end;
         z-index: 4;
         pointer-events: none;
+      }
+      /* Лог деки (§13.9, ред. 2026-12-26): текстовые сообщения — строками с
+         историей, карточки операций — в шапке лога. Колонка свёрнута до
+         первого события (owner: «сворачен до события»). */
+      .hv-cols {
+        position: relative;
+        display: flex;
+        flex: 1;
+        min-height: 0;
+        gap: 10px;
+      }
+      .hv-log {
+        display: flex;
+        flex-direction: column;
+        flex: none;
+        width: 260px;
+        min-height: 0;
+        border: 1px solid rgba(55, 255, 155, 0.35);
+        border-radius: 6px;
+        background: rgba(2, 16, 9, 0.9);
+      }
+      /* «на всю доступную ширину»: накрывает поле пейнов слева от кнопок
+         деки (колонка 240px + поля пейна) */
+      .hv-log.wide {
+        position: absolute;
+        left: 264px;
+        right: 0;
+        top: 0;
+        bottom: 0;
+        width: auto;
+        z-index: 5;
+        background: #04140b;
+        box-shadow: 0 0 24px rgba(1, 8, 4, 0.9);
+      }
+      .hv-log-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 6px 4px 10px;
+        border-bottom: 1px solid rgba(55, 255, 155, 0.2);
+        flex: none;
+      }
+      .hv-log-title {
+        flex: 1;
+        font-size: 10px;
+        letter-spacing: 2px;
+        color: rgba(170, 255, 210, 0.6);
+      }
+      .hv-log-btn {
+        background: transparent;
+        border: 1px solid rgba(55, 255, 155, 0.3);
+        border-radius: 3px;
+        color: #baffdd;
+        font: inherit;
+        font-size: 13px;
+        line-height: 1;
+        padding: 2px 8px;
+        cursor: pointer;
+      }
+      .hv-log-btn:hover {
+        background: rgba(55, 255, 155, 0.15);
+      }
+      .hv-log-body {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 6px;
+      }
+      .hv-log .hv-toasts {
+        position: static;
+        align-items: stretch;
+        z-index: auto;
+        pointer-events: auto;
+        flex: none;
+      }
+      .hv-log-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 2px 5px;
+        font-size: 11px;
+        line-height: 1.35;
+        letter-spacing: 0.6px;
+        border-left: 2px solid rgba(170, 255, 210, 0.45);
+        padding: 3px 4px 3px 7px;
+        color: rgba(190, 255, 220, 0.85);
+        background: rgba(55, 255, 155, 0.03);
+      }
+      .hv-log-row.ok {
+        border-left-color: #37ff9b;
+        color: #baffdd;
+      }
+      .hv-log-row.warn {
+        border-left-color: #ffd237;
+        color: #ffe9a3;
+        background: rgba(255, 210, 55, 0.05);
+      }
+      /* отказ: красная, остаётся в истории, не тает */
+      .hv-log-row.deny {
+        border-left-color: #ff4d5e;
+        color: #ffc9cf;
+        background: rgba(255, 77, 94, 0.08);
+      }
+      .hv-log-n {
+        color: rgba(170, 255, 210, 0.6);
+        font-size: 10px;
+      }
+      .hv-log-n:empty {
+        display: none;
+      }
+      /* имя узла в логе — кнопка: выбрать целью и открыть закладку */
+      .hv-log-dev {
+        background: rgba(95, 215, 255, 0.1);
+        border: 1px solid rgba(95, 215, 255, 0.55);
+        border-radius: 3px;
+        color: #bdeeff;
+        font: inherit;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.6px;
+        padding: 0 5px;
+        margin: 0 1px;
+        cursor: pointer;
+      }
+      .hv-log-dev:hover {
+        background: rgba(95, 215, 255, 0.3);
+        color: #ffffff;
+      }
+      /* Тап: строка статуса над пейнами; тап — лог на весь экран */
+      .hv-logline {
+        display: none;
+      }
+      body.touch .hv-cols {
+        flex-direction: column;
+        gap: 6px;
+      }
+      body.touch .hv-log {
+        display: none;
+      }
+      body.touch .hv-log.open {
+        display: flex;
+        position: fixed;
+        inset: 0;
+        z-index: 60;
+        width: auto;
+        border: none;
+        border-radius: 0;
+        background: #020a05;
+      }
+      body.touch .hv-log-row {
+        font-size: 13px;
+      }
+      body.touch .hv-log-dev {
+        font-size: 13px;
+        padding: 1px 8px;
+      }
+      body.touch .hv-log-btn {
+        font-size: 18px;
+        padding: 4px 12px;
+      }
+      body.touch .hv-log.open .hv-toasts {
+        display: none; /* карточки на тапе живут в верхнем углу (§15.30) */
+      }
+      body.touch .hv-logline {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: none;
+        min-height: 22px;
+        max-height: 36px;
+        font-size: 11px;
+        line-height: 1.2;
+        border-left: 2px solid rgba(170, 255, 210, 0.45);
+        padding: 3px 6px;
+        background: rgba(2, 16, 9, 0.85);
+        overflow: hidden;
+      }
+      body.touch .hv-logline.ok { border-left-color: #37ff9b; }
+      body.touch .hv-logline.warn { border-left-color: #ffd237; color: #ffe9a3; }
+      body.touch .hv-logline.deny { border-left-color: #ff4d5e; color: #ffc9cf; background: rgba(255, 77, 94, 0.14); }
+      body.touch .hv-logline-kind {
+        flex: none;
+        font-weight: 700;
+      }
+      body.touch .hv-logline-text {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        white-space: normal;
       }
       .hv-toast {
         background: rgba(46, 3, 22, 0.92);

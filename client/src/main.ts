@@ -739,6 +739,8 @@ const sock = new GameSocket({
         break
       case 'coop': // §18.10: событие режима
         coopUI.handleEvent(msg)
+        // §13.9: действия ИИ — в лог деки, пока дека открыта
+        if (msg.ev === 'ai' && hackview.active && msg.text !== undefined) hackview.logCoop(msg.text, msg.dev)
         break
       case 'dlg': // §18.9: узел диалога с копией ИИ
         coopUI.onDialog(msg)
