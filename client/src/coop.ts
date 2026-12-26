@@ -5,6 +5,7 @@
 
 import type { ClientMessage, CoopSnap, ServerMessage } from './net'
 import { t } from './i18n'
+import { IS_TOUCH } from './mobile'
 
 export type DlgMsg = Extract<ServerMessage, { t: 'dlg' }>
 export type PuzzleMsg = Extract<ServerMessage, { t: 'puzzle' }>
@@ -186,6 +187,11 @@ export class CoopUI {
   constructor(private deps: { send: (m: ClientMessage) => void }) {
     this.boardEl = document.getElementById('coopBoard')
     must('coopPuzzleClose').addEventListener('click', () => this.closeDialog())
+    must('coopBar').addEventListener('click', () => this.toggleStrip())
+    window.addEventListener('resize', () => {
+      must('coopBar').classList.toggle('compact', this.compact())
+      this.renderObjective()
+    })
     // Esc закрывает беседу и доску (capture — раньше прочих Esc-гейтов игры);
     // цифры 1…9 / Numpad и Enter выбирают вариант ответа (запрос владельца
     // 2026-12-19 «выбор вариантов — hotkeys 1, 2, 3»)
@@ -402,7 +408,8 @@ export class CoopUI {
   handleEvent(ev: CoopEvMsg): void {
     switch (ev.ev) {
       case 'floor':
-        this.toast(t('coop.floorEvent', { label: ev.label ?? ev.n ?? '', name: ev.name ?? '' }), 6000)
+        // тост «ЭТАЖ N · ИМЯ» убран 2026-12-26 (owner: дублирует заголовок
+        // полосы HUD, а на телефоне стоял плашкой по центру экрана)
         if (ev.story !== undefined) this.toast(ev.story, 14000) // реплика копии №7 по радио
         this.setObjective(ev.obj ?? '')
         break
@@ -410,7 +417,10 @@ export class CoopUI {
         this.toast(ev.label !== undefined ? t('coop.gateOpened', { label: ev.label }) : t('coop.doorOpened'), 5000)
         break
       case 'wave':
-        this.toast(t('coop.wave', { n: ev.n ?? '', left: ev.left ?? '' }), 4500)
+        // тост «ВОЛНА n · ДРОИДОВ: m» убран 2026-12-26 (owner: дублирует
+        // полосу HUD, а на телефоне лежал плашкой внизу по центру): полоса
+        // и так показывает волну и дроидов — она мигнёт
+        this.flashStrip()
         break
       case 'emp':
         this.toast(t('coop.empPulse', { hit: ev.hit ?? '' }), 4500)
@@ -466,15 +476,36 @@ export class CoopUI {
     const set = (id: string, text: string): void => {
       must(id).textContent = text
     }
-    set('coopFloor', t('coop.hudFloor', { label: c.label, name: floorName.toUpperCase() }))
-    set('coopLeft', c.left > 0 ? t('coop.hudDroids', { n: c.left }) : '')
-    set('coopWave', c.wave > 0 ? t('coop.hudWave', { n: c.wave }) : '')
-    set('coopScore', t('coop.hudScore', { kills: c.kills, losses: c.losses }))
+    // тач: одна строка без длинных слов — «0 · ВХОД · В:2 · Д:2 · 2/0 · цель»
+    // (owner 2026-12-26: «… — хрень, 20% экрана не видно»)
+    const touch = this.compact()
+    set('coopFloor', touch ? `${c.label} · ${floorName}` : t('coop.hudFloor', { label: c.label, name: floorName.toUpperCase() }))
+    set('coopLeft', c.left > 0 ? t(touch ? 'coop.hudDroidsShort' : 'coop.hudDroids', { n: c.left }) : '')
+    set('coopWave', c.wave > 0 ? t(touch ? 'coop.hudWaveShort' : 'coop.hudWave', { n: c.wave }) : '')
+    set('coopScore', t(touch ? 'coop.hudScoreShort' : 'coop.hudScore', { kills: c.kills, losses: c.losses }))
     set('coopCodes', knownCodes(c.codes))
   }
 
   /** Цель этажа — строка под именем (из события floor). */
   setObjective(text: string): void {
+    this.objFull = text
+    this.renderObjective()
+  }
+
+  private objFull = ''
+  private objShort = true
+
+  /** На таче в строке — суть цели: всё до первого «:», « — » или «,»
+   *  («Спуск на −1», «Заберите веса…») — куда именно ведёт, показывает
+   *  3D-указатель цели с дистанцией. Полный текст — по тапу. Обрезки
+   *  многоточием нет нигде: не влезает — переносится. */
+  private renderObjective(): void {
+    const touch = this.compact()
+    let text = this.objFull
+    if (touch && this.objShort) {
+      const cuts = [':', ' — ', ','].map((sep) => this.objFull.indexOf(sep)).filter((i) => i > 0)
+      if (cuts.length > 0) text = this.objFull.slice(0, Math.min(...cuts))
+    }
     must('coopObj').textContent = text
   }
 
@@ -496,9 +527,39 @@ export class CoopUI {
     if (lab !== null) lab.textContent = ind.text
   }
 
+  /** Полоса коопа (ред. 2026-12-26, owner: панель на телефоне закрывала
+   *  40% экрана): этаж/волна/дроиды/счёт одной строкой, цель этажа — одна
+   *  строка с обрезкой, коды — своей строкой. Тап по полосе разворачивает
+   *  полный текст цели, повторный тап сворачивает. */
+  private stripOpen = false
+
+  /** Компактный вид полосы (одна строка, короткие подписи, цель до «:»):
+   *  тач ИЛИ узкое окно — десктопный Chrome в мобильной эмуляции не
+   *  определяется как тач, но место занимает то же (owner 2026-12-26). */
+  private compact(): boolean {
+    return IS_TOUCH || window.matchMedia('(max-width: 900px)').matches
+  }
+
+  /** Короткая вспышка полосы: состояние в ней изменилось (волна). */
+  private flashStrip(): void {
+    const bar = must('coopBar')
+    bar.classList.remove('flash')
+    void bar.offsetWidth // перезапуск анимации
+    bar.classList.add('flash')
+  }
+
+  private toggleStrip(): void {
+    this.stripOpen = !this.stripOpen
+    this.objShort = !this.stripOpen
+    must('coopBar').classList.toggle('open', this.stripOpen)
+    this.renderObjective()
+  }
+
   /** Панель коопа видна только в комнате «СПУСКА» после join. */
   setVisible(on: boolean): void {
-    must('coopBar').classList.toggle('hidden', !on)
+    const bar = must('coopBar')
+    bar.classList.toggle('hidden', !on)
+    bar.classList.toggle('compact', this.compact())
   }
 
   /** Смерть/джек-ин/конец матча/обрыв: закрыть всё модальное. */

@@ -2205,14 +2205,14 @@
       .svg-vulned {
         fill: none;
         stroke: #ffd237;
-        stroke-width: 2;
+        stroke-width: 1.6;
         pointer-events: none;
       }
       /* мой watcher на устройстве — янтарный пунктир (M3 §13.1) */
       .svg-watched {
         fill: none;
         stroke: #ff9f43;
-        stroke-width: 2;
+        stroke-width: 1.6;
         stroke-dasharray: 3 3;
         pointer-events: none;
       }
@@ -2220,7 +2220,7 @@
          stroke по firewalledBy: свой/союзный #5fd7ff, чужой #ff4d5e */
       .svg-firewalled {
         fill: none;
-        stroke-width: 2;
+        stroke-width: 1.6;
         stroke-dasharray: 2 4;
         pointer-events: none;
       }
@@ -2228,7 +2228,7 @@
       .svg-antivirused {
         fill: none;
         stroke: #c792ea;
-        stroke-width: 2;
+        stroke-width: 1.6;
         stroke-dasharray: 5 3;
         pointer-events: none;
       }
@@ -4407,17 +4407,41 @@
          пятнашки-портрет, тосты ── */
       #modeSeg.locked { pointer-events: none; opacity: 0.45; }
       #coopBlurb { margin: 4px 0 10px; font-size: 12px; line-height: 1.5; }
+      /* Полоса HUD коопа (ред. 2026-12-26, owner: «на телефоне пол экрана»):
+         этаж · волна · дроиды · счёт одной строкой, цель — одна строка с
+         обрезкой (тап по полосе — полный текст), коды — своей строкой. */
       #coopBar {
         position: absolute; top: 76px; left: 50%; transform: translateX(-50%);
-        display: flex; flex-direction: column; align-items: center; gap: 2px;
-        padding: 6px 14px; background: var(--panel); border: 1px solid var(--line);
+        display: flex; flex-direction: column; align-items: center; gap: 1px;
+        padding: 4px 12px; background: var(--panel); border: 1px solid var(--line);
         color: var(--ink); font-size: 12px; letter-spacing: 1px; text-align: center;
-        pointer-events: none; z-index: 5; max-width: 72vw;
+        pointer-events: auto; cursor: pointer; z-index: 5; max-width: min(560px, 72vw);
       }
-      #coopFloor { color: var(--cy); font-size: 14px; letter-spacing: 2px; }
+      .coop-line { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 14px; max-width: 100%; }
+      .coop-line > span:empty { display: none; }
+      #coopFloor { color: var(--cy); font-size: 13px; letter-spacing: 2px; white-space: nowrap; }
       #coopObj { color: rgba(234, 255, 243, 0.82); }
-      #coopWave, #coopLeft { color: #ffd237; }
-      #coopScore { color: rgba(234, 255, 243, 0.6); font-size: 11px; }
+      /* Многоточия нет нигде (owner 2026-12-26): не влезает — переносится */
+      .coop-line-obj { flex-wrap: wrap; }
+      .coop-line-obj > span { min-width: 0; }
+      /* Тач: ВСЁ одной строкой (строки дека — display: contents), без
+         обрезки: не влезает — перенос. Ширина — свободная полоса между
+         плашкой игрока и миникартой. */
+      #coopBar.compact { max-width: 58vw; flex-direction: row; flex-wrap: wrap; justify-content: center; column-gap: 12px; row-gap: 0; }
+      #coopBar.compact .coop-line { display: contents; }
+      #coopBar.compact #coopObj { color: rgba(234, 255, 243, 0.72); }
+      #coopBar.compact > span, #coopBar.compact .coop-line > span { white-space: normal; overflow: visible; }
+      #coopBar.compact #coopCodes { white-space: nowrap; }
+      /* вспышка полосы при смене волны (вместо тоста-дубля) */
+      #coopBar.flash { animation: coopStripFlash 0.9s ease-out; }
+      @keyframes coopStripFlash {
+        0% { box-shadow: 0 0 0 2px #ffd237, 0 0 18px rgba(255, 210, 55, 0.7); border-color: #ffd237; }
+        100% { box-shadow: none; border-color: var(--line); }
+      }
+      #coopWave, #coopLeft { color: #ffd237; white-space: nowrap; }
+      #coopScore { color: rgba(234, 255, 243, 0.6); font-size: 11px; white-space: nowrap; }
+      #coopBar.compact { top: 94px; padding: 3px 10px; font-size: 11px; max-width: min(58vw, 720px); }
+      body.touch #coopBar.compact { top: 94px; }
       /* §18.6: коды шлюзов, известные команде (из носителей/реле/рубильников) —
          постоянно: плашку о находке в бою легко прозевать (вопрос владельца
          2026-12-19: «убил носителя — как забрать?») */
@@ -4535,13 +4559,15 @@
       </div>
     </div>
     <!-- Кооп «СПУСК» (ГДД §18.10): этаж, цель, волна, счёт — только в кооп-комнате -->
-    <div id="coopBar" class="hidden">
-      <span id="coopFloor">B1</span>
-      <span id="coopObj"></span>
-      <span id="coopWave"></span>
-      <span id="coopLeft"></span>
-      <span id="coopScore"></span>
-      <span id="coopCodes"></span>
+    <div id="coopBar" class="hidden" title="Клик/тап — полный текст цели">
+      <div class="coop-line">
+        <span id="coopFloor">B1</span>
+        <span id="coopWave"></span>
+        <span id="coopLeft"></span>
+        <span id="coopScore"></span>
+      </div>
+      <div class="coop-line coop-line-obj"><span id="coopObj"></span></div>
+      <div class="coop-line"><span id="coopCodes"></span></div>
     </div>
     <!-- Указатель цели этажа (§18.10): куда идти — шлюз/спуск/копия №7 -->
     <div id="coopGoal" class="hidden">
