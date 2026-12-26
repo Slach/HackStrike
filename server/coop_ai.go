@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"strings"
 	"time"
 )
 
@@ -24,6 +25,9 @@ const (
 	aiScanEvery  = 20 * time.Second
 	aiRootSwitch = "sw-8" // коммутатор ядра: точка джек-ина ИИ
 	aiQueueCap   = 24
+	// aiKeypadEvery — троттл тревоги на перебор кода: одна на дверь, иначе
+	// перебор вчетвером гнал волны подряд (§18.10)
+	aiKeypadEvery = 20 * time.Second
 )
 
 // aiEvent — замеченное ИИ событие на устройстве.
@@ -42,6 +46,33 @@ type aiState struct {
 	pending  []aiEvent
 	nextAct  time.Time
 	nextScan time.Time
+	// keypadAt — последняя тревога на перебор по двери (троттл aiKeypadEvery)
+	keypadAt map[string]time.Time
+}
+
+// aiKeypad — ввод на клавиатуре двери-собственности ИИ (§18.10, ред.
+// 2026-12-26): ИИ — хозяин кодовых дверей и видит их клавиатуры без watcher'а.
+// ok=false — перебор: тревога с троттлом; ok=true — замок вскрыт: тревога и
+// событие в очередь (aiTick закроет створку). Дверь, отобранная trojan'ом,
+// ИИ больше не его — не видит.
+func (w *world) aiKeypad(dev *device, who uint64, ok bool) {
+	a := w.cp.ai
+	if a == nil || who == aiID || dev.owner != aiID {
+		return
+	}
+	ev := "code"
+	if ok {
+		ev = "cracked"
+	} else {
+		if t, has := a.keypadAt[dev.id]; has && w.now().Sub(t) < aiKeypadEvery {
+			return
+		}
+		if a.keypadAt == nil {
+			a.keypadAt = make(map[string]time.Time)
+		}
+		a.keypadAt[dev.id] = w.now()
+	}
+	w.aiNotice(dev.id, who, ev)
 }
 
 // aiRank — приоритет устройства для ИИ: ядро > шлюзы > ловушки/рубильники >
@@ -170,6 +201,21 @@ func (w *world) aiTick(now time.Time) {
 	a.pending = append(a.pending[:bestI], a.pending[bestI+1:]...)
 	a.nextAct = now.Add(aiActEvery)
 	d := w.cyber.devices[best.dev]
+	// §18.10: замок вскрыт верным кодом — закрыть створку, как игрок-владелец
+	// (тот же handleCtrl: владение, достижимость, чужой firewall). Тупика
+	// нет: код команде известен. Без питания (needs) не закрываем — иначе
+	// клавиатура не отвечала бы; запертая, закрытая и открытая реле — мимо.
+	if best.ev == "cracked" {
+		if d.kind == "door" && d.owner == aiID && d.open && !d.locked && !d.disabled &&
+			(d.needs == "" || w.deviceOn(d.needs)) {
+			w.handleCtrl(a.pl, message{"t": "ctrl", "dev": d.id, "action": "toggle"})
+			if !d.open {
+				log.Printf("coop: AI closed the cracked gate %s", d.id)
+				w.coopEv("ai", map[string]any{"text": "FIREBIRD: ЗАКРЫВАЕТ " + strings.ToUpper(d.id), "dev": d.id, "prog": "ctrl"})
+			}
+		}
+		return
+	}
 	// защита: на СВОЁМ устройстве под атакой — antivirus; иначе — отбивка
 	if d.owner == aiID && (best.ev == "trojan" || best.ev == "vulnscan") && d.antivirused != aiID {
 		if w.aiRun("antivirus", d.id) {

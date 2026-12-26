@@ -1165,8 +1165,10 @@ func (w *world) fireWatchers(dev *device, who *player, ev, prog string) {
 		}
 		w.sendWatcherAlert(owner, dev, who, ev, prog, false)
 		w.relayWatcherAllies(owner, dev, who, ev, prog)
-		if w.coop && owner.bot != nil && owner.bot.aiDefender {
-			w.aiNotice(dev.id, whoID, ev) // ИИ-защитник видит то же, что и его watcher
+		// ИИ видит то же, что и его watcher; перебор кода — напрямую из
+		// handleEnter (aiKeypad, с троттлом), чтобы не дублировать тревогу.
+		if w.coop && owner.bot != nil && owner.bot.aiDefender && ev != "code" {
+			w.aiNotice(dev.id, whoID, ev)
 		}
 	}
 }
@@ -2686,6 +2688,11 @@ func (w *world) handleEnter(pl *player, msg message) {
 			w.cp.known[dev.codeGroup] = true // верный ввод = команда знает код (HUD)
 		}
 		log.Printf("room: player %d entered valid code on %s (open=%v)", pl.id, devID, dev.open)
+		// §18.10 (ред. 2026-12-26): мясное вскрытие замка — событие для ИИ
+		// (тревога + закрытие створки); только когда код ОТКРЫЛ дверь
+		if w.coop && dev.open {
+			w.aiKeypad(dev, pl.id, true)
+		}
 		return
 	}
 	if flood {
@@ -2713,6 +2720,9 @@ func (w *world) handleEnter(pl *player, msg message) {
 	w.sendTo(pl.id, reply)
 	log.Printf("room: player %d wrong code on %s (N/4=%d)", pl.id, devID, match)
 	w.fireWatchers(dev, pl, "code", "")
+	if w.coop {
+		w.aiKeypad(dev, pl.id, false) // §18.10: перебор на двери ИИ — тревога (с троттлом)
+	}
 }
 
 // doorCodeOK — верный ли код для двери: в коопе у каждой двери шлюза свой
