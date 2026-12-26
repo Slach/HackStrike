@@ -191,6 +191,7 @@ export class CoopUI {
     window.addEventListener('resize', () => {
       must('coopBar').classList.toggle('compact', this.compact())
       this.renderObjective()
+      this.placeStrip()
     })
     // Esc закрывает беседу и доску (capture — раньше прочих Esc-гейтов игры);
     // цифры 1…9 / Numpad и Enter выбирают вариант ответа (запрос владельца
@@ -560,6 +561,17 @@ export class CoopUI {
     const bar = must('coopBar')
     bar.classList.toggle('hidden', !on)
     bar.classList.toggle('compact', this.compact())
+    this.placeStrip()
+  }
+
+  /** Полоса — вплотную под табло счёта (без воздушной подушки, owner
+   *  2026-12-26: «пустое место под табличкой»): top считается по фактическому
+   *  нижнему краю #topbar, а не константой. */
+  private placeStrip(): void {
+    const bar = must('coopBar')
+    const top = document.getElementById('topbar')
+    if (bar.classList.contains('hidden') || top === null) return
+    bar.style.top = `${Math.round(top.getBoundingClientRect().bottom + 2)}px`
   }
 
   /** Смерть/джек-ин/конец матча/обрыв: закрыть всё модальное. */
