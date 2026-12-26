@@ -571,7 +571,7 @@ export class CoopUI {
     const bar = must('coopBar')
     const top = document.getElementById('topbar')
     if (bar.classList.contains('hidden') || top === null) return
-    bar.style.top = `${Math.round(top.getBoundingClientRect().bottom + 2)}px`
+    bar.style.top = `${Math.round(top.getBoundingClientRect().bottom + 3)}px` // зазор 3px (owner 2026-12-26)
   }
 
   /** Смерть/джек-ин/конец матча/обрыв: закрыть всё модальное. */

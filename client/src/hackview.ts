@@ -197,9 +197,12 @@ const NETMAP_HI_ADD = 0.8
 
 /** Радиусы ореолов узла неткарты (единицы карты, узел r=7): каждое
  *  состояние — свой радиус, различимы без цвета (owner 2026-12-26). */
+/** Масштаб всех радиусов узла неткарты: 0.7 с 2026-12-26 (owner: «круги
+ *  слишком большие — базовый радиус на −30%, остальные пропорционально»). */
+const NM_K = 0.7
 const NM_R = { vulned: 10.5, watched: 13, antivirused: 15.5, owned: 18, firewalled: 20.5, outer: 23.5 } as const
 /** Отступ подписи узла: за внешним кольцом firewall. */
-const NM_LABEL_R = 21
+const NM_LABEL_R = 21 * NM_K
 
 interface NmStroke {
   el: SVGElement
@@ -236,7 +239,7 @@ function nmApplyStroke(st: NmStroke, z: number): void {
  *  цель после применения программы (§13.3, ред. 2026-12-26): класс SVG
  *  неткарты (цвет и пунктир совпадают один в один) либо [класс, stroke]. */
 type Halo = string | readonly [string, string]
-const DOCK_RING_K = 0.65
+const DOCK_RING_K = 0.65 / NM_K // кольца дока своего размера не меняют
 
 /** Радиус кольца на кнопке = радиус ореола цели × DOCK_RING_K: соотношение размеров
  *  как на неткарте (watcher уже antivirus, тот уже firewall). */
@@ -320,6 +323,9 @@ function reEscape(v: string): string {
 
 /** Строк лога в DOM: полная история с скроллом, старейшие за этим порогом уходят. */
 const LOG_CAP = 300
+
+/** Длительность анимации отказа на неткарте (два импульса). */
+const DENY_PULSE_MS = 1100
 
 type LogKind = 'info' | 'ok' | 'warn' | 'deny'
 
@@ -994,6 +1000,7 @@ export class HackView {
 
   onDenied(msg: DeniedMsg): void {
     if (!this._active) return
+    this.netmapDeny(msg.dev ?? this.target)
     // cp_cancel (§16.2): у активного cp/mv-тоста своя судьба — полоса
     // краснеет и мигает («ой-ой отказ»), общий тост не нужен (дубль).
     if (msg.reason === 'cp_cancel') {
@@ -1985,6 +1992,41 @@ export class HackView {
   /** Текстовое сообщение деки — строка лога (§13.9). dev — устройство, к
    *  которому относится сообщение: получает кнопку-имя, даже если в тексте
    *  оно не названо. */
+  /** Отказ на карте сети (owner 2026-12-26: «человек должен визуально
+   *  видеть, что vulnscan не удался»): вокруг узла цели дважды расходится и
+   *  гаснет красное кольцо. Кольцо живёт в реестрах зума (экранно-постоянная
+   *  толщина), после анимации снимается. */
+  private netmapDeny(dev: string | null): void {
+    if (dev === null) return
+    for (const box of this.netmapBoxes) {
+      const svg = box.firstElementChild
+      if (!(svg instanceof SVGElement)) continue
+      const node = svg.querySelector<SVGCircleElement>(`circle.svg-node[data-dev="${dev}"]`)
+      const parts = this.netmapZoomParts.get(svg)
+      if (node === null || parts === undefined) continue
+      const cx = Number(node.getAttribute('cx'))
+      const cy = Number(node.getAttribute('cy'))
+      const ring = svgEl('circle')
+      ring.setAttribute('cx', String(cx))
+      ring.setAttribute('cy', String(cy))
+      ring.setAttribute('r', String(NM_R.outer * NM_K * HackView.NETMAP_S))
+      ring.setAttribute('class', 'svg-deny')
+      ring.style.transformOrigin = `${cx}px ${cy}px`
+      svg.append(ring)
+      // экранно-постоянные размеры при зуме — как у всех обводок карты
+      parts.circles.push({ el: ring, r: NM_R.outer * NM_K * HackView.NETMAP_S })
+      const st: NmStroke = { el: ring, w: 3, dash: [] }
+      parts.strokes.push(st)
+      nmApplyStroke(st, this.netmapZoom)
+      ring.setAttribute('r', String((NM_R.outer * NM_K * HackView.NETMAP_S) / this.netmapZoom))
+      window.setTimeout(() => {
+        ring.remove()
+        parts.circles = parts.circles.filter((c) => c.el !== ring)
+        parts.strokes = parts.strokes.filter((x) => x !== st)
+      }, DENY_PULSE_MS)
+    }
+  }
+
   private toast(text: string, kind: LogKind = 'info', dev?: string): void {
     this.logMsg(kind, text, dev)
   }
@@ -4689,7 +4731,7 @@ export class HackView {
     // полосах их подписи наезжали друг на друга пачкой (баг owner 2026-12-20
     // «неткарта перегружена»); теперь они делят общий порядок коллизий.
     const shown: NmRect[] = []
-    const nodeR = NM_R.outer * HackView.NETMAP_S / z
+    const nodeR = NM_R.outer * NM_K * HackView.NETMAP_S / z
     for (const l of [...parts.labels].sort((a, b) => a.prio - b.prio)) {
       const rect = nmLabelRect(l.cx, l.cy, l.w / z, l.h / z, l.slot, HackView.NETMAP_S / z)
       const blocked =
@@ -5293,7 +5335,7 @@ export class HackView {
         const q = p.get(n.id)
         const cx = q?.x ?? 0
         const cy = q?.y ?? 0
-        return { x0: cx - NM_R.outer * sc, x1: cx + NM_R.outer * sc, y0: cy - NM_R.outer * sc, y1: cy + NM_R.outer * sc }
+        return { x0: cx - NM_R.outer * NM_K * sc, x1: cx + NM_R.outer * NM_K * sc, y0: cy - NM_R.outer * NM_K * sc, y1: cy + NM_R.outer * NM_K * sc }
       })
     const boundsOf = (lv: number): NmRect => {
       const f = fits.get(lv)
@@ -5317,13 +5359,13 @@ export class HackView {
           : { x0: 0, x1: 0, y0: 0, y1: 0 }
       if (deckPos !== undefined && hostPosFinal !== undefined && hostDev !== undefined) {
         link(deckPos, hostPosFinal, 'svg-link svg-link-deck')
-        const halo = circ(deckPos.x, deckPos.y, 10 * S, '')
+        const halo = circ(deckPos.x, deckPos.y, 10 * NM_K * S, '')
         halo.setAttribute('fill', 'none')
         halo.setAttribute('stroke', 'rgba(55,255,155,0.45)')
         halo.setAttribute('stroke-width', '1')
         halo.setAttribute('stroke-dasharray', '2 3')
         svg.append(halo)
-        svg.append(circ(deckPos.x, deckPos.y, 6 * S, 'svg-deck'))
+        svg.append(circ(deckPos.x, deckPos.y, 6 * NM_K * S, 'svg-deck'))
         const deckFs = 9 * S
         const deckText = t('hv.netmap.deckNode', { id: hostDev.id.toUpperCase() })
         const dw = deckText.length * deckFs * 0.68 + 6
@@ -5349,7 +5391,7 @@ export class HackView {
       const cx = p.x
       const cy = p.y
       if (d.id === this.target) {
-        svg.append(circ(cx, cy, 4.5 * S, 'svg-sel')) // цель — пунктир ВНУТРИ диска узла: не конкурирует с кольцами состояний
+        svg.append(circ(cx, cy, 4.5 * NM_K * S, 'svg-sel')) // цель — пунктир ВНУТРИ диска узла: не конкурирует с кольцами состояний
       }
       // Статусы M3 (vulned/watched/antivirused) — ОДИН пунктирный ореол на
       // узел (приоритет watched > antivirused > vulned): стек из четырёх
@@ -5360,13 +5402,13 @@ export class HackView {
       // watcher + antivirus?»): каждое состояние — СВОЙ радиус, кольца
       // вложены и рисуются все присутствующие — раньше на узле показывался
       // только один ореол и все три были r=10 (различие лишь цветом).
-      if (d.vulned === true) svg.append(circ(cx, cy, NM_R.vulned * S, 'svg-vulned'))
-      if (d.watched === true) svg.append(circ(cx, cy, NM_R.watched * S, 'svg-watched'))
-      if (d.antivirused === true) svg.append(circ(cx, cy, NM_R.antivirused * S, 'svg-antivirused'))
+      if (d.vulned === true) svg.append(circ(cx, cy, NM_R.vulned * NM_K * S, 'svg-vulned'))
+      if (d.watched === true) svg.append(circ(cx, cy, NM_R.watched * NM_K * S, 'svg-watched'))
+      if (d.antivirused === true) svg.append(circ(cx, cy, NM_R.antivirused * NM_K * S, 'svg-antivirused'))
       // §18.8: фаза ловушки: warn — янтарное пунктирное кольцо, удар — красное.
       const tph = this.trapPhases.get(d.id)
       if (tph === 'warn' || tph === 'strike' || tph === 'hold') {
-        const tr = circ(cx, cy, NM_R.outer * S, tph === 'warn' ? 'svg-trap-warn' : 'svg-trap-strike')
+        const tr = circ(cx, cy, NM_R.outer * NM_K * S, tph === 'warn' ? 'svg-trap-warn' : 'svg-trap-strike')
         svg.append(tr)
       }
       // Firewall на устройстве (§13.5): пунктирный ореол (бейдж «FW» над
@@ -5376,7 +5418,7 @@ export class HackView {
       // выпадают из скана (сегмент визуально отсечён).
       if (d.firewalled === true) {
         const by = d.firewalledBy ?? 0
-        const fw = circ(cx, cy, NM_R.firewalled * S, 'svg-firewalled')
+        const fw = circ(cx, cy, NM_R.firewalled * NM_K * S, 'svg-firewalled')
         fw.setAttribute('stroke', this.fwColor(by))
         svg.append(fw)
       }
@@ -5384,13 +5426,13 @@ export class HackView {
       // Захваченное устройство: жирное кольцо цвета команды владельца —
       // «это уже моё/ихнее» видно с первого взгляда (плейтест M2).
       if (d.owner !== null) {
-        const own = circ(cx, cy, NM_R.owned * S, 'svg-owned')
+        const own = circ(cx, cy, NM_R.owned * NM_K * S, 'svg-owned')
         own.setAttribute('stroke', this.ownerColor(d.owner))
         own.setAttribute('stroke-width', String((d.owner === this.myId ? 3 : 2) * S))
         own.setAttribute('fill', 'none')
         svg.append(own)
       }
-      const c = circ(cx, cy, 7 * S, 'svg-node')
+      const c = circ(cx, cy, 7 * NM_K * S, 'svg-node')
       c.setAttribute('fill', this.ownerColor(d.owner))
       c.addEventListener('click', () => {
         // После реального drag (≥4 px) клик по узлу гасится — это был пан.
@@ -5401,6 +5443,7 @@ export class HackView {
         this.target = d.id
         this.schedule(() => this.render())
       })
+      c.dataset.dev = d.id // для анимации отказа (netmapDeny)
       svg.append(c)
       const title = svgEl('title')
       let tip = `${d.id.toUpperCase()} ${KIND_LABEL[d.kind]}`
@@ -5415,7 +5458,7 @@ export class HackView {
       // 2026-12-20 «после portscan всё развалилось»).
       const isHost = this.levelNames !== null && d.id === this.host
       if (isHost) {
-        svg.append(circ(cx, cy, 9 * S, 'svg-host'))
+        svg.append(circ(cx, cy, 9 * NM_K * S, 'svg-host'))
       }
       const fs = 8 * S
       const text =

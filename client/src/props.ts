@@ -23,6 +23,10 @@ import { TrapViews, type TrapProp } from './traps'
 import { t, type MsgKey } from './i18n'
 
 const TERMINAL_RANGE = 2 // м, GDD §12.1
+/** Подсказка вне радиуса (§12.1, ред. 2026-12-26): только устройство в узком
+ *  конусе взгляда и не дальше HINT_MAX_DIST. */
+const HINT_MIN_COS = 0.7
+const HINT_MAX_DIST = 15
 const DEFAULT_RADIO_RANGE = 8
 const DOOR_SWING_S = 0.3 // GDD §12.6: ~0.3 с на открытие
 const DOOR_DEFAULT_SIZE: readonly [number, number, number] = [1.6, 2.4, 0.16]
@@ -1949,38 +1953,36 @@ export class PropsView {
     if (nearest !== null) return nearest
 
     if (pts.length > 0) {
-      // (3) ни одной в радиусе — куда смотрим: maxcos, tie — d/range.
-      if (dir.x !== 0 || dir.z !== 0) {
+      // (3) ни одной в радиусе — подсказка ТОЛЬКО для устройства, на которое
+      // смотрим: узкий конус (cos ≥ 0.7, ~45°), не дальше HINT_MAX_DIST (15 м:
+      // «ЗАМОК … — 32 м (РАДИУС 2 м)» бесполезна) и не при крутом взгляде
+      // вниз/вверх. Раньше: конус 78° по горизонтали и
+      // без предела дистанции, а без совпадения — ближайшее устройство этажа
+      // на любом расстоянии — при взгляде в пол всплывало «ЗАМОК … — 23 М»
+      // (owner 2026-12-26: «тултипы показываются через этаж»). Вне конуса
+      // подсказки нет.
+      const dl3 = Math.hypot(dir.x, dir.y, dir.z)
+      const steep = dl3 > 0.001 && Math.abs(dir.y) / dl3 > 0.6
+      if (!steep && (dir.x !== 0 || dir.z !== 0)) {
         const dl = Math.hypot(dir.x, dir.z)
         const ux = dir.x / dl
         const uz = dir.z / dl
         let gaze: P | null = null
-        let bestCos = 0.2
+        let bestCos = HINT_MIN_COS
         let bestScore = Number.POSITIVE_INFINITY
         for (const p of pts) {
+          if (p.dist > HINT_MAX_DIST) continue
           const c = (p.dx * ux + p.dz * uz) / Math.max(p.dist, 0.001)
           if (c < bestCos) continue
           const score = p.dist / p.range
-          // главный критерий — угол; score только при равных (eps) углах
           if (c > bestCos + 1e-9 || (Math.abs(c - bestCos) <= 1e-9 && score < bestScore)) {
             bestCos = Math.max(bestCos, c)
             bestScore = score
             gaze = p
           }
         }
-        if (gaze !== null) return gaze
+        return gaze
       }
-
-      // (3) взгляд пуст/не передан — ближайшая по d/range (прежнее §12.1).
-      let legacy: P | null = null
-      let legacyScore = Number.POSITIVE_INFINITY
-      for (const p of pts) {
-        if (p.dist / p.range < legacyScore) {
-          legacyScore = p.dist / p.range
-          legacy = p
-        }
-      }
-      return legacy
     }
     return null
   }

@@ -28,7 +28,41 @@ const (
 	// aiKeypadEvery — троттл тревоги на перебор кода: одна на дверь, иначе
 	// перебор вчетвером гнал волны подряд (§18.10)
 	aiKeypadEvery = 20 * time.Second
+	// aiCloseReact — задержка закрытия створки после верного кода (owner
+	// 2026-12-26: «FIREBIRD моментально закрывает двери»): при aiReact 3 с
+	// команда не успевала пройти. v0 — по плейтесту.
+	aiCloseReact = 8 * time.Second
 )
+
+// doorShut — закрыть дверь и вытолкнуть дроидов, оказавшихся в её коробке.
+// Без выталкивания дроид захлопнутой створки застревает навсегда: клетки
+// навигации под закрытой дверью непроходимы, маршрут изнутри не строится —
+// «страж торчит из стены, и убить его нельзя» (луч упирается в створку
+// раньше, owner 2026-12-26). Игроки не выталкиваются: дверь не блокирует
+// того, кто уже внутри (doorBlocker) — выходит сам.
+func (w *world) doorShut(d *device) {
+	d.open = false
+	for _, pl := range w.players {
+		if pl.bot == nil || !pl.alive {
+			continue
+		}
+		if !boxesOverlap(playerBoxAt(pl.pos), d.box) {
+			continue
+		}
+		// тонкая ось двери: выталкиваем на ближнюю сторону
+		axis := 0
+		if d.box.max[2]-d.box.min[2] < d.box.max[0]-d.box.min[0] {
+			axis = 2
+		}
+		if pl.pos[axis]-d.box.min[axis] < d.box.max[axis]-pl.pos[axis] {
+			pl.pos[axis] = d.box.min[axis] - playerHalf - 0.05
+		} else {
+			pl.pos[axis] = d.box.max[axis] + playerHalf + 0.05
+		}
+		pl.bot.path, pl.bot.pathAt = nil, 0
+		log.Printf("coop: droid ejected from closing door %s", d.id)
+	}
+}
 
 // aiEvent — замеченное ИИ событие на устройстве.
 type aiEvent struct {
@@ -191,6 +225,10 @@ func (w *world) aiTick(now time.Time) {
 		if d == nil || now.Sub(e.at) < aiReact {
 			continue
 		}
+		// закрытие створки — со своей, более медленной реакцией
+		if e.ev == "cracked" && now.Sub(e.at) < aiCloseReact {
+			continue
+		}
 		if bestI < 0 || e.prio > best.prio || (e.prio == best.prio && e.at.Before(best.at)) {
 			best, bestI = e, i
 		}
@@ -210,6 +248,7 @@ func (w *world) aiTick(now time.Time) {
 			(d.needs == "" || w.deviceOn(d.needs)) {
 			w.handleCtrl(a.pl, message{"t": "ctrl", "dev": d.id, "action": "toggle"})
 			if !d.open {
+				w.doorShut(d)
 				log.Printf("coop: AI closed the cracked gate %s", d.id)
 				w.coopEv("ai", map[string]any{"text": "FIREBIRD: ЗАКРЫВАЕТ " + strings.ToUpper(d.id), "dev": d.id, "prog": "ctrl"})
 			}
@@ -308,8 +347,8 @@ func (w *world) aiOnTrojanDone(d *device) {
 	}
 	switch {
 	case d.kind == "door":
-		if !d.locked {
-			d.open = false
+		if !d.locked && d.open {
+			w.doorShut(d)
 		}
 	case trapKinds[d.kind]:
 		d.open = true

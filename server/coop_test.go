@@ -1006,7 +1006,21 @@ func TestAIKeypad(t *testing.T) {
 	if n := alarms(out); n != 1 {
 		t.Fatalf("cracked lock must alarm, got %d", n)
 	}
-	closed, seen := false, false
+	// Дроид стоит в проёме: при закрытии его обязаны вытолкнуть (иначе он
+	// застревает внутри створки — «страж торчит из стены», owner 2026-12-26).
+	var guard *player
+	for _, p := range w.players {
+		if p.bot != nil && p.alive {
+			guard = p
+			break
+		}
+	}
+	if guard == nil {
+		t.Fatalf("no droid in the test world")
+	}
+	started := *clock
+	guard.pos = vec3{(door.box.min[0] + door.box.max[0]) / 2, door.box.min[1], (door.box.min[2] + door.box.max[2]) / 2}
+	closed, seen, early := false, false, false
 	for i := 0; i < 30*15 && !closed; i++ {
 		for _, om := range advance(w, clock, 1) {
 			if om.msg["t"] == "coop" && om.msg["ev"] == "ai" {
@@ -1014,9 +1028,18 @@ func TestAIKeypad(t *testing.T) {
 			}
 		}
 		closed = !door.open
+		if closed && clock.Sub(started) < aiCloseReact-time.Second {
+			early = true
+		}
 	}
 	if !closed {
 		t.Fatalf("AI must close the cracked gate within 15 s (owner=%d open=%v)", door.owner, door.open)
+	}
+	if early {
+		t.Fatalf("AI closed the gate %.1f s after the code — faster than aiCloseReact %s", clock.Sub(started).Seconds()-15, aiCloseReact)
+	}
+	if boxesOverlap(playerBoxAt(guard.pos), door.box) {
+		t.Fatalf("droid must be ejected from the closed gate, pos %v box %v..%v", guard.pos, door.box.min, door.box.max)
 	}
 	if !seen {
 		t.Fatalf("AI closing the gate must be visible to the team (toast)")
