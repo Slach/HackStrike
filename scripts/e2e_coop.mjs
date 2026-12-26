@@ -332,9 +332,20 @@ const unstickDoor = async (p) => {
 }
 
 let gotoTraceAt = 0
+// Чекпойнт 0-го этажа — улица (§18.6: cur 0): после смерти ходок стоит перед
+// южной дверью entry-s, а кратчайший путь к любой цели внутри здания лежит
+// через неё. Код южной двери команде неизвестен (перебор — путь человека), и
+// ходок жался в створку до таймаута. Вход — через западную дверь entry-w,
+// открытую архивом (§18.3): сначала к ней снаружи, затем внутрь.
+const reenterViaWest = async () => {
+  if (doorBoxes.find((d) => d.id === 'entry-w')?.open !== true) return false
+  return (await gotoPoint([16.5, 0, 30], 1.0, 60000)) && (await gotoPoint([21, 0, 30], 1.0, 30000))
+}
+const onSouthStreet = (p, gx, gz) =>
+  Math.abs(p.y) < 0.5 && p.z > 66.2 && map.building[0] <= gx && gx <= map.building[2] && map.building[1] <= gz && gz <= map.building[3]
 const gotoPoint = async ([gx, gy, gz], tol = 1.2, ms = 90000) => {
-  const t0 = now()
-  const wall0 = Date.now() // страховка: игровой календарь бота идёт по снапшотам
+  let t0 = now()
+  let wall0 = Date.now() // страховка: игровой календарь бота идёт по снапшотам
   let lastDeath = state.deaths
   let lastPos = null, stuckFor = 0, lastPlan = 0, fightFor = 0
   let path = null, pi = 0, stallLog = 0, stuckTotal = 0, unstickAt = 0
@@ -351,6 +362,15 @@ const gotoPoint = async ([gx, gy, gz], tol = 1.2, ms = 90000) => {
       continue
     }
     if (Math.hypot(p.x - gx, p.z - gz) < tol && Math.abs(p.y - gy) < 1.2) { stop(); firing = false; return true }
+    if (onSouthStreet(p, gx, gz)) {
+      const back = await reenterViaWest()
+      if (!back) { stop(); firing = false; return false }
+      path = null; lastPos = null; anchor = null
+      // обход к западной двери — не время шага: бюджет отсчитываем заново,
+      // иначе «проход в здание» фиксировался как FAIL уже стоя внутри
+      t0 = now(); wall0 = Date.now(); fightFor = 0
+      continue
+    }
     if (now() - t0 > ms || Date.now() - wall0 > ms * 2 + 20000) { stop(); firing = false; return false }
     // дроид в прямой видимости: ближнего (<22 м) встречаем остановкой;
     // перестрелка дольше 15 с — идём дальше (цель недосягаема)
@@ -468,7 +488,11 @@ const rideLiftTo0 = async () => {
     if (!(await until(() => liftY() < -47.5, 20000))) continue // кабина у шахты
     if (!(await gotoPoint([40, -48, 37.45], 0.8, 60000))) continue // вошли
     await pressAction([38.75, -48, 37.45]) // кнопка на платформе
+    const at = me()
+    console.log(`finale: лифт — кнопка нажата, ходок [${[at.x, at.y, at.z].map((v) => +v.toFixed(2))}] кабина y=${liftY().toFixed(2)} carry=${at.safe === true}`)
     rode = await until(() => Math.abs(me().y) < 0.3 && Math.abs(liftY()) < 0.3, 20000)
+    const after = me()
+    console.log(`finale: лифт — итог rode=${rode} ходок [${[after.x, after.y, after.z].map((v) => +v.toFixed(2))}] кабина y=${liftY().toFixed(2)} alive=${after.alive}`)
   }
   return rode
 }
@@ -910,12 +934,20 @@ for (let attempt = 0; attempt < (FINALE === 'cyber' ? 8 : 4) && !extracted; atte
     // бот не выносит
     if (!(await rideLiftTo0())) continue
   }
-  // погиб по дороге: кассета внизу / веса стёрты — за ними снова
+  // погиб по дороге: кассета внизу / веса стёрты — за ними снова. Для
+  // кассеты смотрим ПОСЛЕДНЕЕ событие: «упала, но потом поднята» — не потеря
+  // (проверка «ронялась хоть раз» после любого «уронил — поднял» навсегда
+  // считала груз потерянным, и носитель не шёл в зону).
+  const heistSt = state.msgs.slice(b2).filter((m) => m.t === 'coop' && m.ev === 'heist' && (m.st === 'tape_taken' || m.st === 'tape_dropped')).map((m) => m.st)
   const lost = FINALE === 'tape'
-    ? state.msgs.slice(b2).some((m) => m.t === 'coop' && m.ev === 'heist' && m.st === 'tape_dropped')
+    ? heistSt.at(-1) === 'tape_dropped'
     : !deckHas()
   // поле safe в строке игрока — флаг «несёт кассету»: для кассеты он обязателен
-  if (lost || (FINALE === 'tape' && me().safe !== true)) continue
+  const safeNow = me()?.safe
+  if (lost || (FINALE === 'tape' && safeNow !== true)) {
+    console.log(`finale: груз потерян — lost=${lost} safe=${safeNow} heist=[${state.msgs.slice(b2).filter((m) => m.t === 'coop' && m.ev === 'heist').map((m) => m.st).join(',')}] pos=${[me()?.x, me()?.y, me()?.z].map((v) => v === undefined ? '?' : +v.toFixed(1))}]`)
+    continue
+  }
   console.log(`finale: с весами, в зону (${FINALE}) pos=${[me().x, me().y, me().z].map((v) => +v.toFixed(1))}`)
   // зона эвакуации — северо-западный угол улицы (§18.11): идём только по
   // улице, с явными точками — иначе маршрут срезает через здание к закрытым
