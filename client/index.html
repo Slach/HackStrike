@@ -3564,29 +3564,33 @@
         body.touch .deck-wrap > .deck-right { grid-area: 2 / 1 / 3 / 3; }
       }
       /* §15.45 (ревебр owner «вертикальная ориентация — кнопки не
-         помещаются; делать меньше и с переносом»): в портрете плитка —
-         двухэтажная (кольцо над коротким именем), кольцо 32→22, 4 в ряду:
-         арена 8 = 4+4, кооп 9 = 4+4+1 по центру */
+         помещаются; делать меньше и с переносом»): в портрете 4 плитки в
+         ряду, кольцо-легенда 14px — в левом верхнем углу плитки, имя по
+         центру (ревебр: «палитра текст кривой, не по плашкам с остальными;
+         легенду с кружками в левый верхний угол кнопок»). Арена 8 = 4+4,
+         кооп 9 = 4+4+1 по центру */
       @media (orientation: portrait) {
         body.touch .hv-run .hv-btn {
+          position: relative;
           flex: 0 0 calc((100% - 12px) / 4);
-          flex-direction: column;
           align-items: center;
           justify-content: center;
-          gap: 2px;
-          min-height: 58px;
-          padding: 4px 2px;
+          min-height: 48px;
+          padding: 6px 2px;
           font-size: 11px;
           letter-spacing: 0.5px;
           text-align: center;
           white-space: nowrap;
         }
         body.touch .hv-run .hv-key {
-          width: 22px !important; /* размер ставит dockBtn инлайном */
-          height: 22px !important;
+          position: absolute;
+          top: 3px;
+          left: 4px;
+          width: 14px !important; /* размер ставит dockBtn инлайном */
+          height: 14px !important;
         }
         body.touch .hv-run .hv-key svg {
-          transform: scale(0.7);
+          transform: scale(0.44);
           transform-origin: center;
           overflow: visible;
         }
