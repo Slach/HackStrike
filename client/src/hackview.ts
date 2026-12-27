@@ -2062,10 +2062,11 @@ export class HackView {
     const chip = el('button', `hv-op ${state}`)
     const title = card.querySelector('.cptitle')?.textContent ?? ''
     const pct = card.querySelector<HTMLElement>('.cpbar-fill')?.style.width || '0%'
-    const ring = el('span', 'hv-op-ring')
-    ring.style.setProperty('--p', /^\d+%$/.test(pct) ? pct : '0%')
+    // прогресс — градиентная полоса ФОНОМ чипа, закрашивает его постепенно
+    // (ревебр owner: кольцо-«зелёный кружочек» не нужно)
+    chip.style.setProperty('--p', /^\d+%$/.test(pct) ? pct : '0%')
     const label = card.classList.contains('dec') ? (card.querySelector('.decpct')?.textContent ?? '') : (card.querySelector('.cpstatus')?.textContent ?? '')
-    chip.append(ring, txt('span', 'hv-op-name', title), txt('span', 'hv-op-st', state === 'run' ? label : ''))
+    chip.append(txt('span', 'hv-op-name', title), txt('span', 'hv-op-st', state === 'run' ? label : ''))
     chip.addEventListener('click', () => {
       if (card.dataset.done === '1') card.remove()
       else this.openLog()
