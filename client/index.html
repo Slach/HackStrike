@@ -3589,9 +3589,14 @@
           width: 14px !important; /* размер ставит dockBtn инлайном */
           height: 14px !important;
         }
+        /* svg остаётся 32×32 (без viewBox сжимать нельзя — круг обрежется):
+           масштаб + центрирование на коробочку, иначе круг уезжал на 9px
+           вправо-вниз от угла (плейтест owner) */
         body.touch .hv-run .hv-key svg {
-          transform: scale(0.44);
-          transform-origin: center;
+          position: absolute;
+          left: 50%;
+          top: 50%;
+          transform: translate(-50%, -50%) scale(0.44);
           overflow: visible;
         }
       }
