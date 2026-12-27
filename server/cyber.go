@@ -993,8 +993,9 @@ func progWork(name string) float64 {
 // (§12.5). Точка входа — мгновенно; прочие устройства — «дорогой вход»:
 // канал ставится 6 с (jackChannelTick). Клиент ничего отдельного не шлёт.
 func (w *world) interactTick(pl *player) {
-	pressed := pl.keys.interact && !pl.prevInteract
+	pressed := (pl.keys.interact && !pl.prevInteract) || pl.interactPulse
 	pl.prevInteract = pl.keys.interact
+	pl.interactPulse = false // расходуется и тогда, когда тик ничего не берёт
 	if !pressed || !pl.alive || pl.jacked || pl.bot != nil {
 		return // мёртвые, джекнутые и дроиды ничего не берут
 	}

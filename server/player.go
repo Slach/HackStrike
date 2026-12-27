@@ -91,17 +91,18 @@ type player struct {
 	// Кибер-слой M2 (§12): состояние деки. Джекнутый стоит на месте и не
 	// стреляет; progs — процессы на деке (честные очереди); scanned —
 	// устройства, открытые своим portscan'ом (кибер-карта, туман войны).
-	jacked       bool
-	jackHost     *device
-	jacking      *device // устройство, у которого ставится канал джек-ина (§12.1 «дорогой вход»; nil = нет)
-	jackT        float64 // прогресс установки канала, с
-	progs        []*program
-	items        []dataItem // MEM деки: скопированные данные (§16.1; смерть стирает)
-	nextProgID   int
-	scanned      map[string]bool
-	prevInteract bool      // edge-детект space между тиками
-	enterAt      time.Time // §16.7: анти-флуд кода на клавиатуре d3 (1/2 с)
-	carry        bool      // §16.6: несёт PHYSAFE (×0.5 скорость, джек-ин нельзя)
+	jacked        bool
+	jackHost      *device
+	jacking       *device // устройство, у которого ставится канал джек-ина (§12.1 «дорогой вход»; nil = нет)
+	jackT         float64 // прогресс установки канала, с
+	progs         []*program
+	items         []dataItem // MEM деки: скопированные данные (§16.1; смерть стирает)
+	nextProgID    int
+	scanned       map[string]bool
+	prevInteract  bool      // edge-детект space между тиками
+	interactPulse bool      // interact-импульс короче тика (кнопка ДЕЙСТВИЕ на таче) — защёлка нажатия до ближайшего тика
+	enterAt       time.Time // §16.7: анти-флуд кода на клавиатуре d3 (1/2 с)
+	carry         bool      // §16.6: несёт PHYSAFE (×0.5 скорость, джек-ин нельзя)
 
 	// §14.2 (rev 2026-11-21): отравление газом — объёмный DoT продлевает его,
 	// после выхода яд продолжает жечь gasPoisonDPS ещё gasPoisonDur.

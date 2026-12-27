@@ -4210,3 +4210,49 @@ func TestCamRec(t *testing.T) {
 	}
 	_ = ground
 }
+
+// Кнопка ДЕЙСТВИЕ на таче шлёт interact=1 одним кадром ввода (17–50 мс).
+// Оба кадра — «1» и следом «0» — приходят между тиками: выборка в тике
+// видела только «0», нажатие терялось (баг-репорт owner 2026-12-27 «диалог
+// с копией не работает под мобилой»). Растущий фронт защёлкивается в
+// handleInput и расходуется в ближайшем тике — ровно один раз.
+func TestInteractPulseShorterThanTick(t *testing.T) {
+	w, _ := cyberTestWorld(t)
+	h := w.addPlayer(1, "h", "hacker", -1)
+	w.takeOut()
+	h.pos = w.cyber.devices["t1"].pos.add(vec3{0.5, 0, 0.5})
+
+	pulse := func(seq int) {
+		w.handleInput(h, message{"t": "input", "seq": seq, "yaw": 0, "pitch": 0,
+			"keys": map[string]any{"w": 0.0, "a": 0.0, "s": 0.0, "d": 0.0, "interact": 1.0}}) // провод: JSON-числа (float64), keyBool принимает только их
+		w.handleInput(h, message{"t": "input", "seq": seq + 1, "yaw": 0, "pitch": 0,
+			"keys": map[string]any{"w": 0.0, "a": 0.0, "s": 0.0, "d": 0.0, "interact": 0.0}})
+	}
+
+	// импульс целиком между тиками — тик обязан увидеть нажатие
+	pulse(1)
+	if h.keys.interact {
+		t.Fatalf("setup: pulse must be over before the tick")
+	}
+	w.simulateTick()
+	if !h.jacked || h.jackHost == nil || h.jackHost.id != "t1" {
+		t.Fatalf("interact pulse shorter than a tick must jack in: jacked=%v host=%v", h.jacked, h.jackHost)
+	}
+	// защёлка одноразовая: следующий тик без новых кадров — ничего
+	if h.interactPulse {
+		t.Fatalf("pulse latch must be consumed by the tick")
+	}
+	w.handleMessage(h, message{"t": "jackout"})
+	w.simulateTick()
+	if h.jacked {
+		t.Fatalf("consumed latch must not fire again")
+	}
+
+	// «1» удерживается через тик (обычный space) — по-прежнему работает
+	h.keys.interact = true
+	w.simulateTick()
+	h.keys.interact = false
+	if !h.jacked || h.jackHost == nil || h.jackHost.id != "t1" {
+		t.Fatalf("held interact must jack in: jacked=%v host=%v", h.jacked, h.jackHost)
+	}
+}

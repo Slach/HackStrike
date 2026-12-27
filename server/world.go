@@ -561,13 +561,23 @@ func (w *world) handleInput(pl *player, msg message) {
 		pl.inputSeq = uint64(seq)
 	}
 	if keys, ok := msg["keys"].(map[string]any); ok {
-		pl.keys = keysState{
+		next := keysState{
 			w:        keyBool(keys, "w"),
 			a:        keyBool(keys, "a"),
 			s:        keyBool(keys, "s"),
 			d:        keyBool(keys, "d"),
 			interact: keyBool(keys, "interact"),
 		}
+		// Растущий фронт interact ловим ЗДЕСЬ, а не выборкой в тике: кнопка
+		// ДЕЙСТВИЕ на таче шлёт interact=1 одним кадром ввода (17–50 мс); оба
+		// кадра — «1» и следом «0» — могли прийти между тиками, и тик не видел
+		// нажатия вовсе (замер: при 17 мс терялось 6 из 10 — у архива диалог с
+		// копией «не открывался», баг-репорт owner 2026-12-27 «диалог с копией
+		// не работает под мобилой»). Защёлку расходует interactTick.
+		if next.interact && !pl.keys.interact {
+			pl.interactPulse = true
+		}
+		pl.keys = next
 	}
 }
 
