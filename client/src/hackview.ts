@@ -553,6 +553,10 @@ export class HackView {
    *  цели (тап по узлу неткарты) и на табе устройства; сворачивается после
    *  запуска, при пане карты и тапом по ручке. */
   private dockOpen = false
+  /** Ручное решение владельца ручкой: true — открыт, false — свёрнут, null —
+   *  «док открыт, пока выбрана цель» (серия действий по одной цели без
+   *  повторных тапов по узлу — ревебр owner). Сбрасывается тапом по узлу. */
+  private dockManual: boolean | null = null
   /** Таб, для которого док открывался автоматически: смена активного таба
    *  на устройство открывает док один раз, пока владелец его не свернул. */
   private dockTabKey: string | null = null
@@ -755,7 +759,9 @@ export class HackView {
       wide.title = t(this.logWide ? 'hv.log.narrow' : 'hv.log.wide')
     })
     const close = el('button', 'hv-log-btn')
-    close.textContent = '×'
+    // §15.45: на тачe лог на весь экран — мелкого «×» не найти (ревебр owner
+    // «непонятно, как из log выйти»): крупная подписанная кнопка
+    close.textContent = IS_TOUCH ? `× ${t('hv.log.close')}` : '×'
     close.title = t('hv.log.close')
     close.addEventListener('click', () => this.logHide())
     logHead.append(wide, close)
@@ -2088,7 +2094,7 @@ export class HackView {
     const bar = el('div', 'hv-bar')
     const dock = el('button', 'hv-bar-dock')
     dock.addEventListener('click', () => {
-      this.dockOpen = !this.dockOpen
+      this.dockManual = !this.dockOpen
       this.schedule(() => this.render())
     })
     const ops = el('div', 'hv-bar-ops')
@@ -3525,8 +3531,9 @@ export class HackView {
       //  программ на этом устройстве); повторные перерисовки его не трогают
       const at = this.panes[this.activePane]
       const tab = this.tabs.find((x) => x.key === at.tabKey)
-      if (tab !== undefined && tab.dev !== null && tab.key !== this.dockTabKey) this.dockOpen = true
+      if (tab !== undefined && tab.dev !== null && tab.key !== this.dockTabKey) this.dockManual = true
       this.dockTabKey = tab?.key ?? null
+      this.dockOpen = this.dockManual ?? (this.target !== null)
       this.root.classList.toggle('dock-open', this.dockOpen)
     }
     // §13.7: живой кадр камеры привязан к canvas прошлой панели — панель
@@ -3694,8 +3701,9 @@ export class HackView {
     slash.addEventListener('click', () => {
       if (IS_TOUCH) {
         // §15.45: палитра встаёт на место дока (openPalette не перерисовывает
-        // деку — класс dock-open снимаем явным render)
-        this.dockOpen = false
+        // деку — класс dock-open снимаем явным render); цель остаётся —
+        // следующий тап по узлу или ручка вернут док
+        this.dockManual = false
         this.schedule(() => this.render())
       }
       this.openPalette('run', dev)
@@ -4977,11 +4985,8 @@ export class HackView {
         // Реальный drag состоялся — гасим следующий за ним click по узлу.
         this.netmapSuppressClick = true
         svg.classList.remove('netmap-dragging')
-        // §15.45: пан карты — владелец смотрит сеть, а не кнопки
-        if (IS_TOUCH && this.dockOpen) {
-          this.dockOpen = false
-          this.schedule(() => this.render())
-        }
+        // §15.45 (ред.): пан карты док не сворачивает — цель выбрана, серия
+        // действий продолжается
       }
       this.netmapDragged = false
       this.netmapPanLast = null
@@ -5606,8 +5611,16 @@ export class HackView {
           this.netmapSuppressClick = false
           return
         }
+        // §15.45 (ред.): тап по узлу выбирает цель и держит док открытым;
+        // повторный тап по ТОМУ ЖЕ узлу снимает цель и сворачивает док
+        if (IS_TOUCH && this.target === d.id) {
+          this.target = null
+          this.dockManual = null
+          this.schedule(() => this.render())
+          return
+        }
         this.target = d.id
-        if (IS_TOUCH) this.dockOpen = true // §15.45: цель выбрана — док сам
+        if (IS_TOUCH) this.dockManual = null
         this.schedule(() => this.render())
       })
       c.dataset.dev = d.id // для анимации отказа (netmapDeny)
