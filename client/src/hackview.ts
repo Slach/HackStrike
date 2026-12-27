@@ -2370,6 +2370,13 @@ export class HackView {
    *  десктопной «/<dev> <prog>». */
   private openPalette(mode: 'run' | 'tab', seedDev: string | null = null): void {
     if (this.palette !== null) return
+    // §15.45 (ред., ревебр owner «когда выбрал "данные", плашка с кнопками
+    // должна скрываться»): любая палитра (ПАЛИТРА, ДАННЫЕ) встаёт на место
+    // дока — цель остаётся, узел или ручка вернут кнопки
+    if (IS_TOUCH && this.dockOpen) {
+      this.dockManual = false
+      this.schedule(() => this.render())
+    }
     this.paletteMode = mode
     this.paletteDev = mode === 'run' ? seedDev : null
     this.paletteLs = null
@@ -5084,6 +5091,22 @@ export class HackView {
     svg.dataset.w = String(W)
     svg.dataset.h = String(H)
     svg.classList.add('netmap-svg')
+    // §15.45 (ред., ревебр owner «почему по пустому месту netmap плашка с
+    // кнопками не скрывается»): тап по пустому месту карты сворачивает док
+    // (ручное «закрыто» до следующего тапа по узлу); цель остаётся в ручке.
+    // Клик после реального пана гасится — как и клик по узлу.
+    svg.addEventListener('click', (e) => {
+      if (!IS_TOUCH) return
+      if ((e.target as Element).closest('[data-dev]') !== null) return
+      if (this.netmapSuppressClick) {
+        this.netmapSuppressClick = false
+        return
+      }
+      if (this.dockOpen) {
+        this.dockManual = false
+        this.schedule(() => this.render())
+      }
+    })
     // §15.29: сменилась ориентация/режим карты между перестройками (поворот
     // экрана) — базовые зум и центр не переживают смену раскроя.
     if (this.netmapLand !== dim.side) {
@@ -5612,8 +5635,10 @@ export class HackView {
           return
         }
         // §15.45 (ред.): тап по узлу выбирает цель и держит док открытым;
-        // повторный тап по ТОМУ ЖЕ узлу снимает цель и сворачивает док
-        if (IS_TOUCH && this.target === d.id) {
+        // повторный тап по ТОМУ ЖЕ узлу при ОТКРЫТОМ доке снимает цель и
+        // сворачивает его. При свёрнутом доке (закрыт пустым местом карты
+        // или палитрой) тап по любому узлу, в т.ч. той же цели, — открывает
+        if (IS_TOUCH && this.target === d.id && this.dockOpen) {
           this.target = null
           this.dockManual = null
           this.schedule(() => this.render())

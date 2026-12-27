@@ -2866,7 +2866,9 @@
          выйти»): шапка лога на тапe прижата к верху и не уезжает под статус-бар,
          «⟷» скрыт (лог и так на весь экран), «× СВЕРНУТЬ ЛОГ» — крупная красная */
       body.touch .hv-log.open {
-        padding-top: env(safe-area-inset-top, 0px);
+        /* (ревебр owner «плашка со счётом в логе пусть остаётся»): лог
+           начинается ПОД шапкой деки (счёт · таймер · ВЫХОД, ~51px от верха) */
+        top: calc(env(safe-area-inset-top, 0px) + 56px);
       }
       body.touch .hv-log.open .hv-log-head {
         position: sticky;
