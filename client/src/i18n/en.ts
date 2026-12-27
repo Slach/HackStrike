@@ -547,6 +547,8 @@ const en: Record<MsgKey, string> = {
   'hv.footTouch': 'CHIPS — TABS · [ / ] PALETTE · EXIT — BUTTON ON THE RIGHT',
   'hv.footDesktop': 'T TAB [FILTER] · W CLOSE · H/V SPLIT · F1..F9 SWITCH · 1–6 PROGRAMS · / PALETTE · CTRL+ALT+DEL JACK-OUT',
   'hv.palette': 'PALETTE',
+  'hv.barDeck': 'DECK',
+  'hv.barNoTarget': 'NO TARGET',
   'hv.slashBtn': '/ PALETTE',
   'hv.deckMem': 'DECK MEM',
   'hv.netmapHintTouch': 'PAN · PINCH — ZOOM · TAP A NODE — TARGET',

@@ -544,6 +544,8 @@ const ru = {
   'hv.footTouch': 'ЧИБЫ — ТАБЫ · [ / ] ПАЛИТРА · ВЫХОД — КНОПКА СПРАВА',
   'hv.footDesktop': 'T ТАБ [ФИЛЬТР] · W ЗАКРЫТЬ · H/V СПЛИТ · F1..F9 ПЕРЕКЛЮЧИТЬ · 1–6 ПРОГРАММЫ · / ПАЛИТРА · CTRL+ALT+DEL ДЖЕК-АУТ',
   'hv.palette': 'ПАЛИТРА',
+  'hv.barDeck': 'ДЕК',
+  'hv.barNoTarget': 'ЦЕЛЬ —',
   'hv.slashBtn': '/ ПАЛИТРА',
   'hv.deckMem': 'MEM ДЕКИ',
   'hv.netmapHintTouch': 'ПАН · ЩИПОК — ЗУМ · ТАП ПО УЗЛУ — ЦЕЛЬ',

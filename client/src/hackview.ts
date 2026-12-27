@@ -547,7 +547,23 @@ export class HackView {
   private logOpen = false
   private logWide = false
   private logline: HTMLElement | null = null
+  /** §15.45 (ревебр owner «кнопки в cyberspace слишком здоровые, netmap
+   *  вообще не видно; давай не только уменьшением отступов»): на тач док —
+   *  оверлей поверх карты, по умолчанию свёрнут. Открывается сам при выборе
+   *  цели (тап по узлу неткарты) и на табе устройства; сворачивается после
+   *  запуска, при пане карты и тапом по ручке. */
+  private dockOpen = false
+  /** Таб, для которого док открывался автоматически: смена активного таба
+   *  на устройство открывает док один раз, пока владелец его не свернул. */
+  private dockTabKey: string | null = null
+  /** Нижняя полоса (тап): ручка дока с целью · чипы операций · кнопка ЛОГ. */
+  private bar: HTMLElement | null = null
+  private barOps: HTMLElement | null = null
+  private barRaf = 0
+  /** Строк лога, пришедших с момента последнего открытия лога (бейдж ЛОГ). */
+  private logUnseen = 0
   private logLast: { row: HTMLElement; text: string; n: HTMLElement } | null = null
+  private logLastKind: LogKind = 'info'
   private readonly toasts: HTMLElement
   private raf: number | null = null
   private pendingJobs: (() => void)[] = []
@@ -1856,6 +1872,13 @@ export class HackView {
   }
 
   private fadeCard(wrap: HTMLElement, ms: number): void {
+    // §15.45: на тап карточка не показывается (попапы с карты убраны) — её
+    // финиш живёт в чипе полосы до тапа: узел остаётся с меткой done
+    if (IS_TOUCH) {
+      wrap.dataset.done = '1'
+      this.pruneDoneCards()
+      return
+    }
     window.setTimeout(() => {
       wrap.classList.add('fade')
       window.setTimeout(() => wrap.remove(), 500)
@@ -1987,6 +2010,110 @@ export class HackView {
     if (!IS_TOUCH) return
     const vis = [...this.toasts.children].filter((c) => (c as HTMLElement).style.display !== 'none')
     for (let i = 0; i < vis.length - 3; i++) (vis[i] as HTMLElement).style.display = 'none'
+  }
+
+  /** §15.45: завершённые карточки (чипы «до тапа») не копятся бесконечно —
+   *  старейшие сверх 12 убираются. */
+  private pruneDoneCards(): void {
+    const done = [...this.toasts.children].filter((c) => (c as HTMLElement).dataset.done === '1')
+    for (let i = 0; i < done.length - 12; i++) done[i].remove()
+  }
+
+  /** §15.45: полоса — живое зеркало карточек операций (this.toasts): чип =
+   *  кольцо-прогресс + заголовок + статус. Идущие — в порядке запуска, затем
+   *  завершённые (новые раньше), всего 4, остаток — «+N» (тап открывает лог).
+   *  Тап по идущему — лог, по завершённому — убрать. Любое изменение карточек
+   *  (2 Гц прогресс, классы ok/fail) приходит через MutationObserver. */
+  private scheduleBarSync(): void {
+    if (this.barRaf !== 0) return
+    this.barRaf = window.requestAnimationFrame(() => {
+      this.barRaf = 0
+      this.barSync()
+    })
+  }
+
+  private barSync(): void {
+    const ops = this.barOps
+    if (ops === null) return
+    const cards = [...this.toasts.children].filter((c) => c.classList.contains('hv-toast'))
+    const running = cards.filter((c) => (c as HTMLElement).dataset.done !== '1')
+    const done = cards.filter((c) => (c as HTMLElement).dataset.done === '1').reverse()
+    const MAX = 4
+    const rest = running.length + done.length - MAX
+    const shown = rest > 0 ? [...running, ...done].slice(0, MAX) : [...running, ...done]
+    ops.replaceChildren(...shown.map((c) => this.opChip(c as HTMLElement)))
+    if (rest > 0) {
+      const more = el('button', 'hv-op hv-op-more')
+      more.textContent = `+${rest}`
+      more.addEventListener('click', () => this.openLog())
+      ops.append(more)
+    }
+    // цвет кнопки ЛОГ — тип последней строки; бейдж — непрочитанное
+    const log = this.bar?.querySelector<HTMLElement>('.hv-bar-log')
+    if (log !== null && log !== undefined) {
+      log.className = `hv-bar-log ${this.logLastKind}`
+      log.querySelector('.hv-bar-badge')?.replaceChildren(document.createTextNode(this.logUnseen > 99 ? '99' : String(this.logUnseen)))
+      log.querySelector('.hv-bar-badge')?.classList.toggle('hidden', this.logUnseen === 0)
+    }
+  }
+
+  private opChip(card: HTMLElement): HTMLButtonElement {
+    const state = card.classList.contains('fail') ? 'fail' : card.dataset.done === '1' ? 'ok' : 'run'
+    const chip = el('button', `hv-op ${state}`)
+    const title = card.querySelector('.cptitle')?.textContent ?? ''
+    const pct = card.querySelector<HTMLElement>('.cpbar-fill')?.style.width || '0%'
+    const ring = el('span', 'hv-op-ring')
+    ring.style.setProperty('--p', /^\d+%$/.test(pct) ? pct : '0%')
+    const label = card.classList.contains('dec') ? (card.querySelector('.decpct')?.textContent ?? '') : (card.querySelector('.cpstatus')?.textContent ?? '')
+    chip.append(ring, txt('span', 'hv-op-name', title), txt('span', 'hv-op-st', state === 'run' ? label : ''))
+    chip.addEventListener('click', () => {
+      if (card.dataset.done === '1') card.remove()
+      else this.openLog()
+    })
+    return chip
+  }
+
+  private openLog(): void {
+    this.logUnseen = 0
+    this.log.classList.add('open')
+    this.logBody.scrollTop = this.logBody.scrollHeight
+    this.scheduleBarSync()
+  }
+
+  /** §15.45: нижняя полоса дека — ручка «ДЕК · цель», чипы операций и
+   *  явная кнопка ЛОГ (прежде строка «ПОКА ПУСТО» открывала лог, но кнопкой
+   *  не выглядела). */
+  private buildBar(): HTMLElement {
+    const bar = el('div', 'hv-bar')
+    const dock = el('button', 'hv-bar-dock')
+    dock.addEventListener('click', () => {
+      this.dockOpen = !this.dockOpen
+      this.schedule(() => this.render())
+    })
+    const ops = el('div', 'hv-bar-ops')
+    const log = el('button', 'hv-bar-log')
+    log.append(document.createTextNode(`≡ ${t('hv.log.title')}`), txt('span', 'hv-bar-badge hidden', ''))
+    log.addEventListener('click', () => this.openLog())
+    bar.append(dock, ops, log)
+    this.bar = bar
+    this.barOps = ops
+    this.renderBarDock(dock)
+    // карточки меняются вне render(): прогресс 2 Гц, классы ok/fail, remove
+    new MutationObserver(() => this.scheduleBarSync()).observe(this.toasts, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      characterData: true,
+    })
+    this.scheduleBarSync()
+    return bar
+  }
+
+  private renderBarDock(dock: HTMLElement): void {
+    dock.textContent = `${this.dockOpen ? '▲' : '▼'} ${t('hv.barDeck')} · ${
+      this.target !== null ? this.target.toUpperCase() : t('hv.barNoTarget')
+    }`
+    dock.classList.toggle('open', this.dockOpen)
   }
 
   /** Текстовое сообщение деки — строка лога (§13.9). dev — устройство, к
@@ -2129,6 +2256,13 @@ export class HackView {
   /** Тап: строка статуса над пейнами — последняя строка лога; отказ
    *  остаётся до следующего сообщения. Тап по строке — лог на весь экран. */
   private loglineUpdate(kind: LogKind, text: string): void {
+    if (IS_TOUCH) {
+      // §15.45: строка лога на тапе — кнопка ЛОГ в полосе (цвет + бейдж)
+      this.logLastKind = kind
+      if (!this.log.classList.contains('open')) this.logUnseen += 1
+      this.scheduleBarSync()
+      return
+    }
     if (this.logline === null) return
     this.logline.className = `hv-logline ${kind}`
     this.logline.replaceChildren(txt('span', 'hv-logline-kind', LOG_KIND_LABEL[kind]), document.createTextNode(text))
@@ -2136,16 +2270,12 @@ export class HackView {
 
   private buildLogBox(): HTMLElement {
     if (!IS_TOUCH) return this.log
-    const line = el('div', 'hv-logline')
-    line.append(txt('span', 'hv-logline-kind', ''), txt('span', 'hv-logline-text', t('hv.log.empty')))
-    line.addEventListener('click', () => {
-      this.log.classList.add('open')
-      this.logBody.scrollTop = this.logBody.scrollHeight
-    })
-    this.logline = line
     // оверлей лога — тот же узел, живёт поверх деки
     this.root.append(this.log)
-    return line
+    // полоса — один узел на все перерисовки (render() перестраивает main):
+    // пересоздание плодило бы MutationObserver'ы и роняло бейдж/чипы
+    if (this.bar === null) this.bar = this.buildBar()
+    return this.bar
   }
 
   /** Карточка операции добавлена: на десктопе карточки живут в логе —
@@ -3389,6 +3519,15 @@ export class HackView {
 
   private render(): void {
     if (!this._active) return
+    if (IS_TOUCH) {
+      // §15.45: таб устройства открылся — док раскрывается сам (запуск
+      //  программ на этом устройстве); повторные перерисовки его не трогают
+      const at = this.panes[this.activePane]
+      const tab = this.tabs.find((x) => x.key === at.tabKey)
+      if (tab !== undefined && tab.dev !== null && tab.key !== this.dockTabKey) this.dockOpen = true
+      this.dockTabKey = tab?.key ?? null
+      this.root.classList.toggle('dock-open', this.dockOpen)
+    }
     // §13.7: живой кадр камеры привязан к canvas прошлой панели — панель
     // пересобирается, старая стоит detached: отцепляем, таб камеры заново
     // сделает attach (attachPanel/detachPanel в camview).
@@ -3497,6 +3636,9 @@ export class HackView {
     if (refocusLink !== undefined) {
       main.querySelector<HTMLElement>(`[data-link="${refocusLink}"]`)?.focus()
     }
+    const dockBtn = this.bar?.querySelector<HTMLElement>('.hv-bar-dock')
+    if (dockBtn !== null && dockBtn !== undefined) this.renderBarDock(dockBtn)
+    this.scheduleBarSync()
   }
 
   private buildPane(pane: Pane, index: number): HTMLElement {
@@ -3548,7 +3690,15 @@ export class HackView {
     // [ / ] — тап-эквивалент клавиши '/' (ГДД §15.2): на мобильнике хоткея нет.
     const slash = el('button', 'hv-btn hv-btn-slash')
     slash.textContent = IS_TOUCH ? t('hv.palette') : t('hv.slashBtn')
-    slash.addEventListener('click', () => this.openPalette('run', dev))
+    slash.addEventListener('click', () => {
+      if (IS_TOUCH) {
+        // §15.45: палитра встаёт на место дока (openPalette не перерисовывает
+        // деку — класс dock-open снимаем явным render)
+        this.dockOpen = false
+        this.schedule(() => this.render())
+      }
+      this.openPalette('run', dev)
+    })
     run.append(slash)
     return run
   }
@@ -3644,13 +3794,23 @@ export class HackView {
     k.style.width = k.style.height = `${half * 2}px`
     k.append(s, txt('span', 'hv-key-num', key))
     b.append(k, txt('span', 'hv-btn-name', name))
-    b.addEventListener('click', onClick)
+    b.addEventListener('click', () => {
+      onClick()
+      // §15.45: на тапе запуск сворачивает док — карте возвращается место,
+      // прогресс операции живёт в чипе полосы
+      if (IS_TOUCH) {
+        this.dockOpen = false
+        this.schedule(() => this.render())
+      }
+    })
     return b
   }
 
   private targetSuffix(): string {
     // §15.27: на тапе — короткий бейдж цели (ширина плитки), без «ЦЕЛЬ?».
-    if (IS_TOUCH) return this.target !== null ? `·${this.target.toUpperCase()}` : ''
+    // §15.45: цель — один раз в ручке полосы; в названиях плиток бейжа нет
+    // (9–10 плиток должны лечь в 5 колонок двумя рядами)
+    if (IS_TOUCH) return ''
     return this.target !== null ? ` → ${this.target.toUpperCase()}` : t('hv.targetQuestion')
   }
 
@@ -4816,6 +4976,11 @@ export class HackView {
         // Реальный drag состоялся — гасим следующий за ним click по узлу.
         this.netmapSuppressClick = true
         svg.classList.remove('netmap-dragging')
+        // §15.45: пан карты — владелец смотрит сеть, а не кнопки
+        if (IS_TOUCH && this.dockOpen) {
+          this.dockOpen = false
+          this.schedule(() => this.render())
+        }
       }
       this.netmapDragged = false
       this.netmapPanLast = null
@@ -5441,6 +5606,7 @@ export class HackView {
           return
         }
         this.target = d.id
+        if (IS_TOUCH) this.dockOpen = true // §15.45: цель выбрана — док сам
         this.schedule(() => this.render())
       })
       c.dataset.dev = d.id // для анимации отказа (netmapDeny)

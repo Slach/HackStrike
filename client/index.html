@@ -3315,8 +3315,10 @@
       body.touch .hv-palette:not(:has(.hv-pal-input)) {
         top: calc(env(safe-area-inset-top, 0px) + 116px); /* под tab-чипами */
         /* §15.33: база bubble = sticky-футер целиком (док 164 + cue 25 +
-           паддинги) — на 15% ниже прошлого, cue не под палитрой */
-        bottom: calc(env(safe-area-inset-bottom) + 210px);
+           паддинги) — на 15% ниже прошлого, cue не под палитрой.
+           §15.45: док свёрнут (открывшаяся палитра его закрывает) — снизу
+           только полоса 30 + пилюля прокрутки на табе устройства */
+        bottom: calc(env(safe-area-inset-bottom) + 68px);
         padding: 8px 10px; /* §15.30: «отступы на 15% меньше» */
         gap: 5px;
       }
@@ -3326,7 +3328,7 @@
         min-height: 0;
       }
       @media (orientation: landscape) and (min-width: 600px) {
-        body.touch .hv-palette:not(:has(.hv-pal-input)) { bottom: calc(env(safe-area-inset-bottom) + 126px); } /* §15.33: футер = док 80 + cue */
+        body.touch .hv-palette:not(:has(.hv-pal-input)) { bottom: calc(env(safe-area-inset-bottom) + 68px); } /* §15.33/§15.45: полоса + cue */
       }
       body.touch button.hv-pal-cand {
         width: 100%;
@@ -3477,31 +3479,42 @@
       }
       body.touch .deck-status .hv-progs > * { flex: none; }
       body.touch .deck-memlabel { display: none; } /* MEM понятен из «0/256 МБ» */
-      /* док: кнопки-плитки сеткой, 44px-таргеты (§15.27) */
-      /* §15.33 (ревебр owner: «ещё на 15% меньше отступы по командам, а то
-         не влезает»): плитки дока 44→38px по высоте (осознанный откат от
-         touch-minimum §15.27 — по прямой просьбе владельца; на фоне 30px
-         кнопок-линков это всё ещё крупные мишени), паддинг 8→6, gap 6→4.
-         Портретный док 194→164px, ландшафтный 94→80px — ~15%. */
+      /* док: кнопки-плитки сеткой, 44px-таргеты (§15.27). §15.33: плитки 38px
+         по высоте (откат от touch-minimum по просьбе владельца), gap 4.
+         §15.45 (ревебр owner «кнопки слишком здоровые, netmap вообще не
+         видно»): док на тапе — ОВЕРЛЕЙ ПОПЕРЕХ низа пейна, по умолчанию
+         свёрнут (класс dock-open на #hackview ставит render). Карту больше
+         не сжимает. Легенда-кольца (32px) держат плитку на ~46px, поэтому
+         сетка 5 колонок: 9–10 плиток ровно двумя рядами (при 4 колонках
+         firewall стал девятой и уезжал одиноким третьим рядом). Портрет —
+         3 колонки. Бейдж цели из названий убран (цель — в ручке полосы). */
       body.touch .hv-run {
         display: grid;
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: repeat(3, 1fr);
         gap: 4px;
-        flex: none;
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 6;
+        padding: 6px;
+        background: rgba(2, 16, 9, 0.97);
+        border-top: 1px solid rgba(55, 255, 155, 0.45);
       }
+      body.touch #hackview:not(.dock-open) .hv-run { display: none; }
       body.touch .hv-run .hv-btn {
         min-height: 38px;
         padding: 6px 5px;
         font-size: 13px;
         letter-spacing: 1px;
-        text-align: center;
+        text-align: left;
       }
       /* §15.33: dev-строки таба — подпунктирная линия вплотную (−12px на таб) */
       body.touch .dev-row {
         padding-bottom: 2px;
       }
       @media (orientation: landscape) and (min-width: 600px) {
-        body.touch .hv-run { grid-template-columns: repeat(4, 1fr); }
+        body.touch .hv-run { grid-template-columns: repeat(5, 1fr); }
         body.touch .hv-run .hv-btn { font-size: 14px; }
         /* §15.29: landscape-док тоньше — табы-чипы 36px (44 в портрете),
            ряд кнопок 2×44+6 (gap 4), deck-wrap gap 4: ~14 px карте */
@@ -3513,7 +3526,6 @@
         body.touch .deck-wrap > .hv-sparks { grid-area: 1 / 1; }
         body.touch .deck-wrap > .deck-status { grid-area: 1 / 2; max-width: 46%; }
         body.touch .deck-wrap > .deck-right { grid-area: 2 / 1 / 3 / 3; }
-        body.touch .deck-wrap > .hv-run { grid-area: 3 / 1 / 4 / 3; }
       }
       /* шапка в одну строку даже в портрете 390px */
       body.touch #hackview .hv-head { gap: 8px; }
@@ -3572,12 +3584,113 @@
          палитры) в верхний правый угол ПЕЙНА — над картой (pointer-events
          none, пан карты работает сквозь них), под tab-чипами; компактные
          (JS cap 3 + grid в две строки: заголовок · статус, тонкий бар). */
-      body.touch .hv-toasts {
-        top: calc(env(safe-area-inset-top, 0px) + 116px);
-        right: 8px;
-        bottom: auto;
+      /* §15.45 (выбор owner «убрать, прогресс в чипах»): карточки операций
+         на тапе не показываются вовсе — попап в углу закрывал половину
+         неткарты. Живое зеркало каждой карточки — чип в нижней полосе
+         (.hv-bar-ops), отказ — красный чип до тапа. */
+      body.touch .hv-toasts { display: none; }
+      body.touch .hv-bar {
+        order: 1; /* полоса — под гридом пейнов, у нижнего края (большой палец) */
+        flex: none;
+        display: flex;
+        align-items: stretch;
         gap: 4px;
+        min-height: 30px;
+        z-index: 7;
+        position: relative;
       }
+      body.touch .hv-bar-dock,
+      body.touch .hv-bar-log {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font: inherit;
+        font-size: 11px;
+        letter-spacing: 1px;
+        color: #eafff3;
+        background: rgba(55, 255, 155, 0.1);
+        border: 1px solid rgba(55, 255, 155, 0.55);
+        border-radius: 4px;
+        padding: 4px 10px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      body.touch .hv-bar-dock.open { background: rgba(55, 255, 155, 0.28); }
+      body.touch .hv-bar-log { color: rgba(170, 255, 210, 0.85); }
+      body.touch .hv-bar-log::before {
+        content: '';
+        width: 4px;
+        align-self: stretch;
+        border-radius: 2px;
+        background: rgba(170, 255, 210, 0.45); /* тип последней строки лога */
+      }
+      body.touch .hv-bar-log.ok::before { background: #37ff9b; }
+      body.touch .hv-bar-log.warn::before { background: #ffd237; }
+      body.touch .hv-bar-log.deny::before { background: #ff4d5e; }
+      body.touch .hv-bar-badge {
+        font-size: 10px;
+        font-weight: 700;
+        color: #02120a;
+        background: #37ff9b;
+        border-radius: 8px;
+        padding: 0 5px;
+        line-height: 14px;
+      }
+      body.touch .hv-bar-ops {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        gap: 4px;
+        overflow: hidden;
+      }
+      body.touch .hv-op {
+        flex: 0 1 auto;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font: inherit;
+        font-size: 10px;
+        letter-spacing: 0.5px;
+        color: #baffdd;
+        background: rgba(2, 16, 9, 0.9);
+        border: 1px solid rgba(55, 255, 155, 0.55);
+        border-radius: 4px;
+        padding: 0 8px;
+        cursor: pointer;
+      }
+      body.touch .hv-op-name,
+      body.touch .hv-op-st {
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      body.touch .hv-op-name { font-weight: 700; flex: 0 1 auto; }
+      body.touch .hv-op-st { flex: 1 1 auto; text-align: right; opacity: 0.8; }
+      body.touch .hv-op-ring {
+        flex: none;
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: conic-gradient(#37ff9b var(--p, 0%), rgba(55, 255, 155, 0.2) 0);
+      }
+      body.touch .hv-op.ok { border-color: #37ff9b; color: #eafff3; }
+      body.touch .hv-op.ok .hv-op-ring { background: #37ff9b; }
+      /* отказ не гаснет сам: красный чип мигает, пока владелец не тапнет */
+      body.touch .hv-op.fail {
+        border-color: #ff4d5e;
+        color: #ffc9cf;
+        background: rgba(255, 77, 94, 0.18);
+        animation: opFail 1s ease-in-out infinite;
+      }
+      body.touch .hv-op.fail .hv-op-ring { background: #ff4d5e; }
+      @keyframes opFail {
+        0%, 100% { box-shadow: 0 0 0 0 rgba(255, 77, 94, 0); }
+        50% { box-shadow: 0 0 10px 1px rgba(255, 77, 94, 0.6); }
+      }
+      body.touch .hv-op-more { font-weight: 700; color: #ffd237; border-color: rgba(255, 210, 55, 0.6); }
       body.touch .hv-toast {
         box-sizing: border-box;
         padding: 5px 9px;
