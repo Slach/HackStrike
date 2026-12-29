@@ -3519,6 +3519,34 @@
         /* портрет: 4 колонки режут значения — переносим в 2×2, график шире */
         body.touch .hv-sparks { grid-template-columns: repeat(2, 1fr); }
       }
+      /* Кольцо программ вокруг узла (тап, прототип ring-menu): иконки по
+         окружности радиуса 54px вокруг выбранного узла поверх неткарты;
+         тап по иконке — запуск на цель, док при этом открыт. */
+      .hv-ring {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        z-index: 4;
+      }
+      .hv-ring-btn {
+        position: absolute;
+        transform: translate(-50%, -50%);
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        border: 1px solid rgba(55, 255, 155, 0.55);
+        background: rgba(2, 18, 10, 0.92);
+        color: #baffdd;
+        font: inherit;
+        font-size: 11px;
+        letter-spacing: 1px;
+        pointer-events: auto;
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+      .hv-ring-btn:active {
+        background: rgba(55, 255, 155, 0.35);
+      }
       /* §15.50 (решение owner 2026-12-29: «спарк рисуется фоном под надписями
          CPU, NET, MEM, NPU — тогда они весьма компактные»): каждая плашка —
          пилюля «метка значение» высотой 18px, график тем же канвасом фоном

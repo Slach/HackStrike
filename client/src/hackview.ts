@@ -560,6 +560,11 @@ export class HackView {
    *  «док открыт, пока выбрана цель» (серия действий по одной цели без
    *  повторных тапов по узлу — ревебр owner). Сбрасывается тапом по узлу. */
   private dockManual: boolean | null = null
+  /** Кольцо программ вокруг выбранного узла (тап, прототип в worktree
+   *  ring-menu): один тап по узлу — запуск программой вторым тапом,
+   *  док при этом остаётся как есть (серия действий). */
+  private ring: HTMLElement | null = null
+  private ringOpen = false
   /** Таб, для которого док открывался автоматически: смена активного таба
    *  на устройство открывает док один раз, пока владелец его не свернул. */
   private dockTabKey: string | null = null
@@ -3670,6 +3675,14 @@ export class HackView {
     const dockBtn = this.bar?.querySelector<HTMLElement>('.hv-bar-dock')
     if (dockBtn !== null && dockBtn !== undefined) this.renderBarDock(dockBtn)
     this.scheduleBarSync()
+    // render перестроила неткарту — кольцо перевешиваем на новый узел
+    if (IS_TOUCH && this.ringOpen && this.target !== null) {
+      const dev = this.target
+      const c = this.root.querySelector<SVGCircleElement>(`circle.svg-node[data-dev="${dev}"]`)
+      if (c !== null) this.showRing(dev, c)
+      else this.hideRing()
+    }
+
   }
 
   private buildPane(pane: Pane, index: number): HTMLElement {
@@ -3698,6 +3711,72 @@ export class HackView {
     else this.buildDevicePane(body, tab.dev)
     box.append(head, body)
     return box
+  }
+
+  /** Кольцо программ вокруг узла (тап): иконки по окружности, тап по
+   *  иконке — запуск на эту цель. Показывается поверх неткарты, док при
+   *  этом остаётся открытым (серия действий). */
+  private showRing(dev: string, node: SVGCircleElement): void {
+    if (!IS_TOUCH) return
+    this.hideRing()
+    this.ringOpen = true
+    const box = node.closest('.hv-netmap')
+    if (box === null) return
+    const ring = el('div', 'hv-ring')
+    const br = box.getBoundingClientRect()
+    const nr = node.getBoundingClientRect()
+    const cx = nr.left - br.left + nr.width / 2
+    const cy = nr.top - br.top + nr.height / 2
+    const R = 54
+    const progs: Array<[string, string, () => void]> = []
+    for (const [key, name, prog] of DOCK_PROGS) {
+      progs.push([key, name.slice(0, 2), () => this.runProgAt(prog, dev)])
+    }
+    progs.push(['', t('hv.data').slice(0, 4), () => this.dataEntry()])
+    if (gameMode() === 'coop') {
+      progs.push(['', 'RK', () => this.runProgAt('rootkit', dev)])
+    }
+    const n = progs.length
+    progs.forEach(([key, label, fn], i) => {
+      const ang = -Math.PI / 2 + (i * 2 * Math.PI) / n
+      const b = el('button', 'hv-ring-btn')
+      b.dataset.key = key
+      b.textContent = label
+      b.style.left = `${cx + Math.cos(ang) * R}px`
+      b.style.top = `${cy + Math.sin(ang) * R}px`
+      b.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.hideRing()
+        fn()
+      })
+      ring.append(b)
+    })
+    box.append(ring)
+    this.ring = ring
+    // У узла у края карты кольцо уходит за край: сдвигаем весь круг,
+    // чтобы все кнопки остались в видимой части неткарты (открытый док
+    // лежит поверх низа карты — нижняя граница кольца — верх дока)
+    const dock = this.root.querySelector<HTMLElement>('.hv-run')
+    const limitBottom = dock !== null && dock.offsetParent !== null ? dock.getBoundingClientRect().top - br.top : br.height
+    let dx = 0
+    let dy = 0
+    for (const btn of ring.querySelectorAll<HTMLElement>('.hv-ring-btn')) {
+      const r = btn.getBoundingClientRect()
+      dx = Math.min(dx, r.left - br.left, br.right - r.right)
+      dy = Math.min(dy, r.top - br.top, limitBottom - (r.bottom - br.top))
+    }
+    if (dx !== 0 || dy !== 0) {
+      for (const btn of ring.querySelectorAll<HTMLElement>('.hv-ring-btn')) {
+        btn.style.left = `${parseFloat(btn.style.left) + dx}px`
+        btn.style.top = `${parseFloat(btn.style.top) + dy}px`
+      }
+    }
+  }
+
+  private hideRing(): void {
+    this.ring?.remove()
+    this.ring = null
+    this.ringOpen = false
   }
 
   /** Ряд кнопок запуска (§15.31 — вынесен из buildDeckPane, общий с табом
@@ -5117,6 +5196,7 @@ export class HackView {
       }
       if (this.dockOpen) {
         this.dockManual = false
+        this.hideRing()
         this.schedule(() => this.render())
       }
     })
@@ -5654,11 +5734,15 @@ export class HackView {
         if (IS_TOUCH && this.target === d.id && this.dockOpen) {
           this.target = null
           this.dockManual = null
+          this.hideRing()
           this.schedule(() => this.render())
           return
         }
         this.target = d.id
-        if (IS_TOUCH) this.dockManual = null
+        if (IS_TOUCH) {
+          this.dockManual = null
+          this.showRing(d.id, c)
+        }
         this.schedule(() => this.render())
       })
       c.dataset.dev = d.id // для анимации отказа (netmapDeny)
