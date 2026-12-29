@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Install or update a Pfau Labs whole-program linter in this project and check that it runs. tsuka for TypeScript, korsai for Rust, kotachi for Kotlin, jakiri for Java. Use when the user asks to install, add, set up, update or upgrade tsuka, korsai, kotachi, jakiri or deslop-linters, or invokes this skill, optionally with a linter name.
+description: Install or update a Pfau Labs whole-program linter in this project and check that it runs. tsuka for TypeScript, korsai for Rust, kotachi for Kotlin, jakiri for Java, gokage for Go. Use when the user asks to install, add, set up, update or upgrade tsuka, korsai, kotachi, jakiri, gokage or deslop-linters, or invokes this skill, optionally with a linter name.
 ---
 
 # Set up linters
@@ -9,7 +9,7 @@ The user asked for the setup, so install what is missing without asking again. S
 
 ## 1. Pick the linters
 
-If the request names a linter (`tsuka`, `korsai`, `kotachi` or `jakiri`), set up that one. Otherwise set up every linter the project needs:
+If the request names a linter (`tsuka`, `korsai`, `kotachi`, `jakiri` or `gokage`), set up that one. Otherwise set up every linter the project needs:
 
 | The project has | Linter |
 |---|---|
@@ -17,8 +17,9 @@ If the request names a linter (`tsuka`, `korsai`, `kotachi` or `jakiri`), set up
 | `Cargo.toml` | korsai |
 | `settings.gradle(.kts)` or `build.gradle(.kts)` with Kotlin | kotachi |
 | `settings.gradle(.kts)`, `build.gradle(.kts)` or `pom.xml` with Java | jakiri |
+| `go.mod` or `go.work` | gokage |
 
-If none of these files is there, tell the user that these linters cover TypeScript, Rust, Kotlin and Java, and stop.
+If none of these files is there, tell the user that these linters cover TypeScript, Rust, Kotlin, Java and Go, and stop.
 
 ## 2. Check what is there
 
@@ -27,7 +28,7 @@ For each linter, compare the installed version with the latest release:
 | Linter | Installed | Latest |
 |---|---|---|
 | tsuka | `npx --no -- @pfaulabs/tsuka --version` in the directory with the `package.json`; it fails when tsuka is not installed | `npm view @pfaulabs/tsuka version` |
-| korsai, kotachi, jakiri | `<tool> --version` | `curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/PfauLabs/<tool>/releases/latest`, which ends in `/tag/v<version>` |
+| korsai, kotachi, jakiri, gokage | `<tool> --version` | `curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/PfauLabs/<tool>/releases/latest`, which ends in `/tag/v<version>` |
 
 For kotachi and jakiri, look in `settings.gradle(.kts)` first: if its `plugins { }` block applies `io.pfaulabs.kotachi` or `io.pfaulabs.jakiri`, that is the install, and the version there is the release it runs. On a Maven build, look for `jakiri-maven-plugin` or `jakiri-maven4-plugin` in the root `pom.xml` in the same way.
 
@@ -90,21 +91,22 @@ On a Maven build (`pom.xml` and no Gradle files), use the Maven plugin: `io.pfau
 </plugin>
 ```
 
-### korsai, and kotachi / jakiri without the plugin
+### korsai, gokage, and kotachi / jakiri without the plugin
 
-- With Homebrew: `brew install PfauLabs/tap/korsai`, `brew install PfauLabs/tap/kotachi` or `brew install PfauLabs/tap/jakiri`.
-- Without it (macOS and Linux): `curl -LsSf https://github.com/PfauLabs/<korsai|kotachi|jakiri>/releases/latest/download/install.sh | sh`. The installer links the tool into `~/.local/bin`. If that directory is not on the `PATH`, call `~/.local/bin/<tool>` for now and tell the user which line to add to their shell profile.
-- With Nix (korsai and tsuka, backed by `pfaulabs.cachix.org`): `nix run github:PfauLabs/korsai -- check .` or `nix profile install github:PfauLabs/korsai` (same for `tsuka`). On NixOS, prefer Nix over `install.sh`.
-- On Windows, in PowerShell: `irm https://github.com/PfauLabs/<korsai|kotachi|jakiri>/releases/latest/download/install.ps1 | iex`. It installs into `%LOCALAPPDATA%\<tool>` and adds that install to the user `PATH`, which a new terminal picks up.
+- With Homebrew: `brew install PfauLabs/tap/<tool>`, such as `brew install PfauLabs/tap/korsai`.
+- gokage without Homebrew: `go install github.com/PfauLabs/gokage@latest`. It goes into `$(go env GOBIN)`, or `$(go env GOPATH)/bin` when that is empty. If that directory is not on the `PATH`, call gokage by its full path for now and tell the user which line to add to their shell profile.
+- Without it (macOS and Linux): `curl -LsSf https://github.com/PfauLabs/<korsai|kotachi|jakiri|gokage>/releases/latest/download/install.sh | sh`. The tool ends up in `~/.local/bin`. If that directory is not on the `PATH`, call `~/.local/bin/<tool>` for now and tell the user which line to add to their shell profile.
+- With Nix (korsai, tsuka and gokage; the first two are backed by `pfaulabs.cachix.org`): `nix run github:PfauLabs/korsai -- check .` or `nix profile install github:PfauLabs/korsai` (same for the others). On NixOS, prefer Nix over `install.sh`.
+- On Windows, in PowerShell: `irm https://github.com/PfauLabs/<korsai|kotachi|jakiri|gokage>/releases/latest/download/install.ps1 | iex`. It installs into `%LOCALAPPDATA%\<tool>` and adds that install to the user `PATH`, which a new terminal picks up.
 - If none of the above works because the tool has no release for this platform, tell the user and skip it.
 
-korsai ships prebuilt for macOS (arm64, x64), Linux with glibc 2.28 or newer (x64, arm64), and Windows (x64), and carries its own `rustc`, so the project needs no nightly toolchain. On Alpine (musl) there is no prebuilt korsai: tell the user and skip it. kotachi runs wherever the JDK does, and Android builds need the Android SDK (`ANDROID_HOME`), as Gradle itself does.
+korsai ships prebuilt for macOS (arm64, x64), Linux with glibc 2.28 or newer (x64, arm64), and Windows (x64), and carries its own `rustc`, so the project needs no nightly toolchain. On Alpine (musl) there is no prebuilt korsai: tell the user and skip it. kotachi runs wherever the JDK does, and Android builds need the Android SDK (`ANDROID_HOME`), as Gradle itself does. gokage runs the `go` command, so Go has to be installed, 1.26 or newer to build it with `go install`.
 
 ## 4. Update
 
 - tsuka: install `@pfaulabs/tsuka@latest` with the command from the table in step 3, such as `npm install -D @pfaulabs/tsuka@latest`. A `^0.x` range in `package.json` never reaches the next minor version, so `npm update` is not enough.
 - kotachi or jakiri as a Gradle plugin: change the version in `settings.gradle(.kts)`. jakiri as a Maven plugin: change it in `pom.xml`.
-- korsai, kotachi and jakiri: if `brew list <tool>` succeeds, run `brew update && brew upgrade PfauLabs/tap/<tool>`. Otherwise run the installer from step 3 again. It replaces its earlier install.
+- korsai, kotachi, jakiri and gokage: if `brew list <tool>` succeeds, run `brew update && brew upgrade PfauLabs/tap/<tool>`. Otherwise run the installer from step 3 again. It replaces its earlier install. If `command -v gokage` is in the directory where `go install` puts it, run `go install github.com/PfauLabs/gokage@latest` instead.
 
 Before you cross a minor version, such as 0.2 to 0.3, read the `Changed` section of the new releases at `https://github.com/PfauLabs/<tool>/releases`. If the project's scripts or CI use a flag or an output field that changed, tell the user what to adjust.
 
@@ -120,10 +122,11 @@ kotachi check <build-root> --format json
 jakiri check <build-root> --format json
 ./gradlew jakiriCheck                    # jakiri as a Gradle plugin
 mvn io.pfaulabs:jakiri-maven-plugin:<version>:check   # jakiri on Maven 3.9+, jakiri-maven4-plugin on Maven 4
+gokage check <module or workspace> --format json
 ```
 
 - Exit `0` or `1`: the setup works. `1` only means there are findings. Through Gradle, `kotachi found problems` or `jakiri check failed with exit code 1` fail the build the same way and also mean the setup works. Maven says `jakiri check failed with findings (exit code 1)` for findings and `jakiri execution failed (exit code 2)` when jakiri could not run.
-- Exit `2`: the tool could not run. Read stderr. For korsai, kotachi and jakiri this is usually a build that does not compile, and their first run takes about as long as a build. Fix what is in the way if it is part of the setup. If the project itself is broken, tell the user and stop.
+- Exit `2`: the tool could not run. Read stderr. For korsai, kotachi, jakiri and gokage this is usually a build that does not compile. The first run of the first three takes about as long as a build. Fix what is in the way if it is part of the setup. If the project itself is broken, tell the user and stop.
 
 Do not fix findings here.
 
@@ -131,7 +134,7 @@ Do not fix findings here.
 
 Tell the user, in a few lines:
 
-- which linters you installed or updated, the versions (from and to, for an update), and where (dev dependency, Gradle plugin, Homebrew, `~/.local/bin`);
+- which linters you installed or updated, the versions (from and to, for an update), and where (dev dependency, Gradle plugin, Homebrew, `go install`, `~/.local/bin`);
 - how many findings the first run reported, grouped by rule;
 - that the `lint` skill of this plugin works through them (`/deslop-linters:lint` in Claude Code);
 - if an existing codebase has many findings: a baseline (`--write-baseline <file>`, `--write-baseline=<file>` for `kotachiCheck` and `jakiriCheck`, the `baseline` goal with Maven) accepts the current ones, so that only new findings fail. Write one only if the user says so.

@@ -4,7 +4,7 @@ Each linter's repository has a false positive issue form. Report there only afte
 
 ## 1. Build a reproduction
 
-1. In a new temporary directory, write the fewest files that still trigger the finding, plus the project file the linter needs (`package.json` and `tsconfig.json`, `Cargo.toml`, `settings.gradle.kts` and `build.gradle.kts`, or `pom.xml`).
+1. In a new temporary directory, write the fewest files that still trigger the finding, plus the project file the linter needs (`package.json` and `tsconfig.json`, `Cargo.toml`, `settings.gradle.kts` and `build.gradle.kts`, `pom.xml`, or `go.mod`).
 2. Replace the project's names, strings, paths and comments with neutral ones (`Store`, `load`, `src/index.ts`), and drop everything the finding does not depend on. The issue is public: no line of the user's code goes into it unchanged.
 3. Run the linter on the reproduction and check that it still reports the same rule for the same reason. If the finding goes away, put back what you cut, one piece at a time, until it returns.
 
@@ -27,7 +27,7 @@ Body, with these headings in this order, because they match the form's fields:
 
 ### Reproduction
 
-```<typescript|rust|kotlin|java>
+```<typescript|rust|kotlin|java|go>
 // <path>
 <code>
 ```
@@ -43,7 +43,7 @@ Body, with these headings in this order, because they match the form's fields:
 <which evidence line is false and what the code really does, or what breaks when the fix is applied>
 ~~~
 
-For korsai, add `### Rust toolchain` after the version when the project pins one. For kotachi, add `### JDK and Kotlin` with the output of `java -version` and the build's Kotlin version. For jakiri, add `### JDK and Gradle` with the output of `java -version` and `./gradlew --version`, or `### JDK and Maven` with `mvn --version` for a Maven build.
+For korsai, add `### Rust toolchain` after the version when the project pins one. For kotachi, add `### JDK and Kotlin` with the output of `java -version` and the build's Kotlin version. For jakiri, add `### JDK and Gradle` with the output of `java -version` and `./gradlew --version`, or `### JDK and Maven` with `mvn --version` for a Maven build. For gokage, add `### Go version` with the output of `go version`.
 
 Show the user the title and the body, and file it only after they approve this text.
 

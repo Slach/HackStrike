@@ -1,11 +1,11 @@
 ---
 name: lint
-description: Run the Pfau Labs whole-program linters and act on their findings. tsuka checks TypeScript, korsai checks Rust, kotachi checks Kotlin and jakiri checks Java, for AI slop such as hollow wrappers, overwide contracts, copy-pasted logic, dead code, leaked state and import cycles. Use after changing TypeScript, Rust, Kotlin or Java code and before saying the work is done, when the user asks to lint for slop or structure, or when output from tsuka, korsai, kotachi or jakiri shows up.
+description: Run the Pfau Labs whole-program linters and act on their findings. tsuka checks TypeScript, korsai checks Rust, kotachi checks Kotlin, jakiri checks Java and gokage checks Go, for AI slop such as hollow wrappers, overwide contracts, copy-pasted logic, dead code, leaked state and import cycles. Use after changing TypeScript, Rust, Kotlin, Java or Go code and before saying the work is done, when the user asks to lint for slop or structure, or when output from tsuka, korsai, kotachi, jakiri or gokage shows up.
 ---
 
 # Deslop Linters
 
-tsuka, korsai, kotachi and jakiri share one output contract, so the loop below works for all four. Each finding says what is wrong (`evidence`), what to change (`fix`) and when the code is fine as it is (`legit_if`).
+tsuka, korsai, kotachi, jakiri and gokage share one output contract, so the loop below works for all five. Each finding says what is wrong (`evidence`), what to change (`fix`) and when the code is fine as it is (`legit_if`).
 
 ## 1. Pick the linter
 
@@ -15,6 +15,7 @@ tsuka, korsai, kotachi and jakiri share one output contract, so the loop below w
 | `Cargo.toml` | korsai | [references/korsai.md](references/korsai.md) |
 | `settings.gradle(.kts)` or `build.gradle(.kts)` with Kotlin | kotachi | [references/kotachi.md](references/kotachi.md) |
 | `settings.gradle(.kts)`, `build.gradle(.kts)` or `pom.xml` with Java | jakiri | [references/jakiri.md](references/jakiri.md) |
+| `go.mod` or `go.work` | gokage | [references/gokage.md](references/gokage.md) |
 
 A repo with several languages gets one run per linter, each on its own project root. Read the reference file before the first run: it says how to invoke the tool and what is particular to it. If the linter is not installed and the reference file has no way to run it without installing, ask the user whether to install it, then follow this plugin's `setup` skill.
 
@@ -43,13 +44,13 @@ Open the code at `location` and read the `evidence`. When the rule is new to you
 Close a finding with a real fix, a suppression with a true reason, or a question to the user. Never with a change whose only purpose is to make the finding go away:
 
 - renaming the code, wrapping it in another function, or splitting it so the check no longer matches;
-- a fake use: a dummy read, `void x`, `let _ = x`, or a test that only calls the code so it counts as used;
+- a fake use: a dummy read, `void x`, `let _ = x`, `_ = x`, or a test that only calls the code so it counts as used;
 - a call that passes `null` or a different argument only so a parameter looks needed;
-- `export`, `pub` or `public` on code that is not public API, or an entry point export for it;
+- `export`, `pub`, `public` or a capital first letter in Go on code that is not public API, or an entry point export for it;
 - moving code under a path the linter skips (`generated/`, `vendor/`, test directories), or marking it `@generated`;
-- looser types (`any`, `unknown`, `Any`) or casts that hide what the checker sees;
+- looser types (`any`, `unknown`, `Any`, `interface{}`) or casts that hide what the checker sees;
 - replacing a check that only a bug can fail (an index, an `unwrap`, a `!!`) with code that skips that case or takes a default: the bug goes quiet instead of away;
-- `--only`, `--ignore`, `--profile`, `--ignore-profile` or `--baseline` without the user asking, or an edit to `tsuka.toml`, kotachi's settings (`kotachi.toml`, or the `kotachi { }` block in `settings.gradle(.kts)`), jakiri's settings (`jakiri.toml`, the `jakiri { }` block in `settings.gradle(.kts)`, or the Maven plugin's `<configuration>` and `-Djakiri.*` equivalents of these flags) or korsai's settings (`[workspace.metadata.korsai]` or `[package.metadata.korsai]` in any `Cargo.toml`, or `korsai.toml`);
+- `--only`, `--ignore`, `--profile`, `--ignore-profile` or `--baseline` without the user asking, or an edit to `tsuka.toml`, kotachi's settings (`kotachi.toml`, or the `kotachi { }` block in `settings.gradle(.kts)`), jakiri's settings (`jakiri.toml`, the `jakiri { }` block in `settings.gradle(.kts)`, or the Maven plugin's `<configuration>` and `-Djakiri.*` equivalents of these flags) korsai's settings (`[workspace.metadata.korsai]` or `[package.metadata.korsai]` in any `Cargo.toml`, or `korsai.toml`) or `gokage.toml`;
 - a suppression whose reason is made up, vague ("needed", "intentional") or only restates the rule.
 
 If the honest fix is too big for now, say so and leave the finding open.
