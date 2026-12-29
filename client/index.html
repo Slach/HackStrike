@@ -3547,11 +3547,22 @@
       .hv-ring-btn:active {
         background: rgba(55, 255, 155, 0.35);
       }
-      /* Легенда-ореол на кружочке: как на плитке дока, в левом верхнем углу */
+      /* Легенда-ореол по центру кружочка, вокруг двухбуквенной подписи
+         (owner 2026-12-29): ореол — фон кнопки, подпись поверх */
+      .hv-ring-btn {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .hv-ring-label {
+        position: relative;
+        z-index: 1;
+      }
       .hv-ring-legend {
         position: absolute;
-        top: -7px;
-        left: -7px;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
         pointer-events: none;
       }
       /* §15.50 (решение owner 2026-12-29: «спарк рисуется фоном под надписями

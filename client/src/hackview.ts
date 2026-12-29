@@ -3745,8 +3745,7 @@ export class HackView {
       const b = el('button', 'hv-ring-btn')
       b.dataset.key = key
       b.dataset.ang = String(ang)
-      b.textContent = label
-      b.append(this.ringLegend(prog))
+      b.append(txt('span', 'hv-ring-label', label), this.ringLegend(prog))
       b.addEventListener('click', (e) => {
         e.stopPropagation()
         this.hideRing()
@@ -3787,9 +3786,9 @@ export class HackView {
     const halo = DOCK_HALO[prog] ?? 'svg-scan'
     const r = (DOCK_R[prog] ?? NM_R.vulned) * DOCK_RING_K * 0.5
     const s = svgEl('svg')
-    s.setAttribute('width', '20')
-    s.setAttribute('height', '20')
-    s.setAttribute('viewBox', '-10 -10 20 20')
+    s.setAttribute('width', '30')
+    s.setAttribute('height', '30')
+    s.setAttribute('viewBox', '-15 -15 30 30')
     s.classList.add('hv-ring-legend')
     const c = svgEl('circle')
     c.setAttribute('cx', '0')
