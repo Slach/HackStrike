@@ -2768,6 +2768,20 @@
         background: #04140b;
         box-shadow: 0 0 24px rgba(1, 8, 4, 0.9);
       }
+      /* закрытый лог: узкая кнопка на его месте, иначе назад хода нет */
+      .hv-log-open {
+        flex: none;
+        align-self: flex-start;
+        padding: 6px 8px;
+        border: 1px solid rgba(55, 255, 155, 0.35);
+        border-radius: 6px;
+        background: rgba(2, 16, 9, 0.9);
+        color: #37ff9b;
+        font: 600 12px/1 ui-monospace, Menlo, Consolas, monospace;
+        letter-spacing: 1px;
+        cursor: pointer;
+        writing-mode: vertical-rl;
+      }
       .hv-log-head {
         display: flex;
         align-items: center;
@@ -3579,6 +3593,9 @@
       }
       body.touch #hackview:not(.dock-open) .hv-run { display: none; }
       body.touch .hv-run .hv-btn {
+        flex: 0 0 calc((100% - 8px) / 3); /* портрет: 3 в ряду */
+        min-width: 0;
+        overflow: hidden;
         min-height: 38px;
         padding: 6px 5px;
         font-size: 13px;
@@ -3590,7 +3607,7 @@
         padding-bottom: 2px;
       }
       @media (orientation: landscape) and (min-width: 600px) {
-        body.touch .hv-run { grid-template-columns: repeat(5, 1fr); }
+        body.touch .hv-run .hv-btn { flex-basis: calc((100% - 16px) / 5); } /* ландшафт: 5 в ряду */
         body.touch .hv-run .hv-btn { font-size: 14px; }
         /* §15.29: landscape-док тоньше — табы-чипы 36px (44 в портрете),
            ряд кнопок 2×44+6 (gap 4), deck-wrap gap 4: ~14 px карте */
@@ -3613,10 +3630,10 @@
         body.touch .hv-run .hv-btn {
           position: relative;
           flex: 0 0 calc((100% - 12px) / 4);
-          align-items: center;
+          align-items: flex-end; /* имя — по нижнему краю (ревебр owner) */
           justify-content: center;
           min-height: 48px;
-          padding: 6px 2px;
+          padding: 16px 2px 6px; /* сверху — место кольцу в углу */
           font-size: 11px;
           letter-spacing: 0.5px;
           text-align: center;
@@ -3783,8 +3800,10 @@
       body.touch .hv-op-name { font-weight: 700; flex: 0 1 auto; }
       body.touch .hv-op-st { flex: 1 1 auto; text-align: right; opacity: 0.8; }
       /* прогресс (ревебр owner «градиентная progressbar в фоне чипа,
-         закрашивает его постепенно; кружочек не нужен»): ::before — полоса
-         градиентом слева направо шириной --p, текст поверх */
+         закрашивает его постепенно; кружочек не нужен»; ред.: «цвет от
+         жёлтого в зелёный после 100%, при отказе — от жёлтого в красный»):
+         ::before — полоса ФОНА чипа, пока идёт — жёлтая (и растёт), на
+         финише весь фон — жёлто-зелёный градиент, отказ — жёлто-красный */
       body.touch .hv-op {
         position: relative;
         isolation: isolate;

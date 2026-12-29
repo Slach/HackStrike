@@ -384,6 +384,7 @@ const en: Record<MsgKey, string> = {
   'hv.log.wide': 'FULL WIDTH',
   'hv.log.narrow': 'BACK TO COLUMN',
   'hv.log.close': 'CLOSE LOG',
+  'hv.log.open': 'OPEN LOG',
   'hv.log.pick': 'SET AS TARGET AND OPEN TAB',
   'hv.log.empty': 'NOTHING YET',
   'hv.denied.short': 'DENIED',

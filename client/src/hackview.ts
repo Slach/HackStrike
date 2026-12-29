@@ -546,6 +546,9 @@ export class HackView {
   private logBody: HTMLDivElement
   private logOpen = false
   private logWide = false
+  /** Игрок закрыл лог сам: новые события его не распахивают, только кнопка. */
+  private logManual = false
+  private logOpenBtn!: HTMLButtonElement
   private logline: HTMLElement | null = null
   /** §15.45 (ревебр owner «кнопки в cyberspace слишком здоровые, netmap
    *  вообще не видно; давай не только уменьшением отступов»): на тач док —
@@ -763,7 +766,17 @@ export class HackView {
     // «непонятно, как из log выйти»): крупная подписанная кнопка
     close.textContent = IS_TOUCH ? `× ${t('hv.log.close')}` : '×'
     close.title = t('hv.log.close')
-    close.addEventListener('click', () => this.logHide())
+    close.addEventListener('click', () => {
+      this.logManual = true
+      this.logHide()
+    })
+    this.logOpenBtn = el('button', 'hv-log-open hidden')
+    this.logOpenBtn.textContent = t('hv.log.title')
+    this.logOpenBtn.title = t('hv.log.open')
+    this.logOpenBtn.addEventListener('click', () => {
+      this.logManual = false
+      this.logShow()
+    })
     logHead.append(wide, close)
     this.logBody = el('div', 'hv-log-body')
     if (!IS_TOUCH) {
@@ -843,6 +856,7 @@ export class HackView {
     this.logBody.querySelectorAll<HTMLElement>('.hv-log-row').forEach((n) => n.remove())
     this.logLast = null
     this.logWide = false
+    this.logManual = false
     this.log.classList.remove('wide')
     this.logHide()
     // Дедупликаторы тостов-«находок» живут в синглтоне страницы и переживали
@@ -2026,7 +2040,7 @@ export class HackView {
   }
 
   /** §15.45: полоса — живое зеркало карточек операций (this.toasts): чип =
-   *  кольцо-прогресс + заголовок + статус. Идущие — в порядке запуска, затем
+   *  заголовок + статус, прогресс — заливка фоном. Идущие — в порядке запуска, затем
    *  завершённые (новые раньше), всего 4, остаток — «+N» (тап открывает лог).
    *  Тап по идущему — лог, по завершённому — убрать. Любое изменение карточек
    *  (2 Гц прогресс, классы ok/fail) приходит через MutationObserver. */
@@ -2246,9 +2260,10 @@ export class HackView {
   /** Десктоп: лог свёрнут до первого события и раскрыт, пока игрок его не
    *  закроет (owner 2026-12-26: «сворачен до события»). */
   private logShow(): void {
-    if (IS_TOUCH || this.logOpen) return
+    if (IS_TOUCH || this.logOpen || this.logManual) return
     this.logOpen = true
     this.log.classList.remove('hidden')
+    this.logOpenBtn.classList.add('hidden')
   }
 
   private logHide(): void {
@@ -2258,6 +2273,7 @@ export class HackView {
     }
     this.logOpen = false
     this.log.classList.add('hidden')
+    this.logOpenBtn.classList.remove('hidden')
   }
 
   /** Тап: строка статуса над пейнами — последняя строка лога; отказ
@@ -3632,7 +3648,7 @@ export class HackView {
     const cols = el('div', 'hv-cols')
     if (IS_TOUCH) cols.append(this.buildLogBox())
     cols.append(grid)
-    if (!IS_TOUCH) cols.append(this.log)
+    if (!IS_TOUCH) cols.append(this.log, this.logOpenBtn)
     main.append(cols)
 
     const foot = el('div', 'hv-foot')
@@ -3812,12 +3828,9 @@ export class HackView {
     b.append(k, txt('span', 'hv-btn-name', name))
     b.addEventListener('click', () => {
       onClick()
-      // §15.45: на тапе запуск сворачивает док — карте возвращается место,
-      // прогресс операции живёт в чипе полосы
-      if (IS_TOUCH) {
-        this.dockOpen = false
-        this.schedule(() => this.render())
-      }
+      // §15.45 (ред.): запуск док НЕ сворачивает — по выбранной цели идёт
+      // серия действий (скан → троян → cp); свёрнут, когда цели нет
+      if (IS_TOUCH) this.schedule(() => this.render())
     })
     return b
   }

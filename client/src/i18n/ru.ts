@@ -381,6 +381,7 @@ const ru = {
   'hv.log.wide': 'НА ВСЮ ШИРИНУ',
   'hv.log.narrow': 'ОБРАТНО КОЛОНКОЙ',
   'hv.log.close': 'СВЕРНУТЬ ЛОГ',
+  'hv.log.open': 'ОТКРЫТЬ ЛОГ',
   'hv.log.pick': 'ВЫБРАТЬ ЦЕЛЬЮ И ОТКРЫТЬ ЗАКЛАДКУ',
   'hv.log.empty': 'ПОКА ПУСТО',
   'hv.denied.short': 'ОТКАЗ',

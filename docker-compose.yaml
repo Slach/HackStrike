@@ -28,7 +28,7 @@ services:
         set -xe
         # NB: `zrok2 status` exits 0 even without an enabled environment,
         # so probe the env file zrok2 enable creates instead.
-        test -s "$$HOME/.zrok/environment.json" || zrok2 enable "$$ZROK2_ENABLE_TOKEN"
+        test -s "$$HOME/.zrok2/environment.json" || zrok2 enable "$$ZROK2_ENABLE_TOKEN"
         zrok2 create name -n public "$$ZROK_SHARE_NAME" >/dev/null 2>&1 || true
         exec zrok2 share public "$$ZROK_TARGET" -n "public:$$ZROK_SHARE_NAME" --headless
     volumes:
