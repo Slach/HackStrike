@@ -4824,6 +4824,37 @@
       /* ── Кооп «СПУСК» (ГДД §18): режим на join, HUD этажа, интро, диалог,
          пятнашки-портрет, тосты ── */
       #modeSeg.locked { pointer-events: none; opacity: 0.45; }
+      /* Слот «ряд команд / описание коопа» (owner 2026-12-29: «при смене
+         h2dm1 <-> firebird скачет высота join — надпись и кнопки разной
+         высоты»). Оба элемента — в одной ячейке; скрытый (.hidden из
+         hud.setModeUi) остаётся в потоке невидимым: высота слота равна
+         большему из двух в любом режиме. */
+      #modeSlot,
+      #tagSlot {
+        display: grid;
+      }
+      #modeSlot > *,
+      #tagSlot > * {
+        grid-area: 1 / 1;
+      }
+      #tagSlot > .tag.hidden {
+        display: block !important;
+        visibility: hidden;
+      }
+      #modeSlot > .joinRow.hidden {
+        display: flex !important;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      #modeSlot > #coopBlurb.hidden {
+        display: block !important;
+        visibility: hidden;
+      }
+      /* Строка статуса под кнопками («ЗАГРУЗКА КАРТЫ…») появляется и
+       * исчезает при смене режима — место под неё занято всегда */
+      #joinStatus {
+        min-height: 1.5em;
+      }
       #coopBlurb { margin: 4px 0 10px; font-size: 12px; line-height: 1.5; }
       /* Полоса HUD коопа (ред. 2026-12-26, owner: «на телефоне пол экрана»):
          этаж · волна · дроиды · счёт одной строкой, цель — одна строка с
@@ -5044,8 +5075,12 @@
     <div id="joinScreen" class="overlay">
       <div class="panel">
         <h1 class="logo">HACKSTRIKE</h1>
-        <div class="tag" id="arenaTag" data-i18n="join.arenaTag">M2 // КИБЕР-БАЗИС</div>
-        <div class="tag hidden" id="coopTag" data-i18n="join.coopTag">СПУСК // КООП 1–4 · 60 МИН</div>
+        <!-- Подпись режима — тот же приём, что #modeSlot: обе в одной ячейке,
+             высота под большую (длинная подпись коопа переносится строкой) -->
+        <div id="tagSlot">
+          <div class="tag" id="arenaTag" data-i18n="join.arenaTag">M2 // КИБЕР-БАЗИС</div>
+          <div class="tag hidden" id="coopTag" data-i18n="join.coopTag">СПУСК // КООП 1–4 · 60 МИН</div>
+        </div>
         <!-- Язык интерфейса: выбор запоминается (localStorage), по умолчанию
              подсказка User-Agent (i18n/detectLang). Флаги — inline SVG: эмодзи
              флагов не рисуются на Windows. -->
@@ -5066,14 +5101,19 @@
           <input id="nameInput" maxlength="16" spellcheck="false" autocomplete="off" />
         </div>
         <div id="joinCards" class="cards"></div>
-        <div class="joinRow seg" id="teamSeg">
-          <button type="button" data-team="0" class="segBtn t0">(W)HITEHAT</button>
-          <button type="button" data-team="-1" class="segBtn on">(A)UTO</button>
-          <button type="button" data-team="1" class="segBtn t1">(B)LACKHAT</button>
+        <!-- Слот «команды или описание коопа»: оба в одной ячейке grid, скрытый
+             невидим, но в потоке — высота слота всегда как у большего и не
+             скачет при смене режима (owner 2026-12-29) -->
+        <div id="modeSlot">
+          <div class="joinRow seg" id="teamSeg">
+            <button type="button" data-team="0" class="segBtn t0">(W)HITEHAT</button>
+            <button type="button" data-team="-1" class="segBtn on">(A)UTO</button>
+            <button type="button" data-team="1" class="segBtn t1">(B)LACKHAT</button>
+          </div>
+          <!-- Описание коопа — на месте кнопок команд (в коопе команда одна,
+               ряд скрыт): владелец 2026-12-29, иначе текст толкал вниз/налезал -->
+          <div id="coopBlurb" class="dim hidden" data-i18n="join.coopBlurb">Одна команда, 1–4 игрока (соло — можно): спуск на 10 этажей подземного датацентра к изначальным весам ИИ. Дроиды волнами, ловушки, ЭМИ, взлом дроидов.</div>
         </div>
-        <!-- Описание коопа — на месте кнопок команд (в коопе команда одна,
-             ряд скрыт): владелец 2026-12-29, иначе текст толкал вниз/налезал -->
-        <div id="coopBlurb" class="dim hidden" data-i18n="join.coopBlurb">Одна команда, 1–4 игрока (соло — можно): спуск на 10 этажей подземного датацентра к изначальным весам ИИ. Дроиды волнами, ловушки, ЭМИ, взлом дроидов.</div>
         <!-- §15.37: плашка-возврат инструкции (после закрытия модалки путь
              обратно; в standalone прячется — hud.ts решает по детекту) -->
         <button id="pwaBanner" class="btn small ghost pwaBanner hidden" type="button"><span class="btnIco">↓</span><span data-i18n="join.installBanner">УСТАНОВИТЬ ДЛЯ УДОБНОЙ ИГРЫ</span></button>
