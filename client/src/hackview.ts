@@ -565,6 +565,15 @@ export class HackView {
    *  док при этом остаётся как есть (серия действий). */
   private ring: HTMLElement | null = null
   private ringOpen = false
+  /** Кольцо программ вокруг узла (§15.51): по умолчанию включено на таче,
+   *  настройки гасят — тогда тап по узлу как прежде (док, без центрирования). */
+  private ringMenuOn = true
+
+  /** Настройка из модалки на join (main при deploy, как invertY). */
+  setRingMenuOn(on: boolean): void {
+    this.ringMenuOn = on
+    if (!on) this.hideRing()
+  }
   /** Таб, для которого док открывался автоматически: смена активного таба
    *  на устройство открывает док один раз, пока владелец его не свернул. */
   private dockTabKey: string | null = null
@@ -3676,7 +3685,7 @@ export class HackView {
     if (dockBtn !== null && dockBtn !== undefined) this.renderBarDock(dockBtn)
     this.scheduleBarSync()
     // render перестроила неткарту — кольцо перевешиваем на новый узел
-    if (IS_TOUCH && this.ringOpen && this.target !== null) {
+    if (IS_TOUCH && this.ringMenuOn && this.ringOpen && this.target !== null) {
       const dev = this.target
       const c = this.root.querySelector<SVGCircleElement>(`circle.svg-node[data-dev="${dev}"]`)
       if (c !== null) this.showRing(dev, c)
@@ -3720,7 +3729,7 @@ export class HackView {
    *  иконке — запуск на эту цель. Позиционирование — в следующем кадре,
    *  когда раскладка (открытый док) уже устоялась. */
   private showRing(dev: string, node: SVGCircleElement): void {
-    if (!IS_TOUCH) return
+    if (!IS_TOUCH || !this.ringMenuOn) return
     this.hideRing()
     this.ringOpen = true
     // Кольцо — быстрый путь вместо дока: пока оно открыто, док свёрнут
@@ -5768,7 +5777,7 @@ export class HackView {
           return
         }
         this.target = d.id
-        if (IS_TOUCH) {
+        if (IS_TOUCH && this.ringMenuOn) {
           this.dockManual = null
           // owner 2026-12-29: карта смещается, чтобы узел был в центре,
           // и вокруг него — кольцо программ (перевешивается в render)

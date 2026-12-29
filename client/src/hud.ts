@@ -480,6 +480,7 @@ export class Hud {
     join: byId('joinScreen'),
     name: byId<HTMLInputElement>('nameInput'),
     invertY: byId<HTMLInputElement>('invertY'),
+    ringMenu: byId<HTMLInputElement>('ringMenu'),
     lookSens: byId<HTMLInputElement>('lookSens'),
     lookSensVal: byId('lookSensVal'),
     ctlScale: byId<HTMLInputElement>('ctlScale'),
@@ -572,6 +573,11 @@ export class Hud {
   /** Vertical mouse inversion, persisted across sessions (client-side only). */
   get invertYOn(): boolean {
     return this.el.invertY.checked
+  }
+  /** Кольцо программ вокруг узла неткарты (§15.51, только тач): по умолчанию
+   *  включено, выключение возвращает док как прежде. */
+  get ringMenuOn(): boolean {
+    return this.el.ringMenu.checked
   }
 
   /** Множитель чувствительности взгляда (0.3..4.0, слайдер §15.5). */
@@ -680,6 +686,7 @@ export class Hud {
     })
     buildCards(this.el.deathCards, this.deathCls, (c) => (this.deathCls = c))
     this.el.invertY.checked = localStorage.getItem('hs.invertY') === '1'
+    this.el.ringMenu.checked = localStorage.getItem('hs.ringMenu') !== '0'
     this.reapplySens()
     this.el.lookSens.addEventListener('input', () => this.applySens())
     this.reapplyCtl()
@@ -977,6 +984,9 @@ export class Hud {
     }
     this.el.invertY.addEventListener('change', () => {
       localStorage.setItem('hs.invertY', this.el.invertY.checked ? '1' : '0')
+    })
+    this.el.ringMenu.addEventListener('change', () => {
+      localStorage.setItem('hs.ringMenu', this.el.ringMenu.checked ? '1' : '0')
     })
     this.el.name.addEventListener('input', () => this.refreshDeploy())
     this.el.name.addEventListener('keydown', (e) => {

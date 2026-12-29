@@ -4499,6 +4499,14 @@
       body.touch .tapRow {
         display: flex;
       }
+      /* §15.51: кольцо программ вокруг узла — только на таче, по умолчанию
+         включено; отключение — поведение дока как прежде */
+      .ringRow {
+        display: none;
+      }
+      body.touch .ringRow {
+        display: flex;
+      }
       .setLabel {
         font-size: 11px;
         letter-spacing: 1px;
@@ -5278,6 +5286,9 @@
             <input id="tapScale" type="range" min="100" max="180" step="10" value="100" />
             <span id="tapScaleVal" class="setVal">1.0×</span>
           </div>
+          <!-- §15.51: кольцо программ вокруг узла неткарты (тап) — опционально,
+               по умолчанию включено; только на таче -->
+          <label class="chk ringRow"><input id="ringMenu" type="checkbox" checked /><span data-i18n="set.ringMenu">КОЛЬЦО ПРОГРАММ</span></label>
           <!-- §15.22: label «ПРИМЕНИТЬ» (ревебр owner) — изменения и так live,
                кнопка фиксирует и выходит; id прежний (settingsClose) -->
           <button id="settingsClose" class="btn small" type="button" data-i18n="set.apply">ПРИМЕНИТЬ</button>

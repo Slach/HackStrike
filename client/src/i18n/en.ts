@@ -46,6 +46,7 @@ const en: Record<MsgKey, string> = {
   'set.sensCross': ' CROSSHAIR',
   'set.ctlSize': 'CONTROL SIZE',
   'set.tapZone': 'TAP AREA',
+  'set.ringMenu': 'PROGRAM RING',
   'set.apply': 'APPLY',
 
   // ── PWA install ──────────────────────────────────────────────────────

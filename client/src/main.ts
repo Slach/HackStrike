@@ -1287,6 +1287,7 @@ hud.reapplySens() // конструктор Hud отработал до этой
 hud.onJoin = (name, cls, team) => {
   myCls = cls
   controls.setInvertY(hud.invertYOn) // settings checkbox on the join screen
+  hackview.setRingMenuOn(hud.ringMenuOn) // кольцо программ (§15.51, тач)
   sock.join(name, cls, team, gameMode()) // mode выбирает комнату на сервере (§18.1)
   // The deploy click is a user gesture: grab the mouse right away, no extra
   // "click to lock" step.
