@@ -3735,7 +3735,7 @@ export class HackView {
     for (const [key, name, prog] of DOCK_PROGS) {
       progs.push([key, name.slice(0, 2), prog, () => this.runProgAt(prog, dev)])
     }
-    progs.push(['', t('hv.data').slice(0, 4), 'data', () => this.dataEntry()])
+    progs.push(['', 'DT', 'data', () => this.dataEntry()]) // owner: DT, не DATA — как остальные двухбуквенные
     if (gameMode() === 'coop') {
       progs.push(['', 'RK', 'rootkit', () => this.runProgAt('rootkit', dev)])
     }
@@ -5770,7 +5770,11 @@ export class HackView {
         this.target = d.id
         if (IS_TOUCH) {
           this.dockManual = null
-          this.showRing(d.id, c)
+          // owner 2026-12-29: карта смещается, чтобы узел был в центре,
+          // и вокруг него — кольцо программ (перевешивается в render)
+          this.netmapCenter = { x: cx, y: cy }
+          this.hideRing()
+          this.ringOpen = true
         }
         this.schedule(() => this.render())
       })
