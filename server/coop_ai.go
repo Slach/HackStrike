@@ -66,12 +66,11 @@ func (w *world) doorShut(d *device) {
 
 // aiEvent — замеченное ИИ событие на устройстве.
 type aiEvent struct {
-	dev    string
-	who    uint64
-	ev     string
-	at     time.Time
-	prio   int
-	urgent bool // ответ antivirus (защита) — раньше отбивки
+	dev  string
+	who  uint64
+	ev   string
+	at   time.Time
+	prio int
 }
 
 // aiState — память ИИ.
@@ -172,7 +171,7 @@ func (w *world) aiNotice(devID string, who uint64, ev string) {
 	if !d.watcherBy[aiID] && d.owner != aiID {
 		return
 	}
-	a.pending = append(a.pending, aiEvent{dev: devID, who: who, ev: ev, at: w.now(), prio: w.aiRank(d), urgent: ev == "trojan" || ev == "vulnscan"})
+	a.pending = append(a.pending, aiEvent{dev: devID, who: who, ev: ev, at: w.now(), prio: w.aiRank(d)})
 	if len(a.pending) > aiQueueCap {
 		a.pending = a.pending[len(a.pending)-aiQueueCap:]
 	}

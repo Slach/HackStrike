@@ -4005,7 +4005,7 @@ func TestMatchResetCyberState(t *testing.T) {
 	d1 := w.cyber.devices["d1"]
 	d1.open = true
 	srv := w.cyber.devices["doorkey"]
-	srv.jobs = append(srv.jobs, &devJob{id: 1, data: "x", mb: 10, by: h.id, team: h.team, progress: 5})
+	srv.jobs = append(srv.jobs, &devJob{data: "x", mb: 10, by: h.id, team: h.team, progress: 5})
 	h.scanned["netsafe"] = true
 	w.matchActive = false
 	w.matchRestartAt = w.now().Add(matchRestartDelay)

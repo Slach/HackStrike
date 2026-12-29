@@ -1,7 +1,9 @@
 package main
 
 import (
+	"maps"
 	"math/rand"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,8 +51,6 @@ type world struct {
 	doorKeyName     string
 	doorKeyCode     string
 	doorKeyPrevCode string
-	// doorKeyNameLocked — тестовый хук: не сбрасывать поколение на старте матча.
-	doorKeyNameLocked bool
 
 	// doorCodes — коды, УЗНАННЫЕ командой через decrypt (§16.4: «команда
 	// получает код навсегда»): HUD «КОД D3», переживает смерть игрока,
@@ -290,9 +290,7 @@ func (w *world) startMatchIfNeeded() {
 		// §16.5: новый раунд — новое поколение door_key, старые поколения
 		// (DOORKEY и деки) из прошлого матча не переезжают. Коды, узнанные
 		// командами (§16.4), тоже матч-специфичны.
-		if !w.doorKeyNameLocked {
-			w.resetDoorKey()
-		}
+		w.resetDoorKey()
 		w.resetCyberMatchState()
 		w.doorCodes = map[int]string{}
 		w.safeCodes = map[int]string{}
@@ -557,9 +555,6 @@ func (w *world) handleInput(pl *player, msg message) {
 	}
 	pl.yaw = num(msg, "yaw")
 	pl.pitch = clampPitch(num(msg, "pitch"))
-	if seq := num(msg, "seq"); seq > 0 {
-		pl.inputSeq = uint64(seq)
-	}
 	if keys, ok := msg["keys"].(map[string]any); ok {
 		next := keysState{
 			w:        keyBool(keys, "w"),
@@ -813,11 +808,7 @@ func (w *world) snapProps() []any {
 }
 
 func (w *world) broadcastSnap() {
-	ids := make([]uint64, 0, len(w.players))
-	for id := range w.players {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	ids := slices.Sorted(maps.Keys(w.players))
 	players := make([]snapPlayer, 0, len(ids))
 	for _, id := range ids {
 		p := w.players[id]
@@ -870,11 +861,7 @@ func (w *world) coopPropsSnap() []any {
 		b := &cp.bridges[i]
 		out = append(out, message{"id": b.id, "kind": "bridge", "x": round3(b.x), "y": round3(b.top), "z": round3(b.z)})
 	}
-	ids := make([]string, 0, len(cp.relays))
-	for id := range cp.relays {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
+	ids := slices.Sorted(maps.Keys(cp.relays))
 	for _, id := range ids {
 		r := cp.relays[id]
 		out = append(out, message{"id": r.id, "kind": "relay", "hp": r.hp, "dead": r.dead})

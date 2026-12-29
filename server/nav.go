@@ -1,8 +1,9 @@
 package main
 
 import (
+	"maps"
 	"math"
-	"sort"
+	"slices"
 )
 
 // Навигационная сетка дроидов (ГДД §18.2): считается при загрузке из тех же
@@ -136,7 +137,7 @@ func buildWalkGrid(m *gameMap) *walkGrid {
 	for k, tops := range support {
 		x, z := 0.25+navCell*float64(k.ix), 0.25+navCell*float64(k.iz)
 		var free []int
-		for _, t := range sortedTops(tops) {
+		for _, t := range slices.Sorted(maps.Keys(tops)) {
 			body := aabb{
 				min: vec3{x - half, float64(t)/100 + 0.01, z - half},
 				max: vec3{x + half, float64(t)/100 + playerHeight + 0.01, z + half},
@@ -150,15 +151,6 @@ func buildWalkGrid(m *gameMap) *walkGrid {
 		}
 	}
 	return g
-}
-
-func sortedTops(set map[int]bool) []int {
-	out := make([]int, 0, len(set))
-	for t := range set {
-		out = append(out, t)
-	}
-	sort.Ints(out)
-	return out
 }
 
 func (g *walkGrid) key(x, z float64) navKey {
@@ -260,21 +252,4 @@ func tracePath(prev map[navPt]navPt, last, from navPt) []navPt {
 		path = append([]navPt{n}, path...)
 	}
 	return append([]navPt{from}, path...)
-}
-
-// reachable — всё, что достижимо из from по allow (тесты связности).
-func (g *walkGrid) reachable(from navPt, allow navAllow) map[navPt]bool {
-	seen := map[navPt]bool{from: true}
-	queue := []navPt{from}
-	for len(queue) > 0 {
-		c := queue[0]
-		queue = queue[1:]
-		for _, n := range g.neighbors(c) {
-			if !seen[n] && allow(n) {
-				seen[n] = true
-				queue = append(queue, n)
-			}
-		}
-	}
-	return seen
 }

@@ -56,9 +56,8 @@ type droidAI struct {
 	repathAt   time.Time
 	lastShot   time.Time
 	stunUntil  time.Time // ЭМИ-оглушение (§18.6)
-	home       vec3
-	ally       bool   // перепрошит (rootkit, §18.7): team 0, слушается хозяина
-	owner      uint64 // хакер, перепрошивший дроида
+	ally       bool      // перепрошит (rootkit, §18.7): team 0, слушается хозяина
+	owner      uint64    // хакер, перепрошивший дроида
 	deadAt     time.Time
 	told       bool   // код шлюза уже извлечён из памяти
 	aiDefender bool   // это ИИ-защитник (§18.10), а не дроид: тела нет
@@ -249,7 +248,7 @@ func (w *world) spawnDroid(kind string, f int, pos vec3) *player {
 	b := &player{
 		id: id, name: fmt.Sprintf("%s-%d", t.label, droidSeq[kind]), team: 1, cls: "assault",
 		pos: pos, grounded: true, hp: t.hp, alive: true,
-		bot: &droidAI{kind: kind, floor: f, home: pos},
+		bot: &droidAI{kind: kind, floor: f},
 	}
 	w.players[id] = b
 	return b

@@ -4,7 +4,6 @@ import "time"
 
 // Классы и оружие — числа из ГДД §3.1/§3.3, менять только через ГДД.
 type weapon struct {
-	name     string
 	damage   int
 	interval time.Duration // минимальный интервал между выстрелами
 }
@@ -18,12 +17,12 @@ type classStats struct {
 var classes = map[string]classStats{
 	// sniper: ваншот всех, кроме heavy (2 выстрела) — ГДД §3.3; гейт
 	// «сначала зум» — клиентский (авто-зум ×1.5 через 0.1 с в поле зрения).
-	"sniper":  {hp: 100, speed: 5.5, weapon: weapon{name: "bolt", damage: 150, interval: 1200 * time.Millisecond}},
-	"assault": {hp: 125, speed: 6.5, weapon: weapon{name: "ar", damage: 10, interval: time.Second / 8}},
-	"heavy":   {hp: 200, speed: 4.5, weapon: weapon{name: "minigun", damage: 7, interval: time.Second / 12}},
+	"sniper":  {hp: 100, speed: 5.5, weapon: weapon{damage: 150, interval: 1200 * time.Millisecond}},
+	"assault": {hp: 125, speed: 6.5, weapon: weapon{damage: 10, interval: time.Second / 8}},
+	"heavy":   {hp: 200, speed: 4.5, weapon: weapon{damage: 7, interval: time.Second / 12}},
 	// hacker (§3.3): дефолт — пистолет; нож — переключение (Q, M2): melee
 	// 1.8 м, 60 урона, 1.2 с, перерубает кабели (§12.1).
-	"hacker": {hp: 100, speed: 6.0, weapon: weapon{name: "pistol", damage: 18, interval: time.Second / 3}},
+	"hacker": {hp: 100, speed: 6.0, weapon: weapon{damage: 18, interval: time.Second / 3}},
 }
 
 const defaultClass = "assault"
@@ -81,8 +80,7 @@ type player struct {
 	// прошлом из-за интерполяции снапшотов, сервер проверяет и отмотанный AABB.
 	posHist []vec3
 
-	inputSeq uint64
-	keys     keysState
+	keys keysState
 
 	lastShot         time.Time
 	inputCount       int // анти-спам: не более maxInputRate в секунду

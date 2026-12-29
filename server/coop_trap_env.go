@@ -6,9 +6,6 @@ import (
 	"time"
 )
 
-// d2 — горизонтальная дистанция между точками.
-func d2(a, b vec3) float64 { return math.Hypot(a[0]-b[0], a[2]-b[2]) }
-
 // ЭМИ-ловушка и затопление (ГДД §18.8). Общий каркас — coop_trap.go.
 
 const (

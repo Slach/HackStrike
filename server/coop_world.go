@@ -240,9 +240,6 @@ func (w *world) coopArmTraps() {
 	w.coopSpawnPatrols()
 	w.aiNew()
 	w.coopHeistArm()
-	for _, n := range w.cp.notes {
-		n.read = false
-	}
 }
 
 // coopResetMatch — новый матч: дроиды, этажи, реле, мосты, диалог.

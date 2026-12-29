@@ -64,21 +64,6 @@ func wishDir(yaw float64, k keysState) vec3 {
 // не мутировать карту при toggle.
 type blockFn func(aabb) bool
 
-// staticBlocked — геометрия карты + корпуса устройств (терминалы, камеры,
-// свитчи, SRV — тоже препятствия: сквозь них не проходим ни в игре, ни в
-// рейкастах мини-арен).
-func (m *gameMap) staticBlocked(b aabb) bool {
-	if m.overlapsAny(b) {
-		return true
-	}
-	for _, d := range m.deviceBoxes {
-		if boxesOverlap(b, d) {
-			return true
-		}
-	}
-	return false
-}
-
 // moveAxis — сдвиг по одной горизонтальной оси. При блоке: если игрок на
 // земле и препятствие не выше autostep (лестницы) — подняться на его верх.
 func (m *gameMap) moveAxis(pl *player, axis int, delta float64, blocked blockFn) {
@@ -154,12 +139,6 @@ func (m *gameMap) applyPhysics(pl *player, dt float64, blocked blockFn) {
 	} else {
 		pl.vy = 0 // упёрлись головой
 	}
-}
-
-// movePlayer — перемещение по статической геометрии (тестовые мини-арены).
-// Игровой мир ходит через world.movePlayer: он учитывает двери и джек-ин.
-func (m *gameMap) movePlayer(pl *player, dt float64) {
-	m.movePlayerBlocked(pl, dt, m.staticBlocked)
 }
 
 func (m *gameMap) movePlayerBlocked(pl *player, dt float64, blocked blockFn) {

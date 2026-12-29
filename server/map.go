@@ -29,7 +29,7 @@ type collider struct {
 
 type gameMap struct {
 	// deviceBoxes — корпуса устройств как препятствия (строит buildCyber,
-	// проверяет staticBlocked/doorBlocker): сеть и физика обязаны сойтись.
+	// проверяет doorBlocker): сеть и физика обязаны сойтись.
 	deviceBoxes []aabb
 
 	// dynamic — коллайдеры, двигающиеся каждый тик (платформы лифтов,

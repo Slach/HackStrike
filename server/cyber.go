@@ -8,8 +8,9 @@ package main
 import (
 	"fmt"
 	"log"
+	"maps"
 	"math"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -204,7 +205,6 @@ type dataItem struct {
 // результат падает в MEM хоста (перехват, §16.1). team запустившего —
 // константа матча: job/codes уходят команде даже после его смерти.
 type devJob struct {
-	id       int
 	data     string
 	mb       int
 	by       uint64
@@ -238,12 +238,14 @@ func memCapacityByKind(kind string) int {
 }
 
 type device struct {
-	id      string
-	kind    string // terminal|radio|switch|door|gas|camera
-	pos     vec3
-	radius  float64 // радио
-	cpu     float64
-	npu     float64
+	id     string
+	kind   string // terminal|radio|switch|door|gas|camera
+	pos    vec3
+	radius float64 // радио
+	//gokage:ignore write-only-field данные таблицы §12.2 (TFLOPS): графики загрузки устройств — M5, пока не читаются
+	cpu float64
+	npu float64
+	//gokage:ignore write-only-field данные таблицы §12.2 (MEM, МБ): графики загрузки устройств — M5, пока не читаются
 	ram     int
 	netMbps float64
 	box     aabb // дверь/газ: AABB объёма пропа
@@ -346,12 +348,11 @@ type logEntry struct {
 // кабель только визуализирует топологию и всегда цел. bw — пропускная
 // способность, МБ/с (§16.3): конкуренты за линк делят её по-честному.
 type cable struct {
-	id       string
-	fromDev  string
-	toDev    string
-	points   []vec3
-	wireless bool    // радио-аплинк: на карте рисуется пунктиром
-	bw       float64 // МБ/с (магистраль 40 / доступ 20 / ветка 10 / радио 5)
+	id      string
+	fromDev string
+	toDev   string
+	points  []vec3
+	bw      float64 // МБ/с (магистраль 40 / доступ 20 / ветка 10 / радио 5)
 }
 
 // physafeState — физический сейф (§16.6, итерация 7): офлайн (вне графа
@@ -592,11 +593,10 @@ func buildCyber(m *gameMap) *cyberState {
 			continue
 		}
 		cs.cables = append(cs.cables, &cable{
-			id:       p.ID + "-uplink",
-			fromDev:  p.ID,
-			toDev:    best.id,
-			wireless: true,
-			bw:       radioUplinkBW, // §16.3: радио 5 — бутылочное горло самой точки
+			id:      p.ID + "-uplink",
+			fromDev: p.ID,
+			toDev:   best.id,
+			bw:      radioUplinkBW, // §16.3: радио 5 — бутылочное горло самой точки
 		})
 	}
 	return cs
@@ -614,24 +614,6 @@ func (cs *cyberState) neighbors(id string) []string {
 		}
 	}
 	return out
-}
-
-// reachable — BFS от устройства по графу кабелей (portscan, §12.4).
-// Радио-точка изолирована: BFS от неё находит только её саму.
-func (cs *cyberState) reachable(from string) map[string]bool {
-	seen := map[string]bool{from: true}
-	queue := []string{from}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		for _, n := range cs.neighbors(cur) {
-			if !seen[n] {
-				seen[n] = true
-				queue = append(queue, n)
-			}
-		}
-	}
-	return seen
 }
 
 // reachableFor — BFS «для конкретного хакера» (§13.5, сегментация): чужой
@@ -775,17 +757,6 @@ func (cs *cyberState) widestPath(from, to string, blocked func(string) bool) []s
 			}
 		}
 	}
-}
-
-// jackTarget — устройство джек-ина (§12.1 «дорогой вход»): ЛЮБОЕ сетевое
-// устройство, чей порт в радиусе (точка входа — терминал 2 м / радио свой;
-// прочие — 2 м, горизонтальная дистанция: камеры висят на кронштейнах).
-// При конкуренции (камера над дверным проёмом) побеждает та, НА КОТОРУЮ
-// СМОТРИМ — конус ~25° вокруг взгляда (плейтест 2026-11-17: «стоял у D1,
-// а джекнулся в CAM3 над проёмом»); вне конуса — ближайшая.
-func (w *world) jackTarget(pl *player) *device {
-	dev, _ := w.jackTargetScored(pl)
-	return dev
 }
 
 // jackTargetScored — джек-цель + «сила прицела»: score = dot с взглядом
@@ -2156,7 +2127,7 @@ func (w *world) handleDecrypt(pl *player, hostID, dataName string) {
 			return
 		}
 	}
-	dev.jobs = append(dev.jobs, &devJob{id: pl.nextProgID, data: dataName, mb: it.MB, by: pl.id, team: pl.team})
+	dev.jobs = append(dev.jobs, &devJob{data: dataName, mb: it.MB, by: pl.id, team: pl.team})
 	pl.nextProgID++
 	// Старт джобы палевен (§16.4): watcher'ы хоста триггерятся, команда
 	// сразу видит прогресс (job, prog=0).
@@ -2254,7 +2225,7 @@ func (w *world) hostCopyKeep(pl *player) {
 			done = done * (p.progress / p.work)
 		}
 		src.jobs = append(src.jobs, &devJob{
-			id: p.id, data: p.data, mb: p.mb, by: pl.id, team: pl.team,
+			data: p.data, mb: p.mb, by: pl.id, team: pl.team,
 			progress: done, dst: p.dst, mbps: p.mbps, enc: p.enc,
 		})
 		log.Printf("coop: copy %s->%s keeps running on %s after jackout (%.0f MB done)", p.dev, p.dst, p.dev, done)
@@ -3096,6 +3067,11 @@ func (w *world) completeProgram(pl *player, p *program) {
 			// если владелец не изменился (повторный trojan на своё).
 			ownerChanged := dev.owner != pl.id
 			dev.owner = pl.id // userland; двери дают владельцу toggle
+			// §18.10: ИИ отбил своё — контроллер возвращается в исходное
+			// состояние (дверь закрыта, ловушка включена, рубильник выключен)
+			if pl.bot != nil && pl.bot.aiDefender {
+				w.aiOnTrojanDone(dev)
+			}
 			// §13.5: новый trojan выкуривает чужой firewall — обход без
 			// тупика (взломщик получает и владение, и открытый вход).
 			if dev.firewalled != 0 && dev.firewalled != pl.id {
@@ -3253,12 +3229,7 @@ type scanSoft struct {
 // sortedWatcherUIDs — детерминированный порядок обхода watcherBy (снапшоты
 // сканов стабильны между тиками).
 func sortedWatcherUIDs(m map[uint64]bool) []uint64 {
-	uids := make([]uint64, 0, len(m))
-	for uid := range m {
-		uids = append(uids, uid)
-	}
-	sort.Slice(uids, func(i, j int) bool { return uids[i] < uids[j] })
-	return uids
+	return slices.Sorted(maps.Keys(m))
 }
 
 // sendScan — кибер-карта хакера: только открытые его portscan'ом устройства

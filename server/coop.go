@@ -40,7 +40,6 @@ type empField struct {
 type coopFloorState struct {
 	awake       bool
 	open        bool // шлюз этого этажа (дверь клетки) вскрыт
-	done        bool // команда уже спустилась глубже
 	waves       int
 	alive       int // живых враждебных дроидов на этаже
 	nextWaveAt  time.Time
@@ -61,7 +60,6 @@ type relayState struct {
 
 // pitZone — бездна (§18.9): объём на этаже ниже под проёмами у моста.
 type pitZone struct {
-	id    string
 	box   aabb
 	floor int // этаж, где стоит мост (сброс возвращает на его чекпойнт)
 }
@@ -81,11 +79,9 @@ type bridgeState struct {
 type noteState struct {
 	id    string
 	pos   vec3
-	floor int
 	gives string
 	part  []int // разряды кода лифта (0..5), которые открывает записка
 	text  string
-	read  bool
 }
 
 // coopState — всё состояние режима; трогает только горутина комнаты.
@@ -112,8 +108,6 @@ type coopState struct {
 	floodDebt   map[uint64]float64 // §18.8: накопленный урон утопления
 	pits        []pitZone
 	bridges     []bridgeState
-	core        vec3
-	hasCore     bool
 	traps       []trap               // ловушки (§18.8), порядок — порядок пропсов карты
 	ai          *aiState             // ИИ-защитник Firebird (§18.10)
 	heist       heistState           // кибер-хайст весов (§18.11)
@@ -179,7 +173,7 @@ func newCoopState(m *gameMap) *coopState {
 			}
 		case "pit":
 			cp.pits = append(cp.pits, pitZone{
-				id: p.ID, floor: coopFloorIndex(m, p.Pos[1]) - 1,
+				floor: coopFloorIndex(m, p.Pos[1]) - 1,
 				box: aabb{
 					min: vec3{p.Pos[0] - p.Size[0]/2, p.Pos[1] - p.Size[1]/2, p.Pos[2] - p.Size[2]/2},
 					max: vec3{p.Pos[0] + p.Size[0]/2, p.Pos[1] + p.Size[1]/2, p.Pos[2] + p.Size[2]/2},
@@ -190,8 +184,6 @@ func newCoopState(m *gameMap) *coopState {
 				id: p.ID, x: p.Pos[0], z: p.Pos[2], hx: p.Size[0] / 2, hz: p.Size[2] / 2, thick: p.Size[1],
 				top: p.Pos[1], yIn: p.Pos[1], yOut: p.Pos[1] + coopBridgeLift, target: p.Pos[1], sw: p.To,
 			})
-		case "core":
-			cp.core, cp.hasCore = vec3(p.Pos), true
 		case "tape":
 			cp.heist.tapeOn = true
 			cp.heist.tapeHome, cp.heist.tapeAt = vec3(p.Pos), vec3(p.Pos)
@@ -212,7 +204,7 @@ func newCoopState(m *gameMap) *coopState {
 			}
 		case "note":
 			cp.notes = append(cp.notes, &noteState{
-				id: p.ID, pos: vec3(p.Pos), floor: coopFloorIndex(m, p.Pos[1]),
+				id: p.ID, pos: vec3(p.Pos),
 				gives: p.Gives, part: p.Part, text: p.Text,
 			})
 		case "door", "lift":
@@ -432,7 +424,7 @@ func (w *world) coopWaveTick(now time.Time) {
 	for f := range cp.floors {
 		cp.floors[f].alive = alive[f]
 		fl := &cp.floors[f]
-		if !fl.awake || fl.done {
+		if !fl.awake {
 			continue
 		}
 		spec := &w.m.Floors[f].Wave
@@ -477,11 +469,6 @@ func coopWaveSize(base, humans int) int {
 // 2026-12-04, прежде — три).
 func coopWaveCap(base, humans int) int {
 	return 2 * coopWaveSize(base, humans)
-}
-
-// coopCodeOf — код группы (пусто, если такой группы нет на карте).
-func (w *world) coopCodeOf(group string) string {
-	return w.cp.codes[group]
 }
 
 // coopNextFloor — индекс этажа, на который ведёт шлюз с этажа f: этажом
@@ -578,7 +565,6 @@ func (w *world) coopReadNote(pl *player, n *noteState) bool {
 		fresh = !w.cp.known[n.gives]
 		w.coopReveal(n.gives, n.text)
 	}
-	n.read = true
 	return fresh
 }
 
@@ -658,21 +644,6 @@ func (w *world) coopSnapFor(pl *player) message {
 // coopSnap — срез режима для чекпойнта команды (широковещательная копия
 // снапшота; комната подменяет его персональным через coopSnapFor).
 func (w *world) coopSnap() message { return w.coopSnapFor(nil) }
-
-// coopShaftPowered — питание шахты включено (все рубильники, которых
-// требует needs: шахта; рубильник шлюза сюда не входит).
-func (w *world) coopShaftPowered() bool {
-	ids := w.cp.powerIDs
-	if len(ids) == 0 {
-		ids = w.cp.breakers
-	}
-	for _, id := range ids {
-		if !w.deviceOn(id) {
-			return false
-		}
-	}
-	return true
-}
 
 // coopLiftArrived — многоразовый лифт прибыл на верхний этаж: калитка
 // шахты открывается перед вышедшими (§18.4), если код шахты известен.
