@@ -216,6 +216,9 @@ export class TouchOverlay {
     act.textContent = t('touch.action')
     act.addEventListener('pointerdown', (e) => {
       e.preventDefault()
+      // §16.7: клавиатура замка / PHYSAFE — тот же перехват, что у Space в
+      // Controls.setKey (пад кода клиентский, серверу interact не нужен)
+      if (this.controls.interceptInteract()) return
       this.interactQueued = true
       this.onActivity?.() // edge interact уходит в ближайший же кадр, не со слота (§15.13)
     })

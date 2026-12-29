@@ -133,6 +133,12 @@ export class Controls {
   // tsuka-ignore[field-leak]: колбэк подключается main.ts один раз при сборке мира (после PropsView.build) и больше не меняется
   interactInterceptor: (() => boolean) | null = null
 
+  /** ДЕЙСТВИЕ, которое забирает UI (пад кода у замка, PHYSAFE): true —
+   * серверу не отправлять. Общий путь для Space и кнопки на таче. */
+  interceptInteract(): boolean {
+    return this.interactInterceptor !== null && this.interactInterceptor()
+  }
+
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (this.setKey(e.code, 1) && this.locked) e.preventDefault()
     // autorepeat (e.repeat) не флешим — состояние не менялось, слот 30 Гц
@@ -169,7 +175,7 @@ export class Controls {
         return true
       case 'Space':
         // rising edge у клавиатуры замка — отдаём UI, сервер джек-ина не видит.
-        if (v === 1 && this.interactInterceptor !== null && this.interactInterceptor()) {
+        if (v === 1 && this.interceptInteract()) {
           return true
         }
         this.keys.interact = v
