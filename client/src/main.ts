@@ -707,7 +707,10 @@ coopUI.onChangeModal = () => {
   if (coopUI.modal) {
     controls.resetKeys()
     touch?.reset()
-    if (document.pointerLockElement !== null) document.exitPointerLock()
+    // iOS Safari без Pointer Lock API: pointerLockElement там undefined, а не
+    // null — проверка «!== null» звала несуществующий exitPointerLock и обрывала
+    // открытие диалога (пустое окно, баг-репорт owner 2026-12-29)
+    if (document.pointerLockElement) document.exitPointerLock()
     if (playing) sock.sendInput(controls.keys, controls.yaw, controls.pitch) // отпустить удержанные клавиши на сервере
   } else if (playing && !menuOpen && !hackview.active) {
     controls.requestLock()
@@ -1045,7 +1048,7 @@ function hackviewOn(msg: JackinMsg): void {
   touch?.reset() // крестина/прицел скрыты CSS — не оставляем «удержание» (§15.1)
   // Курсор нужен для кликов по WM (карта сети, кнопки); upon jackout
   // pointer lock запрашивается снова из keydown-жеста.
-  if (document.pointerLockElement !== null) document.exitPointerLock()
+  if (document.pointerLockElement) document.exitPointerLock()
 }
 
 function hackviewOff(relock: boolean): void {
@@ -1376,7 +1379,7 @@ function gameMenu(open: boolean): void {
     hud.showMenu()
     controls.resetKeys()
     controls.setFrozen(true)
-    if (document.pointerLockElement !== null) document.exitPointerLock()
+    if (document.pointerLockElement) document.exitPointerLock()
   } else {
     hud.hideMenu()
     controls.setFrozen(false)

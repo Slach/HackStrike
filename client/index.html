@@ -2636,6 +2636,44 @@
       body.touch .codepad-display {
         font-size: 26px;
       }
+      /* §15.48 (баг-репорт owner «кривая кнопка открыть»): тач-правило выше
+         задавало width 68px всем кнопкам и перебивало width:auto у
+         ОТКРЫТЬ/ВЗЯТЬ на всю ширину — те стоят в 3 колонках, а были 68px. */
+      body.touch .codepad-key.ok,
+      body.touch .codepad-key.wide {
+        width: auto;
+      }
+      /* §15.48 (баг-репорт owner «клавиатура не влезает по горизонтали»):
+         ландшафт телефона (высота < 500) — пад в две колонки: слева дисплей
+         кода и статус, справа сетка. Кнопка остаётся тап-таргетом 56×40.
+         Замер WebKit 844×390: было 254×431 (низ за экраном) → влезает. */
+      @media (orientation: landscape) and (max-height: 500px) {
+        body.touch .codepad {
+          display: grid;
+          grid-template-columns: 1fr auto;
+          grid-template-areas:
+            'head head'
+            'disp grid'
+            'status grid';
+          column-gap: 16px;
+          row-gap: 4px;
+          justify-items: center;
+          align-items: center;
+        }
+        body.touch .codepad-head { grid-area: head; }
+        body.touch .codepad-display { grid-area: disp; }
+        body.touch .codepad-grid { grid-area: grid; }
+        body.touch .codepad-status { grid-area: status; }
+        body.touch .codepad-key {
+          width: 56px;
+          height: 40px;
+          font-size: 16px;
+        }
+        body.touch .codepad-key.ok,
+        body.touch .codepad-key.wide {
+          width: auto;
+        }
+      }
       .hv-menu-wrap {
         position: absolute;
         inset: 0;
@@ -4622,6 +4660,42 @@
       }
       body.touch #hpbar {
         height: 7px;
+      }
+      /* §15.48 (баг-репорт owner «наслоение элемента с 60 FPS: можно просто
+         нарисовать HP:200, FPS:60 — под мобилой этого достаточно»): плашка
+         игрока на таче — одна строка, без полосы HP и подписи класса; высота
+         ~24px, полоса коопа (top 94) больше не перекрывается. desktop прежний */
+      body.touch #vitals {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        width: auto;
+        padding: 3px 8px;
+      }
+      body.touch #clsLabelRow {
+        margin-bottom: 0;
+        white-space: nowrap;
+      }
+      body.touch #clsLabel,
+      body.touch #weaponTag,
+      body.touch #hpbar {
+        display: none;
+      }
+      body.touch #hpNum::before {
+        content: 'HP:';
+        opacity: 0.7;
+      }
+      body.touch #fpsChip {
+        margin-top: 0;
+        font-size: 11px;
+        white-space: nowrap;
+      }
+      /* В портрете полоса коопа (top 94) по ширине пересекается с левым
+         краем — плашка уходит под неё, левый низ свободен */
+      @media (orientation: portrait) {
+        body.touch #vitals {
+          top: calc(96px + env(safe-area-inset-top));
+        }
       }
       body.touch #killfeed {
         top: calc(124px + env(safe-area-inset-top));

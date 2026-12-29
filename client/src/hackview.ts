@@ -872,7 +872,7 @@ export class HackView {
    *  (баг owner 2026-12-20 «мышка больше не работает» при открытой деке).
    *  Любой клик/движение внутри деки отпускает захват. */
   private unlockHeal = (): void => {
-    if (document.pointerLockElement !== null) document.exitPointerLock()
+    if (document.pointerLockElement) document.exitPointerLock()
   }
 
   deactivate(): void {
