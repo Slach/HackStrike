@@ -3783,17 +3783,19 @@ export class HackView {
    *  кружочке»): тот же ореол, что на плитке дока (DOCK_HALO/DOCK_R), в
    *  миниатюре в левом верхнем углу кнопки. */
   private ringLegend(prog: string): SVGElement {
+    // owner 2026-12-29: кружок с легендой — сама граница кнопки, а не
+    // отдельный ореол внутри: радиус 18 — край 40px-кнопки, стиль ореола
+    // программы (цвет/пунктир) идёт по ободу
     const halo = DOCK_HALO[prog] ?? 'svg-scan'
-    const r = (DOCK_R[prog] ?? NM_R.vulned) * DOCK_RING_K * 0.5
     const s = svgEl('svg')
-    s.setAttribute('width', '30')
-    s.setAttribute('height', '30')
-    s.setAttribute('viewBox', '-15 -15 30 30')
+    s.setAttribute('width', '40')
+    s.setAttribute('height', '40')
+    s.setAttribute('viewBox', '-20 -20 40 40')
     s.classList.add('hv-ring-legend')
     const c = svgEl('circle')
     c.setAttribute('cx', '0')
     c.setAttribute('cy', '0')
-    c.setAttribute('r', String(r))
+    c.setAttribute('r', '18')
     c.classList.add(typeof halo === 'string' ? halo : halo[0])
     if (typeof halo !== 'string') c.setAttribute('stroke', halo[1])
     s.append(c)
