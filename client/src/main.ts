@@ -36,7 +36,7 @@ import { CoopUI, relayRayT, relayExposed } from './coop'
 import { CLASS_BY_KEY } from './classes'
 import { IS_TOUCH, TouchOverlay, startKeyboardTracker, enterLandscapeFullscreen, exitLandscapeFullscreen, preventPageZoom } from './mobile'
 import { setDiag, maybeInstallFromUrl, setDiagSender } from './inputdiag'
-import { initI18n, t } from './i18n'
+import { initI18n, t, setStripKeyHints } from './i18n'
 
 // 66 мс (было 100; ×1.5 ревебр owner 2026-11-17, ГДД §15.13): тап-движение
 // на мобиле. Серверная lag-compensation синхронизирована — rewindTicks=3.
@@ -63,6 +63,7 @@ const camView = new CamView(scene)
 
 // Локализация: lang документа + перевод размеченной статики index.html
 // до первого кадра join-экрана.
+setStripKeyHints(IS_TOUCH) // на таче «ЗАКРЫТЬ [ESC]» → «ЗАКРЫТЬ»: клавиатуры нет
 initI18n()
 const hud = new Hud()
 const controls = new Controls(canvas)

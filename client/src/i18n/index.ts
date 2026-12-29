@@ -37,10 +37,23 @@ export function getLang(): Lang {
   return lang
 }
 
+/* Кнопки, в подписи которых названа клавиша («ЗАКРЫТЬ [ESC]»). На таче
+ * (решение owner 2026-12-29) хвост с клавишей отрезается — клавиатуры нет;
+ * список явный, прочие строки с квадратными скобками не трогаем. */
+const KEY_HINT_KEYS: ReadonlySet<string> = new Set(['coop.introBtn', 'coop.puzzleClose', 'coop.closeEsc'])
+let stripKeyHints = false
+
+/** Включает обрезку «[ESC]»/«[ENTER]» в подписях; вызывает main.ts на таче
+ *  до первого перевода. */
+export function setStripKeyHints(on: boolean): void {
+  stripKeyHints = on
+}
+
 /** Перевод ключа; неизвестный ключ отдаём как есть (видно в UI при отладке). */
 export function t(key: MsgKey, params?: MsgParams): string {
   const dict = DICTS[getLang()]
-  const s = dict[key] ?? ru[key] ?? key
+  let s = dict[key] ?? ru[key] ?? key
+  if (stripKeyHints && KEY_HINT_KEYS.has(key)) s = s.replace(/\s*\[[A-Z]+\]\s*$/, '')
   if (!params) return s
   return s.replace(/\{(\w+)\}/g, (m, k: string) => (k in params ? String(params[k]) : m))
 }
