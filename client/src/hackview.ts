@@ -3716,61 +3716,89 @@ export class HackView {
   /** Кольцо программ вокруг узла (тап): иконки по окружности, тап по
    *  иконке — запуск на эту цель. Показывается поверх неткарты, док при
    *  этом остаётся открытым (серия действий). */
+  /** Кольцо программ вокруг узла (тап): иконки по окружности, тап по
+   *  иконке — запуск на эту цель. Позиционирование — в следующем кадре,
+   *  когда раскладка (открытый док) уже устоялась. */
   private showRing(dev: string, node: SVGCircleElement): void {
     if (!IS_TOUCH) return
     this.hideRing()
     this.ringOpen = true
-    const box = node.closest('.hv-netmap')
-    if (box === null) return
-    const ring = el('div', 'hv-ring')
-    const br = box.getBoundingClientRect()
-    const nr = node.getBoundingClientRect()
-    const cx = nr.left - br.left + nr.width / 2
-    const cy = nr.top - br.top + nr.height / 2
-    const R = 54
-    const progs: Array<[string, string, () => void]> = []
-    for (const [key, name, prog] of DOCK_PROGS) {
-      progs.push([key, name.slice(0, 2), () => this.runProgAt(prog, dev)])
+    // Кольцо — быстрый путь вместо дока: пока оно открыто, док свёрнут
+    // (owner: «не дублировать внизу две линии кнопок»). После запуска
+    // программы док возвращается.
+    if (this.dockManual !== false) {
+      this.dockManual = false
+      this.schedule(() => this.render())
     }
-    progs.push(['', t('hv.data').slice(0, 4), () => this.dataEntry()])
+    const ring = el('div', 'hv-ring')
+    const progs: Array<[string, string, string, () => void]> = []
+    for (const [key, name, prog] of DOCK_PROGS) {
+      progs.push([key, name.slice(0, 2), prog, () => this.runProgAt(prog, dev)])
+    }
+    progs.push(['', t('hv.data').slice(0, 4), 'data', () => this.dataEntry()])
     if (gameMode() === 'coop') {
-      progs.push(['', 'RK', () => this.runProgAt('rootkit', dev)])
+      progs.push(['', 'RK', 'rootkit', () => this.runProgAt('rootkit', dev)])
     }
     const n = progs.length
-    progs.forEach(([key, label, fn], i) => {
+    progs.forEach(([key, label, prog, fn], i) => {
       const ang = -Math.PI / 2 + (i * 2 * Math.PI) / n
       const b = el('button', 'hv-ring-btn')
       b.dataset.key = key
+      b.dataset.ang = String(ang)
       b.textContent = label
-      b.style.left = `${cx + Math.cos(ang) * R}px`
-      b.style.top = `${cy + Math.sin(ang) * R}px`
+      b.append(this.ringLegend(prog))
       b.addEventListener('click', (e) => {
         e.stopPropagation()
         this.hideRing()
+        this.dockManual = null // док возвращается: серия действий по цели
+        this.schedule(() => this.render())
         fn()
       })
       ring.append(b)
     })
+    const box = node.closest('.hv-netmap')
+    if (box === null) {
+      this.hideRing()
+      return
+    }
     box.append(ring)
     this.ring = ring
-    // У узла у края карты кольцо уходит за край: сдвигаем весь круг,
-    // чтобы все кнопки остались в видимой части неткарты (открытый док
-    // лежит поверх низа карты — нижняя граница кольца — верх дока)
-    const dock = this.root.querySelector<HTMLElement>('.hv-run')
-    const limitBottom = dock !== null && dock.offsetParent !== null ? dock.getBoundingClientRect().top - br.top : br.height
-    let dx = 0
-    let dy = 0
-    for (const btn of ring.querySelectorAll<HTMLElement>('.hv-ring-btn')) {
-      const r = btn.getBoundingClientRect()
-      dx = Math.min(dx, r.left - br.left, br.right - r.right)
-      dy = Math.min(dy, r.top - br.top, limitBottom - (r.bottom - br.top))
-    }
-    if (dx !== 0 || dy !== 0) {
+    requestAnimationFrame(() => {
+      if (this.ring !== ring || !node.isConnected) return
+      const br = box.getBoundingClientRect()
+      const nr = node.getBoundingClientRect()
+      const R = 54
+      const dock = this.root.querySelector<HTMLElement>('.hv-run')
+      const limitBottom = dock !== null && dock.offsetParent !== null ? dock.getBoundingClientRect().top - br.top : br.height
+      const cx = Math.min(Math.max(nr.left - br.left + nr.width / 2, R + 20), Math.max(R + 20, br.width - R - 20))
+      const cy = Math.min(Math.max(nr.top - br.top + nr.height / 2, R + 20), Math.max(R + 20, limitBottom - R - 20))
       for (const btn of ring.querySelectorAll<HTMLElement>('.hv-ring-btn')) {
-        btn.style.left = `${parseFloat(btn.style.left) + dx}px`
-        btn.style.top = `${parseFloat(btn.style.top) + dy}px`
+        const ang = parseFloat(btn.dataset.ang ?? '0')
+        btn.style.left = `${cx + Math.cos(ang) * R}px`
+        btn.style.top = `${cy + Math.sin(ang) * R}px`
       }
-    }
+    })
+  }
+
+  /** Легенда-ореол на кружочке кольца (owner: «легенда должна быть на
+   *  кружочке»): тот же ореол, что на плитке дока (DOCK_HALO/DOCK_R), в
+   *  миниатюре в левом верхнем углу кнопки. */
+  private ringLegend(prog: string): SVGElement {
+    const halo = DOCK_HALO[prog] ?? 'svg-scan'
+    const r = (DOCK_R[prog] ?? NM_R.vulned) * DOCK_RING_K * 0.5
+    const s = svgEl('svg')
+    s.setAttribute('width', '20')
+    s.setAttribute('height', '20')
+    s.setAttribute('viewBox', '-10 -10 20 20')
+    s.classList.add('hv-ring-legend')
+    const c = svgEl('circle')
+    c.setAttribute('cx', '0')
+    c.setAttribute('cy', '0')
+    c.setAttribute('r', String(r))
+    c.classList.add(typeof halo === 'string' ? halo : halo[0])
+    if (typeof halo !== 'string') c.setAttribute('stroke', halo[1])
+    s.append(c)
+    return s
   }
 
   private hideRing(): void {
