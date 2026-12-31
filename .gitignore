@@ -28,4 +28,4 @@ server/game-server
 client/package-lock.json.tmp
 # GeoIP: GeoLite2-City.mmdb качается с mmdbcdn.posthog.net (§19.2),
 # сид кладётся вручную/скриптом — в git не попадает (50 МБ бинарник).
-server/geoip/*.mmdb
+*.mmdb

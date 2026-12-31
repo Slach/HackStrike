@@ -21,7 +21,7 @@ const (
 	coopRegenDelay     = 6 * time.Second
 	coopRegenDPS       = 8.0 // HP/с
 	coopWaveFirst      = 4 * time.Second
-	coopWaveGap        = 18 * time.Second // после зачисты волны
+	coopWaveGap        = 25 * time.Second // после зачисты волны (реген тяжёлого — 25 с, §18.7)
 	coopWaveMaxWait    = 45 * time.Second // или принудительно после её спавна
 	coopWaveEndlessGap = 25 * time.Second // ядро: волны без остановки
 	coopSpawnMinDist   = 12.0             // дроид-порт не ближе к игрокам
@@ -405,7 +405,7 @@ func (w *world) coopTick() {
 
 // coopWaveTick — волны по этажам (§18.7): размер по числу игроков; волны
 // НЕ КОНЧАЮТСЯ, пока команда на этаже (плейтест: «где волны?»), следующая —
-// после зачисты или принудительно; потолок живых — три волны.
+// после зачисты или принудительно; потолок живых — волна + 1.
 func (w *world) coopWaveTick(now time.Time) {
 	cp := w.cp
 	alive := make([]int, len(w.m.Floors))
@@ -464,11 +464,13 @@ func coopWaveSize(base, humans int) int {
 	return max(1, int(math.Round(float64(base)*0.4*float64(humans))))
 }
 
-// coopWaveCap — потолок живых дроидов на этаже: волны идут непрерывно,
-// пока команда на этаже, но не заливают его (две волны; casual-решение
-// 2026-12-04, прежде — три).
+// coopWaveCap — потолок живых дроидов волн на этаже: волны идут непрерывно,
+// пока команда на этаже, но не заливают его. Размер волны + 1 (ревизия
+// 2026-12-31, плейтест вдвоём: «двух пулемётчиков разматывает охрана −1 за
+// 5 с» — при двух волнах на двоих это 4 дроида плюс 3 патрульных; до
+// casual-решения 2026-12-04 было три волны).
 func coopWaveCap(base, humans int) int {
-	return 2 * coopWaveSize(base, humans)
+	return coopWaveSize(base, humans) + 1
 }
 
 // coopNextFloor — индекс этажа, на который ведёт шлюз с этажа f: этажом

@@ -342,6 +342,9 @@ func TestTrapLaserAlarm(t *testing.T) {
 	door.locked, door.open = false, true
 	tr.lockIDs = []string{"gateA-1"}
 	pl.pos = vec3{60, y, 24}
+	// таймер волны далеко: лазерная тревога схлопывает его (волна сразу),
+	// в отличие от тревоги ИИ на перебор кода (§18.7, ревизия 2026-12-31)
+	w.cp.floors[2].nextWaveAt = clock.Add(time.Minute)
 	out := advance(w, clock, 1)
 	alarm := false
 	for _, om := range out {
@@ -351,6 +354,9 @@ func TestTrapLaserAlarm(t *testing.T) {
 	}
 	if !alarm || door.open {
 		t.Fatalf("laser must raise an alarm and lock the door: alarm=%v door.open=%v", alarm, door.open)
+	}
+	if w.cp.floors[2].nextWaveAt.After(*clock) {
+		t.Fatalf("laser alarm must pull the next wave in, timer at %v now %v", w.cp.floors[2].nextWaveAt, *clock)
 	}
 	pl.pos = vec3{40, y, 40} // вышел из луча: стоять в нём — рвать тревогу каждые 3 с
 	advance(w, clock, 30*21)

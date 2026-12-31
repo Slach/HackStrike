@@ -523,8 +523,8 @@ func TestCoopWaves(t *testing.T) {
 	}
 	advance(w, clock, 30*150) // 2,5 минуты команда стоит на этаже
 	fl := &w.cp.floors[i]
-	// соло, casual: волна = 1 дроид, потолок = две волны — пока оба живы,
-	// третья не нужна; меньше двух волн за 155 с — волны остановились
+	// соло, casual: волна = 1 дроид, потолок = волна + 1 = 2 — пока оба
+	// живы, третья не нужна; меньше двух волн за 155 с — волны остановились
 	if cap := coopWaveCap(w.m.Floors[i].Wave.Base, 1); fl.waves < 2 || fl.waves > cap {
 		t.Fatalf("waves while the team is on the floor: %d in 155 s, cap %d", fl.waves, cap)
 	}
@@ -538,8 +538,55 @@ func TestCoopWaves(t *testing.T) {
 	}
 	// потолок — про насыщение (§18.7), не жёсткий предел: смерть одного
 	// дроида в момент старта волны даёт cap + один размер волны
-	if cap, one := coopWaveCap(w.m.Floors[i].Wave.Base, 1), coopWaveSize(w.m.Floors[i].Wave.Base, 1); n > cap+one || cap != 2*one {
-		t.Fatalf("alive wave droids %d exceed the cap %d (+one wave = %d); cap must be two waves", n, cap, one)
+	if cap, one := coopWaveCap(w.m.Floors[i].Wave.Base, 1), coopWaveSize(w.m.Floors[i].Wave.Base, 1); n > cap+one || cap != one+1 {
+		t.Fatalf("alive wave droids %d exceed the cap %d (+one wave = %d); cap must be one wave + 1", n, cap, one)
+	}
+}
+
+// TestCoopWaveCapPair — потолок живых дроидов волн для двоих: волна + 1, а
+// не две волны (ревизия 2026-12-31: «двух пулемётчиков разматывает охрана
+// −1 за 5 с» — 4 дроида плюс 3 патрульных).
+func TestCoopWaveCapPair(t *testing.T) {
+	for _, tc := range []struct{ base, humans, size, cap int }{
+		{2, 1, 1, 2}, // −1, соло
+		{2, 2, 2, 3}, // −1, вдвоём: было 4
+		{3, 2, 2, 3}, // −3, вдвоём: было 4
+		{5, 2, 4, 5}, // −7, вдвоём: было 8
+		{5, 4, 8, 9}, // −7, вчетвером
+	} {
+		if got := coopWaveSize(tc.base, tc.humans); got != tc.size {
+			t.Fatalf("wave size base=%d humans=%d: %d, want %d", tc.base, tc.humans, got, tc.size)
+		}
+		if got := coopWaveCap(tc.base, tc.humans); got != tc.cap {
+			t.Fatalf("wave cap base=%d humans=%d: %d, want %d (wave + 1)", tc.base, tc.humans, got, tc.cap)
+		}
+	}
+}
+
+// TestDroidAimDelay — дроид, впервые увидевший цель, не бьёт мгновенно:
+// первые 0,5 с (coopDroidAim) — прицеливание (§18.7, ревизия 2026-12-31).
+func TestDroidAimDelay(t *testing.T) {
+	w, clock, pl := coopTestWorld(t)
+	i := floorIndex(w, -1)
+	y := w.m.Floors[i].Y
+	pl.cls = "heavy"
+	pl.pos = vec3{30.7, y, 46.9} // кольцевой коридор −1
+	full := classes["heavy"].hp
+	pl.hp = full
+	bot := w.spawnDroid("guard", i, vec3{30.7, y, 44.9}) // в 2 м, прямой видимости
+	if bot.bot.aimTarget != 0 {
+		t.Fatalf("setup: a fresh droid must not be aimed")
+	}
+	advance(w, clock, 12) // 0,4 с — меньше задержки прицеливания
+	if bot.bot.aimTarget != pl.id {
+		t.Fatalf("droid must lock onto the visible player")
+	}
+	if pl.hp != full {
+		t.Fatalf("player took damage before the aim delay: hp=%d", pl.hp)
+	}
+	advance(w, clock, 30*4)
+	if pl.hp >= full {
+		t.Fatalf("player took no damage after the aim delay (hp=%d)", pl.hp)
 	}
 }
 
@@ -980,9 +1027,21 @@ func TestAIKeypad(t *testing.T) {
 	}
 
 	// Перебор без watcher'а — тревога; сразу снова — тишина (троттл 20 с).
+	// Тревога на перебор НЕ гонит волну (ревизия 2026-12-31, §18.10):
+	// таймер следующей волны стоит далеко — и остаётся стоять
+	fi := coopFloorIndex(w.m, door.pos[1])
+	stand := *clock
+	wait := stand.Add(time.Minute)
+	w.cp.floors[fi].nextWaveAt = wait
 	w.handleMessage(pl, message{"t": "enter", "dev": pad.id, "code": wrong})
 	if n := alarms(w.takeOut()); n != 1 {
 		t.Fatalf("brute force without a watcher must alarm once, got %d", n)
+	}
+	if !w.cp.floors[fi].nextWaveAt.Equal(wait) {
+		t.Fatalf("brute-force alarm must not pull the next wave in: %v, want %v", w.cp.floors[fi].nextWaveAt, wait)
+	}
+	if !w.cp.floors[fi].awake {
+		t.Fatalf("brute-force alarm must wake the floor")
 	}
 	pad.freezeUntil, pl.enterAt = time.Time{}, time.Time{}
 	w.handleMessage(pl, message{"t": "enter", "dev": pad.id, "code": wrong})
@@ -1006,6 +1065,15 @@ func TestAIKeypad(t *testing.T) {
 	if n := alarms(out); n != 1 {
 		t.Fatalf("cracked lock must alarm, got %d", n)
 	}
+	// верный код — давление по-прежнему полное: волна сразу (§18.10)
+	w.cp.floors[fi].nextWaveAt = stand.Add(time.Minute)
+	pad.freezeUntil, pl.enterAt = time.Time{}, time.Time{}
+	door.locked, door.open = true, false
+	w.handleMessage(pl, message{"t": "enter", "dev": pad.id, "code": door.code})
+	w.takeOut()
+	if w.cp.floors[fi].nextWaveAt.After(*clock) {
+		t.Fatalf("cracked-lock alarm must pull the next wave in, timer at %v now %v", w.cp.floors[fi].nextWaveAt, *clock)
+	}
 	// Дроид стоит в проёме: при закрытии его обязаны вытолкнуть (иначе он
 	// застревает внутри створки — «страж торчит из стены», owner 2026-12-26).
 	var guard *player
@@ -1021,7 +1089,7 @@ func TestAIKeypad(t *testing.T) {
 	started := *clock
 	guard.pos = vec3{(door.box.min[0] + door.box.max[0]) / 2, door.box.min[1], (door.box.min[2] + door.box.max[2]) / 2}
 	closed, seen, early := false, false, false
-	for i := 0; i < 30*15 && !closed; i++ {
+	for i := 0; i < 30*int(aiCloseReact.Seconds()+10) && !closed; i++ {
 		for _, om := range advance(w, clock, 1) {
 			if om.msg["t"] == "coop" && om.msg["ev"] == "ai" {
 				seen = true
@@ -1033,10 +1101,10 @@ func TestAIKeypad(t *testing.T) {
 		}
 	}
 	if !closed {
-		t.Fatalf("AI must close the cracked gate within 15 s (owner=%d open=%v)", door.owner, door.open)
+		t.Fatalf("AI must close the cracked gate within %s + 10 s (owner=%d open=%v)", aiCloseReact, door.owner, door.open)
 	}
 	if early {
-		t.Fatalf("AI closed the gate %.1f s after the code — faster than aiCloseReact %s", clock.Sub(started).Seconds()-15, aiCloseReact)
+		t.Fatalf("AI closed the gate %.1f s after the code — faster than aiCloseReact %s", clock.Sub(started).Seconds(), aiCloseReact)
 	}
 	if boxesOverlap(playerBoxAt(guard.pos), door.box) {
 		t.Fatalf("droid must be ejected from the closed gate, pos %v box %v..%v", guard.pos, door.box.min, door.box.max)

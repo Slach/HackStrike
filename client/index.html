@@ -407,6 +407,10 @@
       /* minimap */
       #minimap {
         position: absolute;
+        /* размер от окна (ГДД §4, ревизия 2026-12-31: «карта очень маленькая
+           на большом мониторе»): было 180×180 всегда; тач переопределяет ниже */
+        width: clamp(180px, 24vmin, 360px);
+        height: auto;
         right: 16px;
         bottom: 16px;
         border: 1px solid var(--line);
@@ -2722,6 +2726,12 @@
       .codepad.min .codepad-status {
         display: none;
       }
+      /* свёрнутый и замороженный: отсчёт в чипе — той же плашкой */
+      .codepad.min.frozen .codepad-restore {
+        font-size: 13px;
+        font-weight: 700;
+        color: #ffd237;
+      }
       .codepad-restore {
         display: none;
         font-size: 10px;
@@ -2872,6 +2882,32 @@
       .codepad-status.bad {
         color: #ff4d5e;
         opacity: 1;
+      }
+      /* §16.7 (плейтест 2026-12-31): заморозка панели — крупная плашка на
+         месте статуса, ячейки гаснут: ввод блокирован и это видно, а не
+         «клавиши не работают» */
+      .codepad.frozen .codepad-status {
+        font-size: 18px;
+        font-weight: 700;
+        line-height: 1.3;
+        max-width: 400px;
+        color: #ffd237;
+        background: rgba(255, 120, 40, 0.16);
+        border: 1px solid rgba(255, 170, 60, 0.55);
+        border-radius: 6px;
+        padding: 7px 14px;
+        animation: codepad-freeze 1s ease-in-out infinite;
+      }
+      /* гаснут только пустые разряды: угаданные (жёлтые, .placed) остаются
+         гореть — по ним игрок и строит следующую попытку (owner 2026-12-31) */
+      .codepad.frozen .codepad-cell:not(.placed) {
+        opacity: 0.3;
+      }
+      @keyframes codepad-freeze {
+        50% { background: rgba(255, 120, 40, 0.3); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .codepad.frozen .codepad-status { animation: none; }
       }
       .codepad-status.ok {
         color: #37ff9b;

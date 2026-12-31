@@ -16,8 +16,11 @@ import (
 const (
 	coopSightRange  = 24.0
 	coopRepathEvery = 500 * time.Millisecond
-	coopFollowDist  = 3.0 // союзный дроид держится в 3 м от хозяина
-	coopNodeReach   = 0.2 // узел сетки (0,5 м) считается пройденным в 20 см
+	// coopDroidAim — задержка первого выстрела по вновь увиденной цели (§18.7,
+	// ревизия 2026-12-31): как у турели (0,6 с); раньше дроид бил мгновенно
+	coopDroidAim   = 500 * time.Millisecond
+	coopFollowDist = 3.0 // союзный дроид держится в 3 м от хозяина
+	coopNodeReach  = 0.2 // узел сетки (0,5 м) считается пройденным в 20 см
 	// coopRoutesPerTick — бюджет поисков пути на тик. Дроиды пересчитывают
 	// маршрут одновременно (у всех срок 500 мс от спауна), а поиск до
 	// недостижимой цели заливает весь этаж (~5 мс, преследователь — все
@@ -39,10 +42,12 @@ type droidType struct {
 	accFar   float64 // точность на дальности
 }
 
+// Числа — таблица ГДД §18.7 (ревизия 2026-12-31: урон и точность снижены
+// ~40 %, прежде скаут и страж имели одинаковый сырой урон 24 HP/с).
 var droidTypes = map[string]droidType{
-	"scout": {label: "СКАУТ", hp: 60, speed: 7.0, damage: 6, interval: 250 * time.Millisecond, rng: 12, accNear: 0.55, accFar: 0.25},
-	"guard": {label: "СТРАЖ", hp: 125, speed: 4.2, damage: 8, interval: 333 * time.Millisecond, rng: 22, accNear: 0.60, accFar: 0.30},
-	"tank":  {label: "КОЛОСС", hp: 320, speed: 2.6, damage: 22, interval: 1250 * time.Millisecond, rng: 18, accNear: 0.65, accFar: 0.35},
+	"scout": {label: "СКАУТ", hp: 60, speed: 7.0, damage: 4, interval: 250 * time.Millisecond, rng: 12, accNear: 0.45, accFar: 0.20},
+	"guard": {label: "СТРАЖ", hp: 125, speed: 4.2, damage: 6, interval: 333 * time.Millisecond, rng: 22, accNear: 0.50, accFar: 0.25},
+	"tank":  {label: "КОЛОСС", hp: 320, speed: 2.6, damage: 16, interval: 1250 * time.Millisecond, rng: 18, accNear: 0.60, accFar: 0.30},
 }
 
 var droidKinds = []string{"scout", "guard", "tank"}
@@ -55,6 +60,8 @@ type droidAI struct {
 	pathAt     int
 	repathAt   time.Time
 	lastShot   time.Time
+	aimTarget  uint64    // цель, на которую дроид навёлся (0 — цели нет)
+	aimUntil   time.Time // первый выстрел по новой цели — не раньше (coopDroidAim)
 	stunUntil  time.Time // ЭМИ-оглушение (§18.6)
 	ally       bool      // перепрошит (rootkit, §18.7): team 0, слушается хозяина
 	owner      uint64    // хакер, перепрошивший дроида
@@ -97,8 +104,8 @@ func (w *world) coopPorts(f int) []vec3 {
 	return out
 }
 
-// spawnWave — волна этажа (§18.7): размер = база × (0.5 + 0.5·n), n —
-// игроки (1..4); база и состав — из файла уровня; спавн из портов, дальние
+// spawnWave — волна этажа (§18.7): размер = база × 0,4 × n (coopWaveSize),
+// n — игроки (1..4); база и состав — из файла уровня; спавн из портов, дальние
 // от игроков первыми. Возвращает число заспавненных дроидов.
 func (w *world) spawnWave(f int, humans int) int {
 	spec := &w.m.Floors[f].Wave
@@ -321,6 +328,11 @@ func (w *world) droidTick(b *player, now time.Time) {
 			}
 		}
 	}
+	if target != nil && target.id != ai.aimTarget {
+		ai.aimTarget, ai.aimUntil = target.id, now.Add(coopDroidAim)
+	} else if target == nil {
+		ai.aimTarget = 0
+	}
 	if target != nil && best <= typ.rng {
 		c := target.pos.add(vec3{0, playerHeight / 2, 0})
 		rel := c.sub(eyes)
@@ -500,7 +512,7 @@ func (w *world) droidMove(b *player, to vec3, speed float64, now time.Time) bool
 func (w *world) droidShoot(b, t *player) {
 	typ := droidTypes[b.bot.kind]
 	now := w.now()
-	if now.Before(b.bot.lastShot.Add(typ.interval)) {
+	if now.Before(b.bot.lastShot.Add(typ.interval)) || now.Before(b.bot.aimUntil) {
 		return
 	}
 	b.bot.lastShot = now

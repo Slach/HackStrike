@@ -83,12 +83,14 @@ const CAM_VISION_RADIUS = 12 // м, ГДД §13.7
 export class Minimap {
   private ctx: CanvasRenderingContext2D
   private rects: readonly WallRect[]
-  private w: number
-  private h: number
-  private scale: number
-  private offX: number
-  private offY: number
+  private w = 0 // выставляет fit()
+  private h = 0 // выставляет fit()
+  private scale = 0 // выставляет fit()
+  private offX = 0 // выставляет fit()
+  private offY = 0 // выставляет fit()
   private world: MapWorld
+  private dpr: number
+  private observer: ResizeObserver
 
   constructor(canvas: HTMLCanvasElement, world: MapWorld) {
     const ctx = canvas.getContext('2d')
@@ -96,10 +98,28 @@ export class Minimap {
     this.ctx = ctx
     this.world = world
     this.rects = world.wallRects
-    this.w = canvas.width
-    this.h = canvas.height
+    this.dpr = 1
+    this.fit()
+    // размер задаёт CSS (на десктопе — от окна, ГДД §4): холст под него
+    // подстраивается с учётом плотности пикселей, иначе растянутая картинка
+    // мыльная
+    this.observer = new ResizeObserver(() => this.fit())
+    this.observer.observe(canvas)
+  }
+
+  // fit — backing-холст по текущему CSS-размеру × dpr; координаты рисования
+  // остаются в CSS-пикселях (setTransform в draw).
+  private fit(): void {
+    const canvas = this.ctx.canvas
+    const w = canvas.clientWidth || canvas.width
+    const h = canvas.clientHeight || w
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2)
+    canvas.width = Math.max(1, Math.round(w * this.dpr))
+    canvas.height = Math.max(1, Math.round(h * this.dpr))
+    this.w = w
+    this.h = h
     const pad = 6
-    const [bx, , bz] = world.bounds
+    const [bx, , bz] = this.world.bounds
     this.scale = Math.min(
       (this.w - pad * 2) / Math.max(bx, 1),
       (this.h - pad * 2) / Math.max(bz, 1),
@@ -124,6 +144,7 @@ export class Minimap {
     // текущего этажа (floorSpan); арена — прежний порог 7.5.
     const span = this.world.floorSpan(myY)
     const ctx = this.ctx
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
     ctx.fillStyle = 'rgba(2,10,6,0.92)'
     ctx.fillRect(0, 0, this.w, this.h)
     ctx.lineWidth = 1

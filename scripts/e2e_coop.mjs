@@ -11,10 +11,19 @@
 // (взлом ядра → cp в деку → jack-out → улица → расшифровка у радио → зона).
 // Против стенда: BASE_URL=http://127.0.0.1:9999 node scripts/e2e_coop.mjs
 // Запуск класса: E2E_CLS=hacker E2E_STOP=1 node scripts/e2e_coop.mjs
+// По умолчанию в комнату входит и ВТОРОЙ ходок (E2E_MATE, класс heavy) — кооп
+// вдвоём: волны и потолок считаются на двоих, напарник ходит за ведущим,
+// отстреливается (не стреляя сквозь напарника — friendly fire), возрождается
+// на чекпойнте и догоняет. E2E_MATE=0 — соло-прогон. Смерти напарника — в
+// итоговой строке. Повод: соло-бот проходил уровень, а пара живых тяжёлых
+// не могла уйти с −1 (плейтест 2026-12-31).
 // (E2E_STOP=1 — три провала подряд останавливают прогон; E2E_NAV=1 — трассировка;
 // E2E_SPEED=N — ускорение времени, по умолчанию x4)
 
 import { spawn } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 let BASE = process.env.BASE_URL
 let ownServer = null
@@ -28,6 +37,9 @@ if (!BASE) {
   BASE = `http://127.0.0.1:${port}`
   ownServer = spawn('go', ['run', '.', '-addr', `127.0.0.1:${port}`, '-speed', String(SPEED)], {
     cwd: new URL('../server', import.meta.url).pathname,
+    // база GeoIP — во временную папку: по умолчанию сервер кладёт её в текущую
+    // (50 МБ скачивались в server/ при каждом прогоне)
+    env: { ...process.env, GEOIP_DB_PATH: `${mkdtempSync(join(tmpdir(), 'e2e-geoip-'))}/GeoLite2-City.mmdb` },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   ownServer.stderr.on('data', (d) => process.stderr.write(`[srv] ${d}`))
@@ -92,6 +104,8 @@ const until = (pred, ms) => new Promise((res) => {
     if (pred() || now() - t0 > ms) { clearInterval(iv); res(pred()) }
   }, wall(50))
 })
+let deadTraps = new Set() // id разрушенных корпусов ловушек (кооп-строки снапшота)
+let doorsChanged = false
 // --- клиент кооп-комнаты ---
 const WS = BASE.replace(/^http/, 'ws') + '/ws'
 const ws = new WebSocket(WS)
@@ -108,12 +122,22 @@ ws.onmessage = (ev) => {
     for (const sp of doorBoxes.length > 0 ? m.props ?? [] : []) {
       if (sp.kind !== 'door' || sp.open === undefined) continue
       const d = doorBoxes.find((x) => x.id === sp.id)
-      if (d) d.open = sp.open
+      if (d && d.open !== sp.open) { d.open = sp.open; doorsChanged = true }
     }
+    if (doorsChanged) { rebuildDoorIndex(); doorsChanged = false }
+    deadTraps.clear()
+    for (const sp of m.props ?? []) if (sp.dead === true) deadTraps.add(sp.id)
   }
   else {
     if (m.t === 'welcome') state.welcome = m
-    if (m.t === 'death') state.deaths++
+    if (m.t === 'death') {
+      state.deaths++
+      if (mate && m.by === mate.id) {
+        const a = me(), b = mateMe()
+        const rel = b ? Math.atan2(a.x - b.x, a.z - b.z) : 0
+        console.log(`FF-ДИАГ: напарник убил ведущего · ведущий [${a.x.toFixed(1)}, ${a.y.toFixed(1)}, ${a.z.toFixed(1)}] hp=${a.hp} · напарник [${b.x.toFixed(1)}, ${b.y.toFixed(1)}, ${b.z.toFixed(1)}] yaw=${mate.yaw.toFixed(2)} на ведущего=${rel.toFixed(2)} pitch=${mate.pitch.toFixed(2)} fire=${mate.firing} fightFor=${mate.fightFor}`)
+      }
+    }
     state.msgs.push({ ...m, at: now() })
   }
 }
@@ -129,7 +153,8 @@ const arena = await (await fetch(`${BASE}/api/map`)).json()
 check('GET /api/map без режима — по-прежнему арена', arena.mode === undefined && arena.name !== map.name)
 
 // --- ввод ходока: pump шлёт input 30 Гц; огонь — отдельным сообщением fire
-let keys = { w: 0, a: 0, s: 0, d: 0, interact: 0 }
+const IDLE = { w: 0, a: 0, s: 0, d: 0, interact: 0 }
+let keys = IDLE
 let yaw = 0
 let pitch = 0
 // ходок отстреливается: увидев дроида (прямая видимость ≤ 22 м), встаёт,
@@ -143,6 +168,29 @@ const stop = () => { keys = { w: 0, a: 0, s: 0, d: 0, interact: 0 } }
 
 ws.send(JSON.stringify({ t: 'join', name: `e2e-coop-${CLS}`, cls: CLS, team: -1, mode: 'coop' }))
 check('welcome кооп-комнаты: mode=coop, одна команда', await until(() => state.welcome !== null, 3000) && state.welcome.mode === 'coop' && state.welcome.team === 0)
+
+// --- второй ходок: тот же протокол, свой сокет, снапшот и ввод ---
+const MATE_CLS = process.env.E2E_MATE === '0' ? '' : (process.env.E2E_MATE ?? 'heavy')
+const mate = MATE_CLS ? { ws: null, snap: null, msgs: [], id: 0, deaths: 0, respawnAt: 0, minY: 99, keys: IDLE, yaw: 0, pitch: 0, firing: false, fightFor: 0, traceAt: 0, trail: [], path: null, pi: 0, lastPlan: 0, lastPos: null, stuckFor: 0, unstickAt: 0 } : null
+const mateMe = () => mate?.snap?.players.find((q) => q.id === mate.id)
+if (mate) {
+  mate.ws = new WebSocket(WS)
+  await new Promise((res) => { mate.ws.onopen = res })
+  mate.ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data)
+    if (m.t === 'snap') { mate.snap = m; return }
+    if (m.t === 'welcome') mate.id = m.id
+    if (m.t === 'death') { mate.deaths++; mate.respawnAt = m.respawnAt }
+    mate.msgs.push(m)
+  }
+  mate.ws.send(JSON.stringify({ t: 'join', name: `e2e-coop-mate-${MATE_CLS}`, cls: MATE_CLS, team: -1, mode: 'coop' }))
+  check('второй ходок вошёл в кооп-комнату', await until(() => mate.id !== 0 && mateMe() !== undefined, 3000), `класс=${MATE_CLS}`)
+  setInterval(() => {
+    if (mate.ws.readyState !== 1) return
+    mate.ws.send(JSON.stringify({ t: 'input', seq: 1, keys: mate.keys, yaw: mate.yaw, pitch: mate.pitch }))
+    if (mate.firing) mate.ws.send(JSON.stringify({ t: 'fire', yaw: mate.yaw, pitch: mate.pitch }))
+  }, wall(33))
+}
 check('срез snap.coop: старт на улице (этаж 0)', await until(() => state.snap?.coop?.floor === 0, 3000), `coop=${JSON.stringify(state.snap?.coop)}`)
 check('матч 60 минут', Math.abs(state.snap.timeLeft - 60 * 60 * 1000) < 20000, `timeLeft=${state.snap.timeLeft} мс`)
 check('событие floor: этаж 0 с репликой копии №7', state.msgs.some((m) => m.t === 'coop' && m.ev === 'floor' && m.n === 0 && m.label === '0' && typeof m.story === 'string' && m.story.length > 0))
@@ -217,14 +265,33 @@ for (const [k, tops] of support) {
   if (free.length) cells.set(k, free)
 }
 const nodeKey = (n) => `${n.ix},${n.iz},${n.top}`
+// закрытые двери — препятствие для поиска пути: без этого кратчайший маршрут
+// идёт сквозь створку (в статической сетке дверей нет), и ходок, стоя южной
+// улицей перед entry-s, до конца прогона толкался в неё вместо обхода через
+// западную дверь. Индекс: клетка → закрытая дверь над ней (по высоте этажа)
+let doorIndex = new Map()
+const rebuildDoorIndex = () => {
+  doorIndex = new Map()
+  for (const d of doorBoxes) {
+    if (d.open) continue
+    for (let ix = Math.floor((d.min[0] - HALF) / CELL); ix <= Math.floor((d.max[0] + HALF) / CELL); ix++) {
+      for (let iz = Math.floor((d.min[2] - HALF) / CELL); iz <= Math.floor((d.max[2] + HALF) / CELL); iz++) doorIndex.set(ix * 1000 + iz, d)
+    }
+  }
+}
+const underClosedDoor = (k, top) => {
+  const d = doorIndex.get(k)
+  return d !== undefined && top + BODY > d.min[1] && top + 0.3 < d.max[1]
+}
 const neighbors = (n) => {
   const out = []
   for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
     const k = (n.ix + dx) * 1000 + (n.iz + dz)
-    for (const t of cells.get(k) ?? []) if (Math.abs(t - n.top) <= AUTO * 100 + 0.5) out.push({ ix: n.ix + dx, iz: n.iz + dz, top: t })
+    for (const t of cells.get(k) ?? []) if (Math.abs(t - n.top) <= AUTO * 100 + 0.5 && !underClosedDoor(k, t / 100)) out.push({ ix: n.ix + dx, iz: n.iz + dz, top: t })
   }
   return out
 }
+rebuildDoorIndex()
 const nodeX = (n) => 0.25 + CELL * n.ix
 const nodeZ = (n) => 0.25 + CELL * n.iz
 const nodeY = (n) => n.top / 100
@@ -295,6 +362,32 @@ const closedDoorBlocks = (a, b) => {
   }
   return false
 }
+// другой ходок на линии огня — не стрелять: friendly fire включён, и сервер
+// попадает ещё и по позиции цели 133 мс назад (lag-компенсация); корпус
+// 0,6 м в 2 м — это ±8,5°, плюс доворот 2° и движение — держим огонь в конусе
+// 20° на напарника (при 12° напарник дважды добивал хакера с 1–3 HP)
+const MATE_HOLD_COS = Math.cos((20 * Math.PI) / 180)
+// точки напарника: текущая и след за 250 мс игрового времени (mate.trail) —
+// сервер видит цель и 100 мс назад: идущий поперёк линии огня напарник
+// успевал в неё попасть
+const teammateOnLine = (p, eye, to) => {
+  if (!mate) return false
+  const o = p.id === mate.id ? me() : mateMe()
+  if (o === undefined || !o.alive) return false
+  const points = [[o.x, o.y, o.z], ...(p.id === mate.id ? mate.trail : [])]
+  const w = [to[0] - eye[0], to[1] - eye[1], to[2] - eye[2]]
+  const lw = Math.hypot(...w)
+  if (lw < 1e-6) return false
+  for (const [x, y, z] of points) {
+    const v = [x - eye[0], y + 0.9 - eye[1], z - eye[2]]
+    const lv = Math.hypot(...v)
+    if (lv < 1e-6) continue
+    if (lv < 1.5) return true // вплотную: через плечо не стреляем даже вне конуса
+    // на любом расстоянии: цель за тонким укрытием не останавливает пулю
+    if ((v[0] * w[0] + v[1] * w[1] + v[2] * w[2]) / (lv * lw) > MATE_HOLD_COS) return true
+  }
+  return false
+}
 const visibleDroid = (p) => {
   const eye = [p.x, p.y + 1.6, p.z]
   let target = null, td = 22
@@ -302,31 +395,35 @@ const visibleDroid = (p) => {
     if (!d.alive || d.ally) continue
     const chest = [d.x, d.y + 0.9, d.z]
     const dist = Math.hypot(d.x - p.x, d.y - p.y, d.z - p.z)
-    if (dist < td && losClear(eye, chest) && !closedDoorBlocks(eye, chest)) { td = dist; target = chest }
+    if (dist < td && losClear(eye, chest) && !closedDoorBlocks(eye, chest) && !teammateOnLine(p, eye, chest)) { td = dist; target = chest }
   }
   // турели на пути — тоже мишени (коробка попаданий [t.y, t.y+0,5], целимся в центр)
   for (const t of state.snap.props ?? []) {
-    if (t.kind !== 'turret' || t.dead === true) continue
+    // разрушенный корпус — отдельная кооп-строка снапшота ({id, dead}) рядом
+    // со строкой устройства ({id, x, y, z}): по одной строке устройства
+    // разбитая турель оставалась мишенью навсегда (15 с боя перед каждым шагом)
+    if (t.kind !== 'turret' || t.dead === true || deadTraps.has(t.id)) continue
     if (prop(t.id)?.sleep === true) continue // без питания: не стреляет — не цель (её взламывает хакер)
     const c = [t.x, t.y + 0.25, t.z]
     const dist = Math.hypot(c[0] - p.x, c[2] - p.z)
-    if (dist < 14 && dist < td && losClear(eye, c) && !closedDoorBlocks(eye, c)) { td = dist; target = c }
+    if (dist < 14 && dist < td && losClear(eye, c) && !closedDoorBlocks(eye, c) && !teammateOnLine(p, eye, c)) { td = dist; target = c }
   }
   return target
 }
 // шлюз в 2,6 м от игрока (клавиатура — как серверный [ДЕЙСТВИЕ]), закрыт, и
 // код его группы команде известен → ввести. true — код принят
-const unstickDoor = async (p) => {
-  const codes = state.snap?.coop?.codes ?? {}
+// io — чей сокет и чей журнал событий (ведущий или напарник)
+const unstickDoor = async (p, io = { ws, msgs: state.msgs, codes: state.snap?.coop?.codes }) => {
+  const codes = io.codes ?? {}
   for (const pad of map.props.filter((q) => q.kind === 'keypad' && q.to)) {
     if (Math.hypot(pad.pos[0] - p.x, pad.pos[2] - p.z) > 2.6 || Math.abs(pad.pos[1] - p.y) > 2) continue
     const door = prop(pad.to)
     if (!door || doorBoxes.find((d) => d.id === door.id)?.open === true) continue
     const code = codes[door.codeGroup]
     if (!code) continue
-    const before = state.msgs.length
-    ws.send(JSON.stringify({ t: 'enter', dev: pad.id, code }))
-    if (await until(() => state.msgs.slice(before).some((m) => m.t === 'code' && m.dev === pad.id && m.ok === true), 3000)) return true
+    const before = io.msgs.length
+    io.ws.send(JSON.stringify({ t: 'enter', dev: pad.id, code }))
+    if (await until(() => io.msgs.slice(before).some((m) => m.t === 'code' && m.dev === pad.id && m.ok === true), 3000)) return true
   }
   return false
 }
@@ -381,14 +478,20 @@ const gotoPoint = async ([gx, gy, gz], tol = 1.2, ms = 90000) => {
       stop()
       firing = true
       fightFor += 60
-      if (fightFor > 3000 && stallLog++ % 40 === 0) console.log('STALL fight', [p.x, p.y, p.z].map((v) => +v.toFixed(1)), 'goal', [gx, gy, gz], 'td', +td.toFixed(1), 'target', target.map((v) => +v.toFixed(1)))
+      if (fightFor > 3000 && stallLog++ % 40 === 0) {
+        const q = droids().find((d) => Math.abs(d.x - target[0]) < 0.6 && Math.abs(d.z - target[2]) < 0.6 && Math.abs(d.y + 0.9 - target[1]) < 0.8)
+        const m = mateMe()
+        console.log('STALL fight', [p.x, p.y, p.z].map((v) => +v.toFixed(1)), 'goal', [gx, gy, gz], 'td', +td.toFixed(1), 'target', target.map((v) => +v.toFixed(1)), q ? `дроид ${q.name} hp=${q.hp} y=${q.y} ally=${q.ally === true} stun=${q.stun === true}` : 'не дроид (турель?)', m ? `напарник [${m.x.toFixed(1)}, ${m.y.toFixed(1)}, ${m.z.toFixed(1)}] alive=${m.alive} hp=${m.hp} fire=${mate.firing}` : '')
+      }
       yaw = Math.atan2(target[0] - p.x, target[2] - p.z)
       pitch = Math.atan2(target[1] - (p.y + 1.6), Math.hypot(target[0] - p.x, target[2] - p.z))
       await sleep(50)
       continue
     }
     if (target !== null) {
-      firing = true // дальняя перестрелка на ходу
+      // дальняя перестрелка на ходу: огонь идёт по ходу движения (yaw — к узлу
+      // пути), напарник в этом направлении — не стреляем
+      firing = !teammateOnLine(p, [p.x, p.y + 1.6, p.z], [p.x + Math.sin(yaw) * 10, p.y + 1.6, p.z + Math.cos(yaw) * 10])
       pitch = 0
     } else {
       firing = false
@@ -534,6 +637,92 @@ const shootRelay = async (id, stand) => {
 }
 const exitEvent = (label) => state.msgs.some((m) => m.t === 'coop' && m.ev === 'exit' && m.label === label)
 
+// --- цикл напарника: видимый дроид — остановиться и отстреливаться (до 15 с);
+// иначе — идти к ведущему тем же маршрутом (BFS по сетке), в 2,5 м — стоять.
+// Ведущий далеко (> 60 м или другим маршрутом недостижим) — держит позицию:
+// лифт финала и кибер-дорога — его дело. После смерти — респаун на чекпойнте
+// и догоняет; запертый шлюз рядом открывает известным команде кодом; с южной
+// улицы к ведущему внутри здания — через западную дверь
+const mateNear = async (ms = 30000) => !mate || await until(() => { const a = mateMe(), b = me(); return a?.alive && b?.alive && Math.hypot(a.x - b.x, a.z - b.z) < 6 && Math.abs(a.y - b.y) < 3 }, ms)
+const mateLoop = async () => {
+  for (;;) {
+    await sleep(60)
+    const p = mateMe(), L = me()
+    if (!p || !L) continue
+    if (p.y < mate.minY) mate.minY = p.y
+    if (L.alive) {
+      mate.trail.push([L.x, L.y, L.z, now()])
+      while (mate.trail.length > 0 && now() - mate.trail[0][3] > 250) mate.trail.shift()
+    } else mate.trail.length = 0
+    // отстал: раз в 10 с игрового времени — где стоит и что вокруг
+    const sep = Math.hypot(p.x - L.x, p.y - L.y, p.z - L.z)
+    if (sep > 8 && now() - mate.traceAt > 10000) {
+      mate.traceAt = now()
+      const shut = doorBoxes.filter((d) => d.open !== true && Math.hypot((d.min[0] + d.max[0]) / 2 - p.x, (d.min[2] + d.max[2]) / 2 - p.z) < 6).map((d) => d.id)
+      console.log(`mate: отстал на ${sep.toFixed(0)} м · напарник [${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}] alive=${p.alive} fire=${mate.firing} · ведущий [${L.x.toFixed(1)}, ${L.y.toFixed(1)}, ${L.z.toFixed(1)}] · закрытые двери рядом: ${shut.join(',') || '—'}`)
+    }
+    if (!p.alive) {
+      Object.assign(mate, { firing: false, fightFor: 0, keys: IDLE, path: null, pitch: 0 })
+      if (mate.respawnAt && now() >= mate.respawnAt) mate.ws.send(JSON.stringify({ t: 'respawn', cls: MATE_CLS }))
+      continue
+    }
+    const target = visibleDroid(p)
+    const td = target !== null ? Math.hypot(target[0] - p.x, target[2] - p.z) : Infinity
+    if (target !== null && td < 22 && mate.fightFor < 15000) {
+      mate.keys = IDLE
+      mate.firing = true
+      mate.fightFor += 60
+      mate.yaw = Math.atan2(target[0] - p.x, target[2] - p.z)
+      mate.pitch = Math.atan2(target[1] - (p.y + 1.6), Math.hypot(target[0] - p.x, target[2] - p.z))
+      continue
+    }
+    Object.assign(mate, { firing: false, fightFor: 0, pitch: 0 })
+    // позиция напарника — в 2,2 м сбоку от ведущего (по его yaw): стоя за
+    // спиной, он смотрел на каждую цель через ведущего и не мог стрелять
+    const fx = Math.sin(L.yaw), fz = Math.cos(L.yaw)
+    let gx = L.x - fz * 2.2, gz = L.z + fx * 2.2
+    if (onSouthStreet(p, L.x, L.z)) { gx, gz = 16.5, 30 } // ведущий в здании — вход через западную дверь
+    const d = Math.hypot(p.x - gx, p.z - gz)
+    if (d < 1.0 || Math.hypot(p.x - L.x, p.z - L.z) > 60) { mate.keys = IDLE; mate.path = null; continue }
+    const cur = nodeNear(p.x, p.y, p.z, 2)
+    if (cur === null) { // кабина лифта — пола в статической сетке нет: напрямую
+      mate.yaw = Math.atan2(L.x - p.x, L.z - p.z)
+      mate.keys = { ...IDLE, w: 1 }
+      continue
+    }
+    const gy = L.y
+    if (mate.path === null || mate.pi >= mate.path.length || now() - mate.lastPlan > 500 * SPEED) {
+      mate.path = route(cur, gx, gy, gz).path
+      mate.pi = 0
+      mate.lastPlan = now()
+    }
+    const reach = 0.22 * SPEED, look = 0.35 * SPEED
+    const seen = (n) => losClear([p.x, p.y + 0.4, p.z], [nodeX(n), nodeY(n) + 0.4, nodeZ(n)]) && losClear([p.x, p.y + 1.5, p.z], [nodeX(n), nodeY(n) + 1.5, nodeZ(n)])
+    while (mate.pi < mate.path.length && Math.hypot(nodeX(mate.path[mate.pi]) - p.x, nodeZ(mate.path[mate.pi]) - p.z) < reach && (mate.pi + 1 >= mate.path.length || seen(mate.path[mate.pi + 1]))) mate.pi++
+    let tx = gx, tz = gz
+    if (mate.pi < mate.path.length) {
+      tx = nodeX(mate.path[mate.pi]); tz = nodeZ(mate.path[mate.pi])
+      for (let j = mate.pi + 1; j < mate.path.length; j++) {
+        if (Math.hypot(nodeX(mate.path[j]) - p.x, nodeZ(mate.path[j]) - p.z) > look) break
+        if (!seen(mate.path[j])) break
+        tx = nodeX(mate.path[j]); tz = nodeZ(mate.path[j])
+      }
+    }
+    mate.yaw = Math.atan2(tx - p.x, tz - p.z)
+    if (mate.lastPos !== null && Math.hypot(p.x - mate.lastPos[0], p.z - mate.lastPos[1]) < 0.12) mate.stuckFor += 60
+    else mate.stuckFor = 0
+    if (now() > mate.unstickAt) {
+      mate.unstickAt = now() + 15000
+      if (await unstickDoor(p, { ws: mate.ws, msgs: mate.msgs, codes: mate.snap?.coop?.codes })) { mate.path = null; mate.lastPos = null }
+    }
+    mate.lastPos = [p.x, p.z]
+    const onStairs = Math.abs(p.y / 0.5 - Math.round(p.y / 0.5)) > 0.05
+    mate.keys = mate.stuckFor > 900 && !onStairs ? { ...IDLE, a: 1 } : { ...IDLE, w: 1 }
+    if (mate.stuckFor > 1800) mate.stuckFor = 0
+  }
+}
+// unstickDoor шлёт ввод на сокет напарника
+if (mate) mateLoop().catch((e) => { console.log('mate: цикл упал —', e?.message ?? e) })
 // --- улица → 1-й этаж ---
 check('волна дроидов на 0-м этаже через ~4 с (лёгкая)', await until(() => droids().some((p) => p.alive), 9000), `дроидов=${droids().length}`)
 let floorCode = null // код текущего подземного этажа — им открывают и вторую лестницу
@@ -659,7 +848,8 @@ const gateMechanism = async (k) => {
   if (gate === 'relay') {
     check(`[−${k}] реле шлюза разбито стрельбой`, m !== undefined && await shootRelay(m.id, standPt(-k, y)), `relay=${m?.id}`)
   } else {
-    check(`[−${k}] рубильник шлюза включён [ДЕЙСТВИЕМ]`, m !== undefined && (await pressAction(standPt(-k, y))) && state.msgs.some((x) => x.t === 'coop' && x.ev === 'power' && x.id === m.id), `breaker=${m?.id}`)
+    // два подхода: на x4 боевой таймаут 60 с короток, под огнением ходок не успевал
+    check(`[−${k}] рубильник шлюза включён [ДЕЙСТВИЕМ]`, m !== undefined && ((await pressAction(standPt(-k, y))) || (await pressAction(standPt(-k, y)))) && state.msgs.some((x) => x.t === 'coop' && x.ev === 'power' && x.id === m.id), `breaker=${m?.id}`)
   }
   await until(() => state.snap.coop.codes[group] !== undefined, 3000)
   // реле рядом с дверью спуска отпирает её (disables); рубильник открывает
@@ -692,6 +882,7 @@ for (let k = 1; k <= 8; k++) {
   await openDescentDoor(from)
   check(`[${label}] спуск по лестнице к шлюзу прибытия`, await gotoPoint(bottomPt(from), 0.9, 120000), `x=${me().x.toFixed(1)} z=${me().z.toFixed(1)} y=${me().y.toFixed(1)}`)
   if (doorBoxes.find((d) => d.id === `gateA-${k}`)?.open !== true) {
+    await mateNear(20000) // створку ИИ закрывает через 8 с: напарник должен быть рядом
     check(`[${label}] шлюз вскрыт: код (клавиатура на площадке)`, await enterCode(`padA-${k}`, code), `x=${me().x.toFixed(1)} z=${me().z.toFixed(1)} y=${me().y.toFixed(1)}`)
   }
   floorCode = code
@@ -700,6 +891,7 @@ for (let k = 1; k <= 8; k++) {
   check(`[${label}] чекпойнт — этаж ${label}`, await until(() => state.snap?.coop?.floor === -k, 3000) && state.msgs.some((m) => m.t === 'coop' && m.ev === 'floor' && m.n === -k))
   check(`[${label}] выход из клетки на этаж`, await gotoPoint(outPt(from, yCur - 6), 0.8, 30000), `x=${me().x.toFixed(1)} z=${me().z.toFixed(1)}`)
   if (k < 8) code = await gateMechanism(k) // механизм — на этаже −k, куда только что спустились
+  console.log(`[${label}] пройден · смертей нарастающим итогом: ведущий ${state.deaths}${mate ? `, напарник ${mate.deaths}` : ''}`)
 }
 check('дошли до ядра на −8', await gotoPoint(floor(-8).goal, 1.5, 60000) && Math.abs(me().y + 48) < 0.8, `y=${me().y.toFixed(1)} deaths=${state.deaths}`)
 
@@ -767,7 +959,10 @@ const takeTape = async (attempt) => {
 // держится между сеансами: при смене владельца щит перезаряжается. Запуск
 // cp и сразу jack-out: копирование с хоста переживает выход из сети.
 const SPOT = [47.5, -48, 35.2] // у t-8: вне радиуса ЭМИ et-8a, кассета не мешает; джек-ин — 2,0 м
-const RADIO = [66.8, 0, 14] // восточная улица, в 12,8 м от r-street (радиус 14 м)
+// расшифровка — изнутри северо-восточного убежища (вход — южный проём):
+// радио r-street в [63, 0, 10], радиус 14 м; на открытой улице джекнутый
+// ходок погибал через ~12 с (улица открыта дроидам с 2026-12-29)
+const RADIO = [75, 0, 8] // 12,2 м от r-street, safe-зона убежища
 const lostCount = () => state.msgs.filter((m) => m.t === 'coop' && m.ev === 'heist' && m.st === 'lost').length
 // отстреляться на месте: ни одной видимой цели (или время вышло); false — погиб
 const clearAround = async (ms) => {
@@ -867,20 +1062,15 @@ const cyberHeist = async () => {
   note('кибер: cp weights ядро → дека (событие copied)', true, `deaths=${state.deaths}`)
   return me().alive
 }
-// второй этап наверху: расшифровка на деке по радио на улице (безопасная
+// второй этап наверху: расшифровка на деке по радио из убежища (безопасная
 // зона — дроиды не стреляют, погоня не заходит), 90 с
 const decryptUpstairs = async (n0) => {
-  // изнутри створка открывается тем же кодом: клавиатура снаружи, ввод
-  // слышит в 2,5 м — встаём в проёме
-  if (!(await gotoPoint([30.8, 0, 65.3], 0.3, 60000))) return false
-  if (doorBoxes.find((d) => d.id === 'entry-s')?.open === false) {
-    ws.send(JSON.stringify({ t: 'enter', dev: 'pad-entry-s', code: state.snap.coop.codes['entry-s'] }))
-    await until(() => doorBoxes.find((d) => d.id === 'entry-s')?.open === true, 3000)
-  }
   // по улице — явными точками: кратчайший путь по сетке идёт через здание к
   // закрытой северной двери (код неизвестен), ходок застревал в створке
-  if (!(await gotoPoint([30, 0, 68.5], 1.0, 60000))) return false // южная улица
-  if (!(await gotoPoint([67.5, 0, 68.5], 1.5, 120000))) return false // восточный угол
+  if (!(await exitViaWest())) return false
+  if (!(await gotoPoint([14, 0, 14], 1.0, 60000))) return false // северо-запад улицы
+  if (!(await gotoPoint([40, 0, 14], 1.5, 60000))) return false // северная улица
+  if (!(await gotoPoint([76, 0, 14], 1.0, 60000))) return false // у южного проёма убежища
   if (!(await gotoPoint(RADIO, 0.5, 120000))) return false
   if (!(await jackIn())) return false
   const n = state.msgs.length
@@ -890,6 +1080,14 @@ const decryptUpstairs = async (n0) => {
   check('кибер: decrypt weights на деке наверху, в безопасной зоне у радио', ok && heistEvSince(n, 'decrypted'), `deaths=${state.deaths} pos=${[me().x, me().y, me().z].map((v) => +v.toFixed(1))}`)
   return ok && me().alive
 }
+
+// из холла 0-го этажа на улицу — через западную дверь entry-w, открытую
+// архивом (§18.3); точка — сразу за створкой. Прежде оба финала выходили
+// через южную entry-s: её код команде неизвестен, и ходок с кассетой
+// упирался в створку изнутри до таймаута (три провала — останов)
+// Сначала — из кабины лифта в холл (калитка кабины с юга: цель сразу на
+// запад загоняла ходока в западную стенку кабины), затем — за створку.
+const exitViaWest = async () => (await gotoPoint([40, 0, 41.5], 1.0, 60000)) && gotoPoint([13, 0, 30], 1.0, 60000)
 
 let extracted = false
 const deathsBeforeFinale = state.deaths
@@ -951,10 +1149,13 @@ for (let attempt = 0; attempt < (FINALE === 'cyber' ? 8 : 4) && !extracted; atte
   console.log(`finale: с весами, в зону (${FINALE}) pos=${[me().x, me().y, me().z].map((v) => +v.toFixed(1))}`)
   // зона эвакуации — северо-западный угол улицы (§18.11): идём только по
   // улице, с явными точками — иначе маршрут срезает через здание к закрытым
-  // входам w/n
-  const street = FINALE === 'cyber'
-    ? [[67.5, 0, 68.5], [40, 0, 81.5], [20, 0, 82.5], [8, 0, 74], [4.5, 0, 42], [8, 0, 8]]
-    : [[30, 0, 68.5], [20, 0, 74.5], [8, 0, 74], [4.5, 0, 42], [8, 0, 8]]
+  // входам s/n. Из здания (вышли из лифта в холл 0-го) — через западную
+  // дверь; от радио на восточной улице — вдоль северной улицы
+  const b = map.building
+  if (Math.abs(me().y) < 1 && b[0] < me().x && me().x < b[2] && b[1] < me().z && me().z < b[3]) {
+    if (!(await exitViaWest())) continue
+  }
+  const street = me().x > b[2] ? [[40, 0, 14], [14, 0, 14], [8, 0, 8]] : me().z > b[3] ? [[14, 0, 67.5], [14, 0, 30], [8, 0, 16], [8, 0, 8]] : [[8, 0, 16], [8, 0, 8]]
   let arrived = true
   for (const wp of street) {
     if (!(await gotoPoint(wp, wp[0] === 8 && wp[2] === 8 ? 2.0 : 1.5, 200000))) { arrived = false; break }
@@ -967,11 +1168,17 @@ for (let attempt = 0; attempt < (FINALE === 'cyber' ? 8 : 4) && !extracted; atte
 console.log(`finale: класс=${CLS} дорога=${FINALE} смертей за финал=${state.deaths - deathsBeforeFinale}`)
 check('веса вынесены: matchend winner:0 reason:"weights"', extracted, `deaths=${state.deaths} класс=${CLS} дорога=${FINALE}`)
 
+if (mate) {
+  check('кооп вдвоём: волна под двух игроков (2+ дроида) приходила', state.msgs.some((m) => m.t === 'coop' && m.ev === 'wave' && m.left >= 2))
+  check('кооп вдвоём: напарник дошёл до −8', mate.minY < -47, `minY=${mate.minY} смертей напарника=${mate.deaths}`)
+}
 check('счёт: [дроиды, потери]', Array.isArray(state.snap.scores) && state.snap.coop.kills === state.snap.scores[0] && state.snap.coop.losses === state.snap.scores[1], `scores=${JSON.stringify(state.snap.scores)}`)
 
 stop()
 firing = false
 clearInterval(pump)
 ws.close()
-console.log(failures === 0 ? `\nE2E КООП: ВСЁ ПРОЙДЕНО — ${CLS}/${FINALE} (смертей: ${state.deaths})` : `\nE2E КООП: ПРОВАЛОВ — ${failures} ${CLS}/${FINALE} (смертей: ${state.deaths})`)
+if (mate) mate.ws.close()
+const mateNote = mate ? `, напарник ${MATE_CLS}: смертей ${mate.deaths}` : ', соло'
+console.log(failures === 0 ? `\nE2E КООП: ВСЁ ПРОЙДЕНО — ${CLS}/${FINALE} (смертей: ${state.deaths}${mateNote})` : `\nE2E КООП: ПРОВАЛОВ — ${failures} ${CLS}/${FINALE} (смертей: ${state.deaths}${mateNote})`)
 process.exit(failures === 0 ? 0 : 1)

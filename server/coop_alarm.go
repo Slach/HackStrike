@@ -7,17 +7,20 @@ import (
 
 // Тревога (ГДД §18.7, §18.8): лазер-сигнализация и ИИ-защитник (§18.10)
 // поднимают тревогу на этаже — дроиды этажа идут к точке (вне прямой
-// видимости цели дроид идёт туда, а не к ближайшему игроку), схлопывается
-// таймер следующей волны; по спискам — двери закрываются и ловушки
-// включаются на время тревоги.
+// видимости цели дроид идёт туда, а не к ближайшему игроку); по спискам —
+// двери закрываются и ловушки включаются на время тревоги. Таймер
+// следующей волны схлопывает только лазер (rush).
 
 const (
 	alarmHold = 20 * time.Second
 )
 
-// coopAlarm — тревога на этаже f в точке pos: дроиды к точке, волна,
-// двери (lock) и ловушки (arm) — на alarmHold.
-func (w *world) coopAlarm(f int, pos vec3, lock, arm []string) {
+// coopAlarm — тревога на этаже f в точке pos: дроиды к точке, двери (lock)
+// и ловушки (arm) — на alarmHold. rush — таймер следующей волны
+// схлопывается (лазерная сигнализация); тревога ИИ на перебор кода идёт
+// без rush: стоящий у панели игрок сам же призывал подкрепление (ревизия
+// 2026-12-31, §18.10).
+func (w *world) coopAlarm(f int, pos vec3, lock, arm []string, rush bool) {
 	cp := w.cp
 	if f < 0 || f >= len(cp.floors) {
 		return
@@ -25,7 +28,7 @@ func (w *world) coopAlarm(f int, pos vec3, lock, arm []string) {
 	cp.hotspot[f] = alarmSpot{pos: pos, until: w.now().Add(alarmHold)}
 	now := w.now()
 	cp.floors[f].awake = true
-	if cp.floors[f].alive < coopWaveCap(w.m.Floors[f].Wave.Base, w.coopHumans()) {
+	if rush && cp.floors[f].alive < coopWaveCap(w.m.Floors[f].Wave.Base, w.coopHumans()) {
 		cp.floors[f].nextWaveAt = now // следующая волна — сразу
 	}
 	for _, id := range lock {

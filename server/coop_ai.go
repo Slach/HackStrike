@@ -30,8 +30,10 @@ const (
 	aiKeypadEvery = 20 * time.Second
 	// aiCloseReact — задержка закрытия створки после верного кода (owner
 	// 2026-12-26: «FIREBIRD моментально закрывает двери»): при aiReact 3 с
-	// команда не успевала пройти. v0 — по плейтесту.
-	aiCloseReact = 8 * time.Second
+	// команда не успевала пройти. 8 с (до 2026-12-31) хватало только ботам
+	// e2e на x4 — человек соло не успевал от клавиатуры до створки (плейтест
+	// owner 2026-12-31: «дверь хрен пройдёшь»). v0 — по плейтесту.
+	aiCloseReact = 25 * time.Second
 )
 
 // doorShut — закрыть дверь и вытолкнуть дроидов, оказавшихся в её коробке.
@@ -85,7 +87,8 @@ type aiState struct {
 
 // aiKeypad — ввод на клавиатуре двери-собственности ИИ (§18.10, ред.
 // 2026-12-26): ИИ — хозяин кодовых дверей и видит их клавиатуры без watcher'а.
-// ok=false — перебор: тревога с троттлом; ok=true — замок вскрыт: тревога и
+// ok=false — перебор: тревога с троттлом (без мгновенной волны, §18.7);
+// ok=true — замок вскрыт: тревога (волна сразу) и
 // событие в очередь (aiTick закроет створку). Дверь, отобранная trojan'ом,
 // ИИ больше не его — не видит.
 func (w *world) aiKeypad(dev *device, who uint64, ok bool) {
@@ -175,9 +178,12 @@ func (w *world) aiNotice(devID string, who uint64, ev string) {
 	if len(a.pending) > aiQueueCap {
 		a.pending = a.pending[len(a.pending)-aiQueueCap:]
 	}
-	// тревога: дроиды этажа идут к устройству, где взламывают
+	// тревога: дроиды этажа идут к устройству, где взламывают. Перебор кода
+	// (ev "code") — без мгновенной волны (§18.10, ревизия 2026-12-31):
+	// игрок стоит у панели под огнём, каждая ошибка раз в 20 с призывала
+	// подкрепление
 	if d.pos[1] < 1 && w.m.Floors[coopFloorIndex(w.m, d.pos[1])].Wave.Base > 0 {
-		w.coopAlarm(coopFloorIndex(w.m, d.pos[1]), d.pos, nil, nil)
+		w.coopAlarm(coopFloorIndex(w.m, d.pos[1]), d.pos, nil, nil, ev != "code")
 	}
 }
 

@@ -228,9 +228,17 @@ function openCodePad(dev: string, kp: string, len = 4): void {
         stopCount()
         status.textContent = t('pad.ready')
         status.className = 'codepad-status'
+        // §16.7 (плейтест 2026-12-31): заморозка снята — плашку и затемнение
+        // ячеек убираем, чип возвращает свою подсказку
+        wrap.classList.remove('frozen')
+        if (min) restore.textContent = t(IS_TOUCH ? 'pad.minimizedTouch' : 'pad.minimized')
         return
       }
+      // подсказка заморозки — крупная плашка в паде (строку в 10 px под
+      // клавиатурой не читали: «панель заморожена» для игрока — «не вводится»)
+      wrap.classList.add('frozen')
       status.textContent = (countBase === '' ? '' : countBase + ' · ') + t('pad.frozenTimer', { s: left })
+      if (min) restore.textContent = t('pad.frozenTimer', { s: left }) // отсчёт виден и в чипе
     }
     tick()
     countTimer = window.setInterval(tick, 250)
@@ -2133,7 +2141,7 @@ declare global {
       camView: CamView
       propsView: PropsView | null
       doorAngle: (id: string) => number | null
-      openPad: (dev?: string, kp?: string, len?: number) => void
+      openPad: (dev?: string, kp?: string, len?: number) => unknown
       cyberMap: () => { on: boolean; devices: Map<string, MiniCyberDev> } // M3 §13.8
       updateWatch?: boolean
     }
@@ -2149,7 +2157,8 @@ window.__hs = {
   camView,
   propsView: null, // ставится после загрузки карты
   doorAngle: (id) => propsView?.doorAngle(id) ?? null,
-  openPad: (dev = 'd3', kp = 'd3', len = 4) => openCodePad(dev, kp, len), // e2e-проба пада кода (§16.7)
+  // e2e-проба пада кода (§16.7): открывает и отдаёт сам пад (showResult и др.)
+  openPad: (dev = 'd3', kp = 'd3', len = 4) => { openCodePad(dev, kp, len); return codePad },
   cyberMap: () => ({ on: cyberMapOn && myCls === 'hacker', devices: scanDevs }),
   updateWatch: true, // auto-reload после пердеплоя (M4)
 }

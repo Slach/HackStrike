@@ -187,7 +187,7 @@ func (w *world) tickLaser(t *trap, now time.Time) {
 		if t.style == "zap" {
 			w.trapHurt(t, pl, laserZap)
 		}
-		w.coopAlarm(t.floor, t.pos, t.lockIDs, t.armIDs)
+		w.coopAlarm(t.floor, t.pos, t.lockIDs, t.armIDs, true)
 		return
 	}
 	t.st = "idle"
