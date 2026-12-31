@@ -140,6 +140,9 @@ export class Controls {
   }
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
+    // Autorepeat Space не должен дёргать перехват ДЕЙСТВИЯ (пад кода:
+    // удержанная клавиша сворачивала/разворачивала его каждый repeat)
+    if (e.repeat && e.code === 'Space') return
     if (this.setKey(e.code, 1) && this.locked) e.preventDefault()
     // autorepeat (e.repeat) не флешим — состояние не менялось, слот 30 Гц
     // и так его передаёт; flush только на rising edge клавиши.

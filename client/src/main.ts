@@ -106,13 +106,21 @@ let jackChannel: { dev: string; s: number; at: number } | null = null
 let jackErrorUntil = 0
 let prevInteractUi = 0
 // §16.7: клавиатура d3 — оверлей ввода кода (space у запертой двери).
-let codePad: { dev: string; kp: string; wrap: HTMLElement; status: HTMLElement; timer: HTMLElement; frozenUntil: number; freeze: (sec: number) => void; showResult: (ok: boolean, match?: number, mask?: boolean[], open?: boolean, freezeSec?: number) => void } | null = null
+let codePad: { dev: string; kp: string; min: boolean; expand: () => void; wrap: HTMLElement; status: HTMLElement; timer: HTMLElement; frozenUntil: number; freeze: (sec: number) => void; showResult: (ok: boolean, match?: number, mask?: boolean[], open?: boolean, freezeSec?: number) => void; minimize: () => void } | null = null
 // закрытие пада извне (джек-ин/смерть/конец матча): локальная close()
 // внутри openCodePad регистрируется сюда — конфликт клавиатуры (§16.7:
 // пад держит window-capture keydown и глотает цифры/Enter/Esc деки)
 let codePadClose: (() => void) | null = null
 function closeCodePad(): void {
   codePadClose?.()
+}
+/** §16.7 (owner 2026-12-31): ДЕЙСТВИЕ при открытом паде — свернуть/развернуть,
+ *  не джек-ин. Общий путь Space (десктоп) и кнопки ДЕЙСТВИЕ (тач). */
+function toggleCodePad(): void {
+  const c = codePad
+  if (c === null) return
+  if (c.min) c.expand()
+  else c.minimize()
 }
 let keyLeftMs = -1 // §16.5: последний keyLeft из снапшота
 let teamDoorCode: string | null = null // §16.4: код d3, узнанный командой (codes)
@@ -173,7 +181,7 @@ function openCodePad(dev: string, kp: string, len = 4): void {
   })
   const status = document.createElement('div')
   status.className = 'codepad-status'
-  status.textContent = t('pad.hint')
+  status.textContent = t(IS_TOUCH ? 'pad.hintTouch' : dev === 'physafe' ? 'pad.hintTake' : 'pad.hint')
   const grid = document.createElement('div')
   grid.className = 'codepad-grid'
   // разряды — по местам (просьба владельца 2026-12-19 «сбрасывай только
@@ -227,18 +235,34 @@ function openCodePad(dev: string, kp: string, len = 4): void {
     tick()
     countTimer = window.setInterval(tick, 250)
   }
+  // §16.7 (owner 2026-12-31 «пока вышел из пада — убили»): пад открывается
+  // и живёт БЕЗ отпускания pointer lock — прицел и стрельба работают, ввод с
+  // клавиатуры. Выход — Space (сворачивает в чип, набор сохраняется) или
+  // цифра/ДЕЙСТВИЕ разворачивают обратно. Esc под захватом браузер съедает
+  // (ушёл бы только захват) — потому выход не по Esc.
+  let min = false
+  const restore = document.createElement('span')
+  restore.className = 'codepad-restore'
+  restore.textContent = t(IS_TOUCH ? 'pad.minimizedTouch' : 'pad.minimized')
+  const applyMin = (): void => {
+    wrap.classList.toggle('min', min)
+  }
   const close = (): void => {
     window.removeEventListener('keydown', onKey, true)
     stopCount()
     wrap.remove()
     codePad = null
     codePadClose = null
-    // вернуть пиксельный захват мыши — пад был модальным окном над игрой
+    // пад закрыт — вернуть захват, если он был отпущен (Esc/потеря фокуса)
     canvas.requestPointerLock?.()
   }
-  // под pointer-lock Esc выходит из захвата и до страницы не доходит —
-  // отпускаем lock на время пада, чтобы Esc/×/клики работали честно
-  document.exitPointerLock?.()
+  wrap.addEventListener('click', (e) => {
+    // тач: свёрнутый чип разворачивается тапом (Space на таче нет)
+    if (min && e.target !== x) {
+      min = false
+      applyMin()
+    }
+  })
   const submit = (): void => {
     if (filled() < len) {
       status.textContent = len === 4 ? t('pad.needDigits4') : t('pad.needDigitsN', { n: len })
@@ -260,6 +284,11 @@ function openCodePad(dev: string, kp: string, len = 4): void {
     }, 4000)
   }
   const press = (k: string): void => {
+    if (min) {
+      // цифра по свёрнутому пада — продолжить ввод
+      min = false
+      applyMin()
+    }
     if (k === 'TAKE') {
       // §16.6: PAD-кнопка взятия (space занят открытием пада, когда команда
       // знает код сейфа); сервер меряет дистанцию сам
@@ -306,6 +335,22 @@ function openCodePad(dev: string, kp: string, len = 4): void {
       close()
       return
     }
+    // Space = свернуть/развернуть (autorepeat игнорируем: удержанная
+    // клавиша не должна хлопать падом). Гасим здесь же — до Controls
+    // (джек-ин по interact) событие не доходит
+    if (e.key === ' ') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.repeat) toggleCodePad()
+      return
+    }
+    // на десктопе сетка кнопок скрыта (ввод с клавиатуры): ВЗЯТЬ у сейфа — T
+    if (e.key === 't' || e.key === 'T' || e.key === 'е' || e.key === 'Е') {
+      e.preventDefault()
+      e.stopPropagation()
+      press('TAKE')
+      return
+    }
     const k = /^\d$/.test(e.key) ? e.key : e.key === 'Backspace' ? '⌫' : e.key === 'Enter' ? 'OK' : e.key === 'Delete' ? 'C' : null
     if (k === null) return
     e.preventDefault()
@@ -331,7 +376,7 @@ function openCodePad(dev: string, kp: string, len = 4): void {
   }
   const head = document.createElement('div')
   head.className = 'codepad-head'
-  head.append(title, x)
+  head.append(title, restore, x)
   wrap.append(head, disp, grid, status)
   document.body.append(wrap)
   draw()
@@ -344,6 +389,17 @@ function openCodePad(dev: string, kp: string, len = 4): void {
     status,
     timer,
     frozenUntil: 0,
+    get min() {
+      return min // живое состояние: тогл читает его с объекта
+    },
+    minimize: () => {
+      min = true
+      applyMin()
+    },
+    expand: () => {
+      min = false
+      applyMin()
+    },
     freeze: (sec) => {
       // ввод по замороженной панели: продолжаем показывать отсчёт
       if (countTimer === 0) {
@@ -523,7 +579,10 @@ function handleSnap(snap: SnapMsg): void {
     sock.sendJackout()
   }
   if (me !== undefined) {
-    if (lastMyHp > me.hp) hud.damageFlash()
+    if (lastMyHp > me.hp) {
+      hud.damageFlash()
+      codePad?.minimize() // §16.7: под огнём пад сворачивается, прицел свободен
+    }
     lastMyHp = me.hp
   }
   if (me !== undefined) {
@@ -1358,10 +1417,8 @@ const tryRelock = (e: Event) => {
   // перекламки указателя (иначе любой keydown в меню возвращает mlook).
   if (menuOpen) return
   if (coopUI.modal) return // кооп: интро/диалог/пятнашки — курсор свободен
-  // пад кода идёт без захвата (openCodePad его отпускает): под захваченной
-  // мышью Esc уходит браузеру, и клавиатуру не закрыть (баг-репорт владельца
-  // 2026-12-19)
-  if (codePad !== null) return
+  // Пад кода больше не отпускает захват (§16.7): если он всё же упал
+  // (Esc под захватом) — возвращаем тем же правилом, что и всегда
   if (isUiTarget(e)) return
   // В hacker view курсор нужен для кликов по WM — не захватываем его обратно.
   if (playing && !hackview.active && !controls.locked) controls.requestLock()
@@ -1379,7 +1436,7 @@ document.addEventListener('keydown', tryRelock)
 const lockHint = IS_TOUCH ? null : document.getElementById('lockHint')
 const needLock = (): boolean =>
   playing && !matchOver && !controls.locked && !hackview.active && !camView.active &&
-  !menuOpen && !coopUI.modal && codePad === null && !hud.deathVisible()
+  !menuOpen && !coopUI.modal && !hud.deathVisible()
 let lockWantedAt = 0
 let relockTimers: number[] = []
 const scheduleRelock = (): void => {
@@ -1541,7 +1598,12 @@ async function buildWorldFor(mode: GameMode): Promise<void> {
     // §13.7 (плейтест «SPACE в режиме V нечаянно джек-инит»): под видом
     // камеры ДЕЙСТВИЕ проглатывается целиком.
     if (camView.active) return true
-    if (codePad !== null || !playing || hackview.active || propsView === null) return false
+    if (!playing || hackview.active || propsView === null) return false
+    // пад уже открыт: ДЕЙСТВИЕ = свернуть/развернуть, серверу не уходит
+    if (codePad !== null) {
+      toggleCodePad()
+      return true
+    }
     const pv = propsView
     const feetY = camera.position.y - EYE_HEIGHT
     const kp = pv.nearestKeypad(camera.position.x, camera.position.z, feetY)
@@ -2071,6 +2133,7 @@ declare global {
       camView: CamView
       propsView: PropsView | null
       doorAngle: (id: string) => number | null
+      openPad: (dev?: string, kp?: string, len?: number) => void
       cyberMap: () => { on: boolean; devices: Map<string, MiniCyberDev> } // M3 §13.8
       updateWatch?: boolean
     }
@@ -2086,6 +2149,7 @@ window.__hs = {
   camView,
   propsView: null, // ставится после загрузки карты
   doorAngle: (id) => propsView?.doorAngle(id) ?? null,
+  openPad: (dev = 'd3', kp = 'd3', len = 4) => openCodePad(dev, kp, len), // e2e-проба пада кода (§16.7)
   cyberMap: () => ({ on: cyberMapOn && myCls === 'hacker', devices: scanDevs }),
   updateWatch: true, // auto-reload после пердеплоя (M4)
 }

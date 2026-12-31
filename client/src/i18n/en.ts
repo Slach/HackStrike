@@ -176,7 +176,11 @@ const en: Record<MsgKey, string> = {
   // ── Code pad (main.ts §16.6/§16.7) ───────────────────────────────────
   'pad.titleSafe': 'SAFE // CODE ENTRY',
   'pad.titleLock': 'LOCK {dev}',
-  'pad.hint': 'DIGITS OR CLICK · ENTER — SUBMIT · ESC — CLOSE',
+  'pad.hint': 'DIGITS · ENTER — SUBMIT · SPACE — MINIMIZE',
+  'pad.hintTake': 'DIGITS · ENTER — SUBMIT · T — TAKE · SPACE — MINIMIZE',
+  'pad.hintTouch': 'TAP KEYS · ACTION — MINIMIZE',
+  'pad.minimized': 'MINIMIZED · SPACE — RESUME',
+  'pad.minimizedTouch': 'MINIMIZED · ACTION — RESUME',
   'pad.open': 'OPEN',
   'pad.take': 'TAKE',
   'pad.clear': 'CLEAR',

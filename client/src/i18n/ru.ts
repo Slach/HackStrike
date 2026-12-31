@@ -173,7 +173,11 @@ const ru = {
   // ── Кодовый пад (main.ts §16.6/§16.7) ─────────────────────────────────
   'pad.titleSafe': 'СЕЙФ // ВВОД КОДА',
   'pad.titleLock': 'ЗАМОК {dev}',
-  'pad.hint': 'ЦИФРЫ ИЛИ КЛИК · ENTER — ВВОД · ESC — ЗАКРЫТЬ',
+  'pad.hint': 'ЦИФРЫ · ENTER — ВВОД · SPACE — СВЕРНУТЬ',
+  'pad.hintTake': 'ЦИФРЫ · ENTER — ВВОД · T — ВЗЯТЬ · SPACE — СВЕРНУТЬ',
+  'pad.hintTouch': 'ТАП ПО КНОПКЕ · ДЕЙСТВИЕ — СВЕРНУТЬ',
+  'pad.minimized': 'СВЁРНУТ · SPACE — ПРОДОЛЖИТЬ',
+  'pad.minimizedTouch': 'СВЁРНУТ · ДЕЙСТВИЕ — ПРОДОЛЖИТЬ',
   'pad.open': 'ОТКРЫТЬ',
   'pad.take': 'ВЗЯТЬ',
   'pad.clear': 'СБРОС',

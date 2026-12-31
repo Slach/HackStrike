@@ -2675,8 +2675,11 @@
         letter-spacing: 1px;
         color: rgba(170, 255, 210, 0.45);
       }
-      /* §16.7: клавиатура d3 — пад замка по центру, на уровне глаз:
-         10 кнопок (1-9, C, 0, ⌫, OK), крупные для тапа на мобиле. */
+      /* §16.7 (owner 2026-12-31 «пока вышел из пада — убили»): клавиатура d3 —
+         10 кнопок (1-9, C, 0, ⌫, OK), крупные для тапа на мобиле. На десктопе
+         пад идёт без отпускания pointer lock и стоит внизу справа — прицел и
+         стрельба свободны; под огнём (или по Space) сворачивается в чип.
+         Положение — см. body:not(.touch) .codepad ниже. */
       .codepad {
         position: fixed;
         left: 50%;
@@ -2696,6 +2699,47 @@
         letter-spacing: 1px;
         z-index: 30;
         touch-action: manipulation;
+      }
+      /* (рев. плейтест «правый нижний угол не шибко удобен») — по центру
+         горизонтали, над нижним HUD: под прицелом, глаза не бегают в угол.
+         Сетка кнопок скрыта: под pointer lock по ней не кликнуть, ввод с
+         клавиатуры; без неё пад низкий и не лезет на прицел */
+      body:not(.touch) .codepad {
+        top: auto;
+        bottom: 96px;
+        transform: translateX(-50%);
+      }
+      body:not(.touch) .codepad-grid {
+        display: none;
+      }
+      /* свёрнутый чип: шапка + подсказка, дисплей/сетка/статус скрыты */
+      .codepad.min {
+        padding: 8px 12px;
+        cursor: pointer;
+      }
+      .codepad.min .codepad-display,
+      .codepad.min .codepad-grid,
+      .codepad.min .codepad-status {
+        display: none;
+      }
+      .codepad-restore {
+        display: none;
+        font-size: 10px;
+        color: #ffd237;
+      }
+      .codepad.min .codepad-restore {
+        display: inline;
+      }
+      /* шапка чипа — grid: заголовок и × в первой строке, подсказка второй
+         (во flex-basis:100% ширина без фиксации раздувала чип) */
+      .codepad.min .codepad-head {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        align-items: center;
+      }
+      .codepad.min .codepad-restore {
+        grid-column: 1 / -1;
+        text-align: center;
       }
       .codepad-head {
         display: flex;
@@ -2908,6 +2952,11 @@
         body.touch .codepad-key.wide {
           width: auto;
         }
+      }
+      /* §16.7: на таче пад остаётся по центру (§15.48: раскладка под
+         джойстик и круг прицела), но сворачивается так же — без grid-областей */
+      body.touch .codepad.min {
+        display: flex;
       }
       .hv-menu-wrap {
         position: absolute;
