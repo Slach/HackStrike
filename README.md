@@ -59,6 +59,30 @@ cd server && go run .
 cd client && npm install && npm run dev
 ```
 
+## Вход через Google (ГДД §15.52)
+
+Сервер сам выполняет OAuth 2.0 code flow и хранит `users`/`sessions` в SQLite
+(`modernc.org/sqlite`, pure Go — `CGO_ENABLED=0` и образ `FROM scratch`
+сохраняются). Переменные в `.env` в корне проекта:
+
+```bash
+GOOGLE_CLIENT_ID=...
+GOOGLE_CLIENT_SECRET=...
+# необязательно: GOOGLE_REDIRECT_URI=https://<host>/api/auth/google/callback
+# необязательно: PUBLIC_BASE_URL=https://<host>
+# необязательно: AUTH_DB_PATH=/data/hackstrike.db (по умолчанию ./hackstrike.db)
+# необязательно: AUTH_REQUIRED=1 (закрыть /ws без входа; по умолчанию вход необязателен)
+```
+
+Redirect URI в Google Cloud Console: `<origin>/api/auth/google/callback`
+(production: `https://game.hackstrike.net/api/auth/google/callback` и
+`https://play.hackstrike.net/api/auth/google/callback`; тестовый zrok-стенд:
+`https://hackstrike.shares.zrok.io/api/auth/google/callback`; локально:
+`http://127.0.0.1:9999/api/auth/google/callback`). Без
+`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` кнопка входа неактивна с подсказкой
+«ВХОД ЧЕРЕЗ GOOGLE НЕ НАСТРОЕН», игра остаётся гостевой. Файл БД на стенде —
+в docker volume `game_data`.
+
 ## Что смотреть в HUD
 
 - **link** — ONLINE/OFFLINE с авто-reconnect (backoff до 8 c)

@@ -31,6 +31,13 @@ func main() {
 		os.Exit(runHealthcheck(*addr))
 	}
 
+	loadEnvFiles()
+	auth, err := newAuthService(authConfigFromEnv())
+	if err != nil {
+		log.Fatalf("auth: %v", err)
+	}
+	defer func() { _ = auth.close() }()
+
 	m, err := parseGameMap(h2dm1JSON)
 	if err != nil {
 		log.Fatalf("map: embedded h2dm1.json is broken: %v", err)
@@ -54,12 +61,15 @@ func main() {
 	}
 	log.Printf("HackStrike server listening on %s (tick %d Hz, map %s: %d colliders; coop map %s: %d colliders)",
 		*addr, tickRate, m.Name, len(m.Colliders), coopMap.Name, len(coopMap.Colliders))
-	log.Fatal(http.ListenAndServe(*addr, newHTTPMux(arena, coop)))
+	log.Printf("auth: google sign-in configured=%v required=%v db=%s",
+		auth.configured(), auth.cfg.required, auth.cfg.dbPath)
+	log.Fatal(http.ListenAndServe(*addr, newHTTPMux(arena, coop, auth)))
 }
 
 // newHTTPMux — HTTP-роуты: healthz, карта (единый источник геометрии),
-// WebSocket игры. ?mode=coop — карта и комната коопа.
-func newHTTPMux(arena, coop *room) *http.ServeMux {
+// WebSocket игры, вход через Google (§15.52). ?mode=coop — карта и комната
+// коопа.
+func newHTTPMux(arena, coop *room, auth *authService) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -73,7 +83,11 @@ func newHTTPMux(arena, coop *room) *http.ServeMux {
 		}
 		_, _ = w.Write(h2dm1JSON)
 	})
-	mux.HandleFunc("/ws", gameWS(arena, coop)) // комната — по mode в первом join (§18.1)
+	mux.HandleFunc("/api/auth/me", auth.handleAuthMe)
+	mux.HandleFunc("/api/auth/logout", auth.handleAuthLogout)
+	mux.HandleFunc("/api/auth/google/start", auth.handleAuthStart)
+	mux.HandleFunc(authCallbackPath, auth.handleAuthCallback)
+	mux.HandleFunc("/ws", gameWS(arena, coop, auth)) // комната — по mode в первом join (§18.1)
 	// §15.40: диагностика ввода по нику: держатель стенда включает тестеру
 	// счётчики («побегай, я сам вытащу») и забирает накопленный дамп (nginx
 	// проксирует /api префиксом).

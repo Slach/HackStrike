@@ -58,6 +58,17 @@ services:
       context: server
       dockerfile: Dockerfile
     restart: unless-stopped
+    environment:
+      # §15.52: Google sign-in (email → SQLite). Значения берутся из .env
+      # проекта; пустые GOOGLE_* просто выключают кнопку входа.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      AUTH_DB_PATH: ${AUTH_DB_PATH:-/data/hackstrike.db}
+      AUTH_REQUIRED: ${AUTH_REQUIRED:-0}
+    volumes:
+      - game_data:/data
     healthcheck:
       # The image is FROM scratch, so the server binary probes its own
       # /healthz endpoint (see runHealthcheck in main.go).
@@ -69,3 +80,4 @@ services:
 
 volumes:
   zrok_env:
+  game_data:

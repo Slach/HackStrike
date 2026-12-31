@@ -6,7 +6,9 @@ import { defineConfig } from 'vite'
 // the zrok public share.
 const proxy = {
   '/ws': { target: 'ws://localhost:8080', ws: true },
-  '/api': { target: 'http://localhost:8080', changeOrigin: true },
+  // §15.52: не подменяем Host на localhost:8080 — сервер строит из него
+  // redirect_uri для Google OAuth (ожидается адрес браузера, например :5173).
+  '/api': { target: 'http://localhost:8080', xfwd: true },
 }
 
 export default defineConfig({

@@ -498,16 +498,185 @@
       .seg {
         gap: 8px;
       }
-      /* Язык на join: компактная строка сразу под тегом режима */
-      .langSeg {
-        margin-top: -10px;
-        margin-bottom: 14px;
+      /* Язык интерфейса — выпадающий список в правом верхнем углу join-экрана
+         (решение владельца 2026-12-31). Флаги остались inline SVG: эмодзи
+         флагов не рисуются на Windows. */
+      .langPicker {
+        position: absolute;
+        top: 10px;
+        right: 12px;
+        z-index: 3;
+        font-size: 11px;
       }
-      .langSeg .segBtn {
+      .langBtn {
         display: inline-flex;
         align-items: center;
+        gap: 5px;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        color: var(--ink);
+        font: inherit;
+        font-size: 11px;
+        letter-spacing: 1px;
+        padding: 4px 8px;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      .langBtn:hover {
+        border-color: var(--cy);
+      }
+      .langCaret {
+        font-size: 9px;
+        color: rgba(55, 255, 155, 0.7);
+      }
+      .langMenu {
+        position: absolute;
+        top: calc(100% + 4px);
+        right: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 6px;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        box-shadow: 0 0 18px rgba(0, 255, 128, 0.18);
+        min-width: 96px;
+        z-index: 4;
+      }
+      .langOpt {
+        display: flex;
+        align-items: center;
         gap: 6px;
-        padding: 4px 10px;
+        background: transparent;
+        border: 1px solid transparent;
+        color: rgba(55, 255, 155, 0.85);
+        font: inherit;
+        font-size: 11px;
+        letter-spacing: 1px;
+        padding: 4px 8px;
+        border-radius: 3px;
+        cursor: pointer;
+        text-align: left;
+        white-space: nowrap;
+      }
+      .langOpt:hover,
+      .langOpt.on {
+        border-color: var(--cy);
+        color: var(--ink);
+        background: rgba(55, 255, 155, 0.12);
+      }
+      /* Вход через Google (ГДД §15.52): заметная белая кнопка с цветной
+         иконкой (public/assets/google.svg) между выбором режима и ником.
+         Не настроен сервером — кнопка неактивна и показывает подсказку. */
+      .authRow {
+        margin: -6px 0 10px;
+        min-height: 42px;
+      }
+      #authGoogleBtn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        background: #fff;
+        color: #1f1f1f;
+        border: 1px solid #fff;
+        box-shadow: 0 0 18px rgba(55, 255, 155, 0.35);
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 2px;
+        padding: 10px 24px;
+        min-width: 260px;
+        min-height: 42px;
+      }
+      #authGoogleBtn:hover:not(:disabled) {
+        background: #f2f2f2;
+        box-shadow: 0 0 24px rgba(55, 255, 155, 0.55);
+      }
+      #authGoogleBtn:disabled {
+        opacity: 0.45;
+        box-shadow: none;
+      }
+      /* Цветная иконка Google (public/assets/google.svg, Wikimedia Commons) */
+      .googleIco {
+        width: 18px;
+        height: 18px;
+        display: block;
+        flex: 0 0 auto;
+      }
+      .authAccount {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        max-width: 100%;
+        font-size: 11px;
+        letter-spacing: 1px;
+        color: var(--ink);
+      }
+      .authEmail {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: min(280px, 55vw);
+      }
+      .authLink {
+        background: transparent;
+        border: 0;
+        color: rgba(55, 255, 155, 0.7);
+        font: inherit;
+        font-size: 10px;
+        letter-spacing: 1px;
+        text-decoration: underline;
+        cursor: pointer;
+        padding: 4px 2px;
+        flex: 0 0 auto;
+      }
+      .authNote {
+        margin: -8px 0 10px;
+        font-size: 10px;
+        letter-spacing: 1px;
+        color: rgba(255, 210, 55, 0.85);
+        text-align: center;
+      }
+      .authNote.err {
+        color: var(--mg);
+      }
+      body.touch #joinScreen .langPicker {
+        top: 6px;
+        right: 8px;
+      }
+      body.touch #joinScreen .langBtn {
+        padding: 2px 6px;
+        font-size: 10px;
+      }
+      body.touch #joinScreen .langOpt {
+        padding: 3px 6px;
+        font-size: 10px;
+      }
+      body.touch #joinScreen .authRow {
+        margin: 0 0 2px;
+        min-height: 30px;
+      }
+      body.touch #joinScreen #authGoogleBtn {
+        min-height: 30px;
+        min-width: 220px;
+        padding: 4px 14px;
+        font-size: 11px;
+        letter-spacing: 1px;
+        gap: 7px;
+      }
+      body.touch #joinScreen .googleIco {
+        width: 15px;
+        height: 15px;
+      }
+      body.touch #joinScreen .authEmail {
+        max-width: 42vw;
+        font-size: 10px;
+      }
+      body.touch #joinScreen .authNote {
+        margin: -4px 0 2px;
+        font-size: 9px;
       }
       .flag {
         width: 20px;
@@ -2542,7 +2711,14 @@
         display: inline-block;
         min-width: 14px;
       }
+      /* просьба владельца 2026-12-29: угаданный разряд — ЖЁЛТЫЙ (подсказка,
+         код ещё не открыт), полный правильный код — ВСЕ цифры зелёные */
       .codepad-cell.placed {
+        color: #ffd237;
+        text-shadow: 0 0 8px rgba(255, 210, 55, 0.9);
+        animation: codepad-place 0.4s ease-out;
+      }
+      .codepad-cell.win {
         color: #37ff9b;
         text-shadow: 0 0 8px rgba(55, 255, 155, 0.9);
         animation: codepad-place 0.4s ease-out;
@@ -2626,6 +2802,24 @@
       .codepad-status.ok {
         color: #37ff9b;
         opacity: 1;
+        /* просьба владельца 2026-12-29: «ОТКРЫТО»/«ЗАКРЫТО» — короткая
+           вспышка-выдвижение, чтобы итог не сливался с серой строкой */
+        animation: codepad-status-ok 0.7s ease-out;
+      }
+      @keyframes codepad-status-ok {
+        0% {
+          transform: translateY(6px) scale(1.35);
+          opacity: 0;
+          text-shadow: 0 0 16px rgba(55, 255, 155, 1);
+        }
+        45% {
+          transform: translateY(0) scale(1);
+          opacity: 1;
+          text-shadow: 0 0 14px rgba(55, 255, 155, 0.9);
+        }
+        100% {
+          text-shadow: 0 0 4px rgba(55, 255, 155, 0.35);
+        }
       }
       /* Тап: кнопки крупнее — палец не промахивается (§15.2). */
       body.touch .codepad-key {
@@ -4009,10 +4203,6 @@
         font-size: 18px;
         margin-right: 8px;
       }
-      body.touch .langSeg {
-        margin-top: -6px;
-        margin-bottom: 4px;
-      }
       body.touch #nameInput {
         padding: 4px 12px;
       }
@@ -4058,10 +4248,6 @@
       }
       body.touch #joinScreen .tag {
         margin: 5px 0 7px;
-      }
-      body.touch .langSeg {
-        margin-top: 0;
-        margin-bottom: 6px;
       }
       body.touch #joinScreen #coopBlurb {
         margin: 4px 0 8px;
@@ -5171,6 +5357,20 @@
     </div>
 
     <div id="joinScreen" class="overlay">
+      <!-- Выбор языка — выпадающий список в правом верхнем углу join-экрана -->
+      <div id="langPicker" class="langPicker">
+        <button id="langBtn" class="langBtn" type="button" aria-haspopup="listbox" aria-expanded="false" data-i18n-aria-label="join.langAria">
+          <span id="langCurrent">RU</span><span class="langCaret" aria-hidden="true">▾</span>
+        </button>
+        <div id="langMenu" class="langMenu hidden" role="listbox" data-i18n-aria-label="join.langAria">
+          <button type="button" class="langOpt" data-lang="ru" role="option" aria-selected="false">
+            <svg class="flag" viewBox="0 0 24 16" aria-hidden="true"><rect width="24" height="5.33" fill="#fff" /><rect y="5.33" width="24" height="5.33" fill="#1c4fa1" /><rect y="10.66" width="24" height="5.34" fill="#d52b1e" /></svg><span>РУС</span>
+          </button>
+          <button type="button" class="langOpt" data-lang="en" role="option" aria-selected="false">
+            <svg class="flag" viewBox="0 0 24 16" aria-hidden="true"><rect width="24" height="16" fill="#012169" /><path d="M0 0 24 16M24 0 0 16" stroke="#fff" stroke-width="3.2" /><path d="M0 0 24 16M24 0 0 16" stroke="#c8102e" stroke-width="1.6" /><path d="M12 0v16M0 8h24" stroke="#fff" stroke-width="5.4" /><path d="M12 0v16M0 8h24" stroke="#c8102e" stroke-width="3.2" /></svg><span>EN</span>
+          </button>
+        </div>
+      </div>
       <div class="panel">
         <h1 class="logo">HACKSTRIKE</h1>
         <!-- Подпись режима — тот же приём, что #modeSlot: обе в одной ячейке,
@@ -5179,21 +5379,25 @@
           <div class="tag" id="arenaTag" data-i18n="join.arenaTag">M2 // КИБЕР-БАЗИС</div>
           <div class="tag hidden" id="coopTag" data-i18n="join.coopTag">СПУСК // КООП 1–4 · 60 МИН</div>
         </div>
-        <!-- Язык интерфейса: выбор запоминается (localStorage), по умолчанию
-             подсказка User-Agent (i18n/detectLang). Флаги — inline SVG: эмодзи
-             флагов не рисуются на Windows. -->
-        <div class="joinRow seg langSeg" id="langSeg" role="group" data-i18n-aria-label="join.langAria">
-          <button type="button" data-lang="ru" class="segBtn">
-            <svg class="flag" viewBox="0 0 24 16" aria-hidden="true"><rect width="24" height="5.33" fill="#fff" /><rect y="5.33" width="24" height="5.33" fill="#1c4fa1" /><rect y="10.66" width="24" height="5.34" fill="#d52b1e" /></svg>РУС</button>
-          <button type="button" data-lang="en" class="segBtn">
-            <svg class="flag" viewBox="0 0 24 16" aria-hidden="true"><rect width="24" height="16" fill="#012169" /><path d="M0 0 24 16M24 0 0 16" stroke="#fff" stroke-width="3.2" /><path d="M0 0 24 16M24 0 0 16" stroke="#c8102e" stroke-width="1.6" /><path d="M12 0v16M0 8h24" stroke="#fff" stroke-width="5.4" /><path d="M12 0v16M0 8h24" stroke="#c8102e" stroke-width="3.2" /></svg>EN</button>
-        </div>
         <!-- Режим комнаты (ГДД §18.1): арена или кооп «СПУСК»; живёт в ссылке
              ?mode=coop, поэтому приглашённые попадают в ту же комнату -->
         <div class="joinRow seg" id="modeSeg">
           <button type="button" data-mode="arena" class="segBtn on" data-i18n="join.modeArena">АРЕНА 4×4</button>
           <button type="button" data-mode="coop" class="segBtn" data-i18n="join.modeCoop">КООП «СПУСК»</button>
         </div>
+        <!-- Вход через Google (ГДД §15.52): OAuth-поток и секреты на
+             сервере, здесь только состояние из /api/auth/me. Не настроен
+             сервером — кнопка неактивна с подсказкой. -->
+        <div id="joinAuth" class="joinRow authRow hidden">
+          <button id="authGoogleBtn" class="btn" type="button">
+            <img class="googleIco" src="/assets/google.svg" alt="" aria-hidden="true" /><span data-i18n="auth.google">ВОЙТИ ЧЕРЕЗ GOOGLE</span>
+          </button>
+          <span id="authAccount" class="authAccount hidden">
+            <span id="authEmail" class="authEmail"></span>
+            <button id="authLogoutBtn" class="authLink" type="button" data-i18n="auth.logout">ВЫЙТИ</button>
+          </span>
+        </div>
+        <div id="authNote" class="authNote hidden"></div>
         <div class="joinRow">
           <label for="nameInput" data-i18n="join.nick">НИК</label>
           <input id="nameInput" maxlength="16" spellcheck="false" autocomplete="off" />

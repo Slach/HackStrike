@@ -11,7 +11,7 @@ import (
 // ?mode=coop — файл уровня firebird_ai.json (§18.2), тоже проходящий валидатор.
 func TestHTTPMapAndHealthz(t *testing.T) {
 	r := newRoom(mustParseEmbeddedMap(t))
-	srv := httptest.NewServer(newHTTPMux(r, newCoopRoom(mustParseCoopMap(t))))
+	srv := httptest.NewServer(newHTTPMux(r, newCoopRoom(mustParseCoopMap(t)), testAuth(t)))
 	defer srv.Close()
 	client := srv.Client()
 

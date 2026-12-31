@@ -3,6 +3,7 @@
 // Cyberpunk terminal look: monospace, dark panels, cyan/magenta accents.
 
 import { CLASSES } from './classes'
+import type { AuthState } from './auth'
 import { gameMode } from './net'
 import type { Cls, GameMode, NetStats, SnapPlayer } from './net'
 import { IS_TOUCH, IS_IOS_PLATFORM, IS_MOBILE_PLATFORM, isStandalonePWA } from './mobile'
@@ -449,8 +450,13 @@ export class Hud {
   /** Пользовательский масштаб чувствительности взгляда (§15.5); main вешает
    *  на controls.sensScale. Вызывается при инициализации и на каждый input. */
   onSensScale: (k: number) => void = () => {}
+  /** Вход через Google (§15.52): OAuth-поток на сервере, HUD только кнопки. */
+  onGoogleLogin: () => void = () => {}
+  onGoogleLogout: () => void = () => {}
 
   private joinCls: Cls = 'assault'
+  /** Последнее состояние входа с сервера; null — ещё не спросили / старый сервер. */
+  private authState: AuthState | null = null
   /** Меню паузы: карточки классов залочены — живой класс не меняется. */
   private joinCardsLocked = false
   private crawlTimer = 0
@@ -479,6 +485,16 @@ export class Hud {
   private readonly el = {
     join: byId('joinScreen'),
     name: byId<HTMLInputElement>('nameInput'),
+    langPicker: byId('langPicker'),
+    langBtn: byId<HTMLButtonElement>('langBtn'),
+    langMenu: byId('langMenu'),
+    langCurrent: byId('langCurrent'),
+    auth: byId('joinAuth'),
+    authGoogle: byId<HTMLButtonElement>('authGoogleBtn'),
+    authAccount: byId('authAccount'),
+    authEmail: byId('authEmail'),
+    authLogout: byId<HTMLButtonElement>('authLogoutBtn'),
+    authNote: byId('authNote'),
     invertY: byId<HTMLInputElement>('invertY'),
     ringMenu: byId<HTMLInputElement>('ringMenu'),
     lookSens: byId<HTMLInputElement>('lookSens'),
@@ -713,20 +729,37 @@ export class Hud {
     this.el.settings.addEventListener('click', (e) => {
       if (e.target === this.el.settings) this.el.settings.classList.add('hidden')
     })
-    // Язык интерфейса: флаги RU/EN на join. Выбор переживает перезагрузку
+    // Язык интерфейса: выпадающий список справа сверху на join-экране
+    // (решение владельца 2026-12-31). Выбор переживает перезагрузку
     // (localStorage), по умолчанию — подсказка User-Agent (i18n/detectLang).
-    const langSeg = document.getElementById('langSeg')
     const syncLang = (): void => {
-      langSeg?.querySelectorAll<HTMLElement>('[data-lang]').forEach((b) => {
-        b.classList.toggle('on', b.dataset.lang === getLang())
+      const cur = getLang()
+      this.el.langCurrent.textContent = cur === 'ru' ? 'RU' : 'EN'
+      this.el.langMenu.querySelectorAll<HTMLElement>('[data-lang]').forEach((b) => {
+        const on = b.dataset.lang === cur
+        b.classList.toggle('on', on)
+        b.setAttribute('aria-selected', on ? 'true' : 'false')
       })
     }
+    const closeLang = (): void => {
+      this.el.langMenu.classList.add('hidden')
+      this.el.langBtn.setAttribute('aria-expanded', 'false')
+    }
     syncLang()
-    langSeg?.addEventListener('click', (e) => {
+    this.el.langBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      const willOpen = this.el.langMenu.classList.contains('hidden')
+      this.el.langMenu.classList.toggle('hidden', !willOpen)
+      this.el.langBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false')
+    })
+    this.el.langMenu.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-lang]')
       if (!btn) return
       const next = btn.dataset.lang === 'en' ? 'en' : 'ru'
-      if (next === getLang()) return
+      if (next === getLang()) {
+        closeLang()
+        return
+      }
       // Многие строки захватываются при инициализации модулей (классы, лор,
       // тексты приглашения) — перезагрузка гарантирует, что весь UI выйдет
       // на новом языке. Набранный ник не теряем.
@@ -734,6 +767,14 @@ export class Hud {
       if (name !== '') localStorage.setItem('hs.name', name)
       setLang(next)
       location.reload()
+    })
+    document.addEventListener('click', (e) => {
+      if (this.el.langMenu.classList.contains('hidden')) return
+      if (e.target instanceof Node && this.el.langPicker.contains(e.target)) return
+      closeLang()
+    })
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeLang()
     })
     // Установка PWA (§15.37): авто-открытие делает showJoin (вне паузы боя);
     // плашка #pwaBanner — путь вернуть после закрытия. Закрытие как у
@@ -994,6 +1035,8 @@ export class Hud {
     })
     this.el.deploy.addEventListener('click', () => this.deploy())
     this.el.resume.addEventListener('click', () => this.onResume())
+    this.el.authGoogle.addEventListener('click', () => this.onGoogleLogin())
+    this.el.authLogout.addEventListener('click', () => this.onGoogleLogout())
     // Тап по фону join-окна = «вернуться в бой» (main решает, в меню ли мы)
     this.el.join.addEventListener('click', (e) => {
       if (e.target === this.el.join) this.onResume()
@@ -1024,7 +1067,43 @@ export class Hud {
   }
 
   private refreshDeploy(): void {
-    this.el.deploy.disabled = !this.mapReady || this.el.name.value.trim().length === 0
+    // При AUTH_REQUIRED=1 без входа сервер всё равно не пустит /ws (401) —
+    // не даём нажимать ДЕПЛОЙ впустую, пока состояние входа уже известно.
+    const authBlocked = this.authState !== null && this.authState.required && !this.authState.authenticated
+    this.el.deploy.disabled = !this.mapReady || authBlocked || this.el.name.value.trim().length === 0
+  }
+
+  /** Состояние входа через Google (§15.52): сервер не настроен — кнопка
+   *  видна, но неактивна с подсказкой; вошёл — email + ВЫЙТИ; надо войти, а
+   *  входа нет — подсказка. */
+  setAuth(state: AuthState): void {
+    this.authState = state
+    this.el.auth.classList.remove('hidden')
+    this.el.authGoogle.disabled = !state.configured
+    this.el.authGoogle.classList.toggle('hidden', state.authenticated)
+    this.el.authAccount.classList.toggle('hidden', !state.authenticated)
+    this.el.authEmail.textContent = state.authenticated ? state.email : ''
+    this.el.authEmail.title = state.authenticated ? state.email : ''
+    if (!state.configured) {
+      this.el.authNote.textContent = t('auth.notConfigured')
+      this.el.authNote.classList.remove('err')
+      this.el.authNote.classList.remove('hidden')
+    } else if (state.required && !state.authenticated) {
+      this.el.authNote.textContent = t('auth.required')
+      this.el.authNote.classList.remove('err')
+      this.el.authNote.classList.remove('hidden')
+    } else {
+      this.el.authNote.classList.add('hidden')
+    }
+    this.refreshDeploy()
+  }
+
+  /** Ошибка OAuth-возврата (?auth=error) — показываем до следующего входа. */
+  setAuthError(text: string): void {
+    if (this.authState === null || !this.authState.configured) return
+    this.el.authNote.textContent = text
+    this.el.authNote.classList.add('err')
+    this.el.authNote.classList.remove('hidden')
   }
 
   /** §15.37: показать модалку установки с платформенной секцией шагов —

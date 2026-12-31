@@ -22,6 +22,13 @@ const en: Record<MsgKey, string> = {
   'join.settings': 'SETTINGS',
   'join.langAria': 'Interface language',
 
+  // ── Google sign-in (GDD §15.52) ──────────────────────────────────────
+  'auth.google': 'SIGN IN WITH GOOGLE',
+  'auth.logout': 'SIGN OUT',
+  'auth.required': 'SIGN IN WITH GOOGLE TO PLAY',
+  'auth.notConfigured': 'GOOGLE SIGN-IN IS NOT CONFIGURED',
+  'auth.error': 'GOOGLE SIGN-IN FAILED',
+
   // ── Invite ───────────────────────────────────────────────────────────
   'invite.title': 'INVITE',
   'invite.qrCap': 'QR — POINT YOUR CAMERA',

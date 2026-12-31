@@ -26,6 +26,7 @@ import {
 } from './players'
 import { Controls } from './controls'
 import { AutoFire, Effects, Scope, type TargetBox } from './combat'
+import { fetchAuthState, googleLoginUrl, logoutGoogle } from './auth'
 import { EXTRACT_LORE, Hud } from './hud'
 import { Minimap } from './minimap'
 import type { MiniCyberDev, MiniMark } from './minimap'
@@ -180,6 +181,7 @@ function openCodePad(dev: string, kp: string, len = 4): void {
   let slots: string[] = Array.from({ length: len }, () => '')
   let locked: boolean[] = Array.from({ length: len }, () => false)
   let triedCode = '' // что ушло на сервер последним submit'ом
+  let won = false // код принят — все разряды рисуем зелёными (win), не жёлтыми
   let frozenUntil = 0 // performance.now(), до которого панель заморожена (§18.6)
   let countTimer = 0 // отсчёт разморозки в строке статуса
   let countBase = '' // текст перед отсчётом («НЕВЕРНО — 2/4…»)
@@ -190,7 +192,10 @@ function openCodePad(dev: string, kp: string, len = 4): void {
       c.textContent = slots[i] === '' ? '·' : slots[i]
       // класс пересоздаём каждый draw — анимация «встала на место»
       // переигрывается на каждой новой попытке
-      c.className = 'codepad-cell' + (locked[i] ? ' placed' : '')
+      // класс пересоздаём каждый draw — анимация «встала на место»
+      // переигрывается на каждой новой попытке; win (зелёный) старше
+      // placed (жёлтый): правильный код перекрашивает все разряды
+      c.className = 'codepad-cell' + (won ? ' win' : locked[i] ? ' placed' : '')
     }
   }
   const stopCount = (): void => {
@@ -261,6 +266,7 @@ function openCodePad(dev: string, kp: string, len = 4): void {
       return
     }
     if (k === 'C') {
+      won = false
       slots = Array.from({ length: len }, () => '')
       locked = Array.from({ length: len }, () => false)
       stopCount()
@@ -345,6 +351,12 @@ function openCodePad(dev: string, kp: string, len = 4): void {
     },
     showResult: (ok, match, mask, open, freezeSec) => {
       if (ok) {
+        // все разряды вернулись на места и стали зелёными (просьба владельца
+        // 2026-12-29: жёлтый — «угадал цифру», зелёный — «код принят»)
+        won = true
+        locked = Array.from({ length: len }, () => true)
+        slots = triedCode.split('')
+        draw()
         if (dev === 'physafe') {
           // §16.6: верный код сейфа — канал «вскрываем 3 с» стартовал
           status.textContent = t('pad.correctBreach')
@@ -361,6 +373,7 @@ function openCodePad(dev: string, kp: string, len = 4): void {
           if (codePad !== null && codePad.dev === dev) close()
         }, 900)
       } else {
+        won = false
         // угаданные разряды (маска от сервера, rev 2026-11-30) остаются на
         // местах, неверные стираются; старый сервер без маски — всё стёрто
         const m = mask ?? Array.from<boolean>({ length: len }).fill(false)
@@ -1284,6 +1297,28 @@ hud.onSensScale = (k) => {
   controls.setSensScale(k)
 }
 hud.reapplySens() // конструктор Hud отработал до этой строки — применяем заново (§15.5)
+// Вход через Google (§15.52): состояние с /api/auth/me, сам OAuth — редиректом
+// на серверный /api/auth/google/start. Секретов в браузере нет.
+hud.onGoogleLogin = () => {
+  window.location.href = googleLoginUrl()
+}
+hud.onGoogleLogout = () => {
+  void logoutGoogle().then((state) => hud.setAuth(state))
+}
+{
+  const u = new URL(location.href)
+  const authResult = u.searchParams.get('auth')
+  if (authResult !== null) {
+    // ?auth=ok|error — разовый результат возврата из Google, из адресной
+    // строки его убираем (F5 не должен показывать старую ошибку).
+    u.searchParams.delete('auth')
+    history.replaceState(null, '', u.toString())
+  }
+  void fetchAuthState().then((state) => {
+    hud.setAuth(state)
+    if (authResult === 'error') hud.setAuthError(t('auth.error'))
+  })
+}
 hud.onJoin = (name, cls, team) => {
   myCls = cls
   controls.setInvertY(hud.invertYOn) // settings checkbox on the join screen

@@ -16,9 +16,10 @@ const tickRate = 30
 var nextClientID atomic.Uint64
 
 type client struct {
-	id   uint64
-	conn *websocket.Conn
-	send chan message // fed by the room goroutine, drained by the writer
+	id    uint64
+	conn  *websocket.Conn
+	send  chan message // fed by the room goroutine, drained by the writer
+	email string       // подтверждённый Google email из cookie-сессии (§15.52); пусто у гостя
 }
 
 type taggedMessage struct {
@@ -147,8 +148,8 @@ func (r *room) handleInput(in taggedMessage) {
 			wantTeam = 1
 		}
 		r.world.addPlayer(in.from.id, str(in.msg, "name"), str(in.msg, "cls"), wantTeam)
-		log.Printf("room: player %d joined team %d as %s", in.from.id,
-			r.world.players[in.from.id].team, r.world.players[in.from.id].cls)
+		log.Printf("room: player %d joined team %d as %s (auth=%q)", in.from.id,
+			r.world.players[in.from.id].team, r.world.players[in.from.id].cls, in.from.email)
 	default:
 		if pl := r.world.players[in.from.id]; pl != nil {
 			r.world.handleMessage(pl, in.msg)
@@ -244,9 +245,25 @@ var preJoinIdle = 10 * time.Second
 // режим выбирается на join-экране, без URL-параметров). Кадр join (или
 // watch — наблюдатель) читаем до регистрации: mode:"coop" уезжает в
 // кооп-комнату, иначе — в арену; выбранная комната получает уже прочитанный
-// кадр.
-func gameWS(arena, coop *room) http.HandlerFunc {
+// кадр. При AUTH_REQUIRED=1 без валидной сессии Google (§15.52) — 401.
+func gameWS(arena, coop *room, auth *authService) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
+		email := ""
+		if auth != nil {
+			user, err := auth.userFromRequest(req)
+			if err != nil {
+				log.Printf("auth: ws session lookup: %v", err)
+				http.Error(w, "auth lookup failed", http.StatusInternalServerError)
+				return
+			}
+			if user != nil {
+				email = user.Email
+			}
+			if auth.cfg.required && email == "" {
+				http.Error(w, "google sign-in required", http.StatusUnauthorized)
+				return
+			}
+		}
 		conn, err := websocket.Accept(w, req, nil)
 		if err != nil {
 			log.Printf("ws: accept: %v", err)
@@ -290,7 +307,7 @@ func gameWS(arena, coop *room) http.HandlerFunc {
 		} else if str(first, "mode") == "coop" {
 			target = coop
 		}
-		c := &client{id: nextClientID.Add(1), conn: conn, send: make(chan message, 64)}
+		c := &client{id: nextClientID.Add(1), conn: conn, send: make(chan message, 64), email: email}
 		target.join <- c
 		go writer(ctx, c)
 		// watch комнате не нужен: это не ввод, игрок не создаётся

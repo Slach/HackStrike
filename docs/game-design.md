@@ -296,6 +296,29 @@ GET /api/diagdump                 // список имён с числом за�
 только для образа). Кламп приёма — как у input; чужие/непомеченные клиенты
 игнорируются.
 
+HTTP-авторизация через Google (§15.52, простая: email → SQLite):
+```jsonc
+GET  /api/auth/google/start      // 302 на accounts.google.com (OAuth 2.0 code flow)
+                                  // 503 {"error":"google_auth_not_configured"} без пары ключей
+GET  /api/auth/google/callback   // ?code&state → обмен на access_token → userinfo →
+                                  // upsert users(email, name, picture) + sessions,
+                                  // cookie hs_session, 302 на /
+GET  /api/auth/me                // {"configured":true,"required":false,"authenticated":true,
+                                  //  "email":"user@gmail.com","name":"…","picture":"…"}
+POST /api/auth/logout            // удалить сессию и cookie → {"ok":true}
+```
+Куки: `hs_session` (случайный 32-байтный токен, HttpOnly, SameSite=Lax,
+Path=/, 30 суток; в SQLite — только SHA-256 хеш, таблица `sessions`) и
+`hs_oauth_state` (HttpOnly, SameSite=Lax, Path=/api/auth/google, 10 минут).
+`Secure` ставится при https (TLS или `X-Forwarded-Proto: https`). `/ws`
+при `AUTH_REQUIRED=1` без валидной сессии отвечает 401; по умолчанию вход
+необязательный (ник и геймплей не меняются). Конфиг — только переменные
+окружения сервера: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+`GOOGLE_REDIRECT_URI` (или `PUBLIC_BASE_URL`, иначе из Host/Forwarded-
+заголовков), `AUTH_DB_PATH` (по умолчанию `./hackstrike.db`), `AUTH_REQUIRED`
+(`1`/`true`). Google-эндпоинты для тестов переопределяются `GOOGLE_AUTH_URL`,
+`GOOGLE_TOKEN_URL`, `GOOGLE_USERINFO_URL`.
+
 Сервер → клиент:
 ```jsonc
 {"t":"welcome","id":7,"team":1,"tick":1234}                     // diag: 1 — по нику включена диагностика ввода (§15.40); omitempty
@@ -458,6 +481,25 @@ GET /api/diagdump                 // список имён с числом за�
 
 ## 11. Журнал решений
 
+- 2026-12-31 (решение владельца: «простой вариант с Google auth, чтобы
+  получить email и просто сохранять его в sqlite — устроит»): §15.52 —
+  авторизация через Google OAuth 2.0 прямо в Go-сервере (без внешнего IdP и
+  без PostgreSQL), пользователи и сессии в SQLite (`modernc.org/sqlite`,
+  pure Go — образ `FROM scratch` и `CGO_ENABLED=0` сохраняются). На join-
+  экране — «ВОЙТИ ЧЕРЕЗ GOOGLE» / email + «ВЫЙТИ»; вход по умолчанию
+  необязательный, принудительный — `AUTH_REQUIRED=1`. Ключи и путь к БД —
+  переменные окружения (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+  `AUTH_DB_PATH`), файл — в volume `game_data` (docker-compose).
+- 2026-12-29 (решение владельца, вариант 1 из трёх): улица коопа больше не
+  safe-зона целиком — вместо периметрового кольца на 0-м этаже четыре
+  **угловых убежища со стенами** (9×9, стены 3 м, по два проёма 4 м) + карман
+  спавна у южного входа; extract-зона оказалась внутри СЗ убежища. Детали и
+  координаты — §18.3 «Угловые убежища». Правило «дроиды не стреляют/не
+  заходят в safe-зону» (запись 2026-12-03) не менялось — изменился набор
+  клеток: дроиды теперь ходят и стреляют по всей улице вне убежищ и кармана
+  спавна. Файл `firebird_ai.json`: safe 0-го этажа + 26 стен-коллайдеров,
+  три фонаря сдвинуты из-под стен. Побочный эффект прежней схемы («союзный
+  дроид не выходит за хозяином на улицу и тупит у границы») устранён.
 - 2026-12-26 (owner: «стало лучше, но "…" — хрень, и 20% экрана не видно»):
   §18.10 — на таче полоса одной строкой с короткими подписями (В/Д/счёт),
   цель до первого «:» («Спуск на −1»), без многоточия; полный текст по тапу.
@@ -5627,6 +5669,91 @@ svg с классом ореола (`DOCK_HALO`/`DOCK_R` — те же цвет�
 На десктопе кольца нет (нет тапа).
 
 
+### 15.52 Вход через Google (простая авторизация, SQLite)
+
+Решение владельца 2026-12-31: «нужно прикрутить простую авторизацию через
+Google auth… главная проблема — нет RAM и поднимать PostgreSQL сыкотно…
+простой вариант с Google auth, чтобы получить email и просто сохранять его
+в sqlite меня устроит».
+
+**Разбор подборки** (`github.com/stars/Slach/lists/authorization-permissions`,
+30 репозиториев). Готовые IdP/SSO — Authelia, Authentik, Logto, Casdoor,
+SuperTokens, Authorizer, Ory Polis, NextAuth, FusionAuth — тяжёлые сервисы с
+собственной БД и контейнерами, для «взять email» это лишние RAM и
+эксплуатация. Движки авторизации/прав (SpiceDB, OpenFGA, Permify, Keto,
+Topaz, Warrant, Cerbos, Casbin, kube-rebac-authorizer) решают
+fine-grained-доступ, а не аутентификацию и хранение email. LDAP/SSH/k8s-
+проекты (glauth, lldap, Teleport, Pinniped, ShellHub, Paralus, ssh-over-ssm,
+aws-auth-manager, permission-manager, Authenticator) к браузерной
+Google-аутентификации отношения не имеют. Единственная Go-библиотека про
+аутентификацию — `shaj13/go-guardian` — даёт готовые стратегии (basic/bearer
+/токены), но весь OAuth-обмен с Google всё равно пришлось бы писать самим.
+Итог: минимальный и честный вариант — свой OAuth 2.0 code flow в Go-сервере
+(стандартная библиотека `net/http`) + SQLite для email и сессий.
+
+**Хранилище.** SQLite через `modernc.org/sqlite` (pure Go, работает при
+`CGO_ENABLED=0` в текущем образе `FROM scratch`). Файл — `AUTH_DB_PATH`
+(по умолчанию `./hackstrike.db`, в контейнере `/data/hackstrike.db` из
+volume `game_data`). Схема:
+```sql
+CREATE TABLE users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  name TEXT NOT NULL DEFAULT '',
+  picture TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  last_login_at TEXT NOT NULL
+);
+CREATE TABLE sessions (
+  token_hash TEXT PRIMARY KEY,  -- SHA-256 от значения cookie hs_session
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+```
+`users` upsert'ится при каждом входе (email — ключ, регистр не важен),
+`last_login_at` обновляется; просроченные сессии удаляются при входе.
+Паролей и client-side-секретов в браузере нет: `GOOGLE_CLIENT_SECRET` знает
+только сервер.
+
+**Поток.** `GET /api/auth/google/start` генерирует 32-байтный `state`,
+кладёт его в cookie `hs_oauth_state` и уводит на
+`accounts.google.com/o/oauth2/v2/auth` (scope `openid email profile`,
+`prompt=select_account`). `GET /api/auth/google/callback` сверяет `state`,
+меняет `code` на `access_token` в `oauth2.googleapis.com/token`, тянет
+`openidconnect.googleapis.com/v1/userinfo`, требует непустой `email` с
+`email_verified=true`, пишет пользователя и сессию, ставит cookie
+`hs_session` и редиректит на `/`. Ошибка — `/?auth=error` (без кода/секретов
+в URL); успех — `/?auth=ok`. Выход — `POST /api/auth/logout`.
+
+**Клиент.** Решение владельца 2026-12-31: выбор языка — компактный
+выпадающий список `#langPicker` в правом верхнем углу join-экрана (кнопка
+`RU/EN` + меню с флагами inline SVG; выбор хранится в `localStorage hs.lang`,
+смена перезагружает страницу). Вход через Google — отдельная заметная белая
+кнопка `#authGoogleBtn` с цветной иконкой
+Google (`client/public/assets/google.svg`, файл `Google_Favicon_2025.svg` с
+Wikimedia Commons) между выбором режима и ником; после входа на её месте
+email и «ВЫЙТИ». Состояние берётся из `GET /api/auth/me` при загрузке; если
+вход не настроен (`configured=false`), кнопка видна, но неактивна, а под ней
+подсказка «ВХОД ЧЕРЕЗ GOOGLE НЕ НАСТРОЕН» — молча спрятанной кнопки нет
+(иначе на стенде без ключей непонятно, что фича собрана). При `AUTH_REQUIRED=1`
+и отсутствии сессии сервер отклоняет WebSocket 401, а клиент показывает
+сообщение «ВОЙДИТЕ ЧЕРЕЗ GOOGLE».
+
+**Конфиг** (`.env`, в контейнер пробрасывается `env_file`, локально
+`go run .` читает `.env`/`../.env`): `GOOGLE_CLIENT_ID`,
+`GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` (опционально; иначе
+`PUBLIC_BASE_URL + /api/auth/google/callback`, иначе из Host и
+`X-Forwarded-Proto/Host`), `PUBLIC_BASE_URL`, `AUTH_DB_PATH`,
+`AUTH_REQUIRED`. Для тестов переопределяются Google-эндпоинты
+`GOOGLE_AUTH_URL`, `GOOGLE_TOKEN_URL`, `GOOGLE_USERINFO_URL`.
+
+**Nginx/Vite.** `/api` проксируется с сохранением `Host` и
+`X-Forwarded-Proto`, чтобы callback-URL совпадал с доменом, который видит
+браузер (и dev через Vite, и nginx, и zrok). Зарегистрированный в Google
+redirect URI должен совпадать с ним побайтно.
+
+
 ## 18. M8 «СПУСК» — кооператив (реализационная спецификация)
 
 > Задание владельца 2026-11-29: второй режим игры, кооперативный; выбор на
@@ -5741,6 +5868,18 @@ svg с классом ореола (`DOCK_HALO`/`DOCK_R` — те же цвет�
   сразу к начатой доске, без повтора реплик.
 - Улица и холл 0-го этажа — без ловушек; в секциях 0-го этажа — лёгкие
   патрули. Чекпойнт 0-го этажа — точка спавна на улице.
+- **Угловые убежища** (решение владельца 2026-12-29, вместо «улица целиком
+  — safe-зона»): по одному в каждом углу улицы — коробка 9×9 м (x/z 3.5…12.5
+  и 71.5…80.5), стены-коллайдеры высотой 3 м (блокируют и движение, и линию
+  огня дроидов), по два проёма 4 м на смежных сторонах, смотрящих на
+  здание/улицу (засада в один проём не работает — второй всегда открыт).
+  Северо-западное убежище накрывает зону эвакуации (`extract` [8,0,8], 7×7 —
+  вынос весов стал финальным забегом внутрь коробки). Безопасные зоны 0-го
+  этажа теперь: интерьеры четырёх убежищ + карман спавна [26,66]…[38,76] +
+  площадки лестничных клеток. Остальная улица — обычная территория: дроиды
+  по ней ходят и стреляют (правило «safe-зона — убежище» §18.7 не менялось —
+  сузился набор клеток). Фонари lamp2/lamp5/lamp6 сдвинуты из-под стен
+  убежищ (74,14.5 / 10,69.5 / 74,69.5).
 
 ### 18.4. Вертикаль: лестницы по углам, шлюзы, шахта лифта
 
