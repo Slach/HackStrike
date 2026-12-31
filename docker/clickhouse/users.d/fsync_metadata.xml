@@ -1,0 +1,10 @@
+<!-- users.d/fsync_metadata.xml
+     Источник: ~/Dropbox/altinity/tips/fsync_clickhouse_settings.txt.
+     fsync метаданных при создании частей. -->
+<clickhouse>
+  <profiles>
+    <default>
+      <fsync_metadata>1</fsync_metadata>
+    </default>
+  </profiles>
+</clickhouse>

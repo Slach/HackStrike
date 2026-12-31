@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"maps"
 	"math/rand"
 	"slices"
@@ -70,7 +71,7 @@ type world struct {
 	safeKeyHost string
 	safeCode    string
 	safeCodes   map[int]string
-	// §16.2 (решение владельца 2026-11-20): safe_key отсутствует ВЕЗДЕ дольше
+	// §19.2 (решение владельца 2026-11-20): safe_key отсутствует ВЕЗДЕ дольше
 	// safeKeyRegenDelay — регенерация на NETSAFE (rm = задержка, не убийство
 	// extract-победы). Zero = ключ на месте / таймер не идёт.
 	safeKeyRegenAt time.Time
@@ -631,7 +632,7 @@ func (w *world) simulateTick() {
 	}
 	w.shieldRegenTick()   // §16.5: щит SRV +1/30 с (общий таймер от последнего отбоя)
 	w.doorKeyTick()       // §16.5: ротация door_key на DOORKEY (T=120 с)
-	w.safeKeyTick()       // §16.2: регенерация safe_key после rm (150 с отсутствия)
+	w.safeKeyTick()       // §19.2: регенерация safe_key после rm (150 с отсутствия)
 	w.devJobTick()        // §16.4: SRV-decrypt джобы (живут на хосте, job 1 Гц)
 	w.physafeTick(tickDT) // §16.6: канал «вскрываем 3 с» (код у сейфа / база)
 	w.gasTick(tickDT)     // §14.2: DoT газовых ловушек (после кибер-слоя, до снапа)
@@ -713,6 +714,13 @@ func (w *world) endMatch(winner int, reason string) {
 	if reason != "" {
 		m["reason"] = reason
 	}
+	// §19: финал матча — событие аналитики (source=game, сервер). match_id —
+	// момент старта матча (секунды): один матч — один id во всех событиях.
+	analyticsEvent("match_end", roomName(w), fmt.Sprintf("%d", w.matchStart.Unix()), map[string]any{
+		"winner": winner,
+		"reason": reason,
+		"scores": w.scores,
+	})
 	w.broadcast(m)
 	w.cancelSafeChannel() // матч кончился — канал «вскрываем сейф» рвём явно: клиент прячет бар
 	w.scores = [2]int{}

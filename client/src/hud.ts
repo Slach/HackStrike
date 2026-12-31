@@ -8,6 +8,7 @@ import { gameMode } from './net'
 import type { Cls, GameMode, NetStats, SnapPlayer } from './net'
 import { IS_TOUCH, IS_IOS_PLATFORM, IS_MOBILE_PLATFORM, isStandalonePWA } from './mobile'
 import { getLang, setLang, t } from './i18n'
+import { uiEvent } from './analytics'
 import QRCode from 'qrcode'
 
 const TEAM_END_LABEL = ['WHITEHAT', 'BLACKHAT'] as const // team 0 = WhiteHat (белая, §2)
@@ -705,11 +706,20 @@ export class Hud {
     this.el.invertY.checked = localStorage.getItem('hs.invertY') === '1'
     this.el.ringMenu.checked = localStorage.getItem('hs.ringMenu') !== '0'
     this.reapplySens()
-    this.el.lookSens.addEventListener('input', () => this.applySens())
+    this.el.lookSens.addEventListener('input', () => {
+      this.applySens()
+      uiEvent('ui_settings_change', { setting: 'lookSens', value: this.el.lookSens.value }) // §19.5
+    })
     this.reapplyCtl()
-    this.el.ctlScale.addEventListener('input', () => this.applyCtl())
+    this.el.ctlScale.addEventListener('input', () => {
+      this.applyCtl()
+      uiEvent('ui_settings_change', { setting: 'ctlScale', value: this.el.ctlScale.value }) // §19.5
+    })
     this.reapplyTap()
-    this.el.tapScale.addEventListener('input', () => this.applyTap())
+    this.el.tapScale.addEventListener('input', () => {
+      this.applyTap()
+      uiEvent('ui_settings_change', { setting: 'tapScale', value: this.el.tapScale.value }) // §19.5
+    })
     // §15.21: iOS Safari не тянет бегунок range пальцем (только тап по треку)
     // — touch-слой на Pointer Events. touch-action:none на body.touch (§15.18)
     // отдаёт жест слайдеру, pointermove льётся непрерывно.
@@ -718,7 +728,10 @@ export class Hud {
     }
     // Единый экран настроек (§15.5): кнопка под ДЕПЛОЕМ → модалка; клик по
     // затемнению и ESC закрывают. Одна механика на desktop и touch.
-    this.el.settingsBtn.addEventListener('click', () => this.el.settings.classList.remove('hidden'))
+    this.el.settingsBtn.addEventListener('click', () => {
+      uiEvent('ui_settings_open') // §19.5
+      this.el.settings.classList.remove('hidden')
+    })
     // §15.22: кнопка «ПРИМЕНИТЬ» — честный смысл: прогоняет apply* (идемпотентно,
     // значения и так live на input) и закрывает панель.
     this.el.settingsClose.addEventListener('click', () => {
@@ -824,6 +837,7 @@ export class Hud {
     // тапом — требует user-activation, поэтому живёт только в обработчике;
     // отмена пользователя (AbortError) и отказ браузера — молча.
     this.el.pwaShareBtn.addEventListener('click', () => {
+      uiEvent('ui_share', { kind: 'pwa', method: 'webshare' }) // §19.5
       void navigator.share({ title: 'HACKSTRIKE', url: location.origin + '/' }).catch(() => undefined)
     })
     // Android Chrome шлёт beforeinstallprompt (с манифестом §15.37) — даём
@@ -910,6 +924,7 @@ export class Hud {
       void this.ensureSplash()
     })
     this.el.inviteShare.addEventListener('click', () => {
+      uiEvent('ui_share', { kind: 'invite', method: 'webshare' }) // §19.5
       const url = this.el.inviteUrl.textContent
       this.ensureSplash()
         .then(() => {
@@ -923,6 +938,7 @@ export class Hud {
         .catch((err) => console.warn('hud: share failed', err))
     })
     this.el.inviteQrCopy.addEventListener('click', () => {
+      uiEvent('ui_share', { kind: 'invite_qr', method: 'clipboard' }) // §19.5
       const done = (): void => {
         this.el.inviteQrCopy.textContent = t('hud.copy.copied')
         window.setTimeout(() => {
@@ -1026,11 +1042,17 @@ export class Hud {
     }
     this.el.invertY.addEventListener('change', () => {
       localStorage.setItem('hs.invertY', this.el.invertY.checked ? '1' : '0')
+      uiEvent('ui_settings_change', { setting: 'invertY', value: this.el.invertY.checked ? 1 : 0 }) // §19.5
     })
     this.el.ringMenu.addEventListener('change', () => {
       localStorage.setItem('hs.ringMenu', this.el.ringMenu.checked ? '1' : '0')
+      uiEvent('ui_settings_change', { setting: 'ringMenu', value: this.el.ringMenu.checked ? 1 : 0 }) // §19.5
     })
     this.el.name.addEventListener('input', () => this.refreshDeploy())
+    this.el.name.addEventListener('blur', () => {
+      const v = this.el.name.value.trim()
+      if (v !== '') uiEvent('ui_settings_change', { setting: 'name', value: v }) // §19.5: ник меняют финально, не на каждый символ
+    })
     this.el.name.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') this.deploy()
     })

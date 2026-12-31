@@ -17,7 +17,7 @@ func wsRooms(t *testing.T) (*httptest.Server, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go arena.run(ctx)
 	go coop.run(ctx)
-	srv := httptest.NewServer(newHTTPMux(arena, coop, testAuth(t)))
+	srv := httptest.NewServer(newHTTPMux(arena, coop, testAuth(t), nil))
 	return srv, func() { srv.Close(); cancel() }
 }
 

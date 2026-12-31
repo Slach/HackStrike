@@ -2,6 +2,7 @@
 // (сохранённый > User-Agent > navigator.language) и разметка статического
 // index.html через data-i18n-атрибуты.
 import ru from './ru'
+import { uiEvent } from '../analytics'
 import en from './en'
 
 export type Lang = 'ru' | 'en'
@@ -85,6 +86,7 @@ export function applyDom(root: ParentNode = document): void {
 /** Смена языка: сохраняем выбор, переводим статический DOM и оповещаем
  *  динамические поверхности событием hs:langchange. */
 export function setLang(next: Lang): void {
+  uiEvent('ui_lang_switch', { lang: next }) // §19.2: UI-событие кибердека
   lang = next
   try {
     localStorage.setItem(STORAGE_KEY, next)

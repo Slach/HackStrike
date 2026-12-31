@@ -1,0 +1,15 @@
+<!-- users.d/async_insert.xml
+     Мелкие вставки сливаются сервером в крупные части: INSERT просто быстро
+     отдаёт ack (wait_for_async_insert=0). Go-сборщик всё равно шлёт батчами
+     раз в секунду / 100k событий, это страховка для одиночных вставок и
+     Miracle (см. ГДД §19). -->
+<clickhouse>
+  <profiles>
+    <default>
+      <async_insert>1</async_insert>
+      <wait_for_async_insert>0</wait_for_async_insert>
+      <async_insert_max_data_size>536870912</async_insert_max_data_size>
+      <async_insert_busy_timeout_ms>1000</async_insert_busy_timeout_ms>
+    </default>
+  </profiles>
+</clickhouse>

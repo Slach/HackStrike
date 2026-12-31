@@ -1,0 +1,17 @@
+<!-- users.d/low_memory_profiles.xml
+     Источник: ~/Dropbox/altinity/tips/low_memory_config.xml (второй блок
+     файла — users.d-часть, в tips лежит внутри одного xml). -->
+<clickhouse>
+  <profiles>
+    <default>
+      <max_memory_usage replace="1">0</max_memory_usage>
+      <max_threads>2</max_threads>
+      <queue_max_wait_ms>1000</queue_max_wait_ms>
+      <max_execution_time>600</max_execution_time>
+      <input_format_parallel_parsing>0</input_format_parallel_parsing>
+      <output_format_parallel_formatting>0</output_format_parallel_formatting>
+      <max_bytes_before_external_group_by>536870912</max_bytes_before_external_group_by> <!-- 512 MB -->
+      <max_bytes_before_external_sort>536870912</max_bytes_before_external_sort> <!-- 512 MB -->
+    </default>
+  </profiles>
+</clickhouse>

@@ -15,6 +15,7 @@ import { osName } from './platform'
 import { gameMode } from './net'
 import { displayName } from './players'
 import { t } from './i18n'
+import { uiEvent } from './analytics'
 import type {
   CamSeen,
   ClientMessage,
@@ -275,7 +276,7 @@ function paletteProgs(): readonly RunProg[] {
     : ['portscan', 'vulnscan', 'trojan', 'watcher', 'firewall', 'antivirus']
 }
 
-/** Шелл-команда данных (§16.2): `data [host] ls|cp|rm …` — клиентский
+/** Шелл-команда данных (§19.2): `data [host] ls|cp|rm …` — клиентский
  *  парсер поверх wire-программ cp/rm; ls рендерится в палитре. */
 const DATA_CMD = 'data'
 type DataSub = 'ls' | 'cp' | 'mv' | 'rm' | 'decrypt'
@@ -296,7 +297,7 @@ const KIND_ALIAS: Readonly<Record<string, PropKind>> = {
   клапан: 'valve',
 }
 
-/** Кандидат слэш-палитры: устройство, программа, item данных (§16.2),
+/** Кандидат слэш-палитры: устройство, программа, item данных (§19.2),
  *  подкоманда data, сама команда data или decrypt (§16.4). */
 interface PalCand {
   kind: 'dev' | 'prog' | 'item' | 'sub' | 'datacmd' | 'decryptcmd'
@@ -600,7 +601,7 @@ export class HackView {
   private deckRam = 4
   private progs: readonly DeckProg[] = []
   private deckData: readonly DataItem[] = [] // §16.1: инвентарь MEM деки
-  /** Анимированные cp-тосты (§16.2, плейтест «давай анимацию»): живая полоса
+  /** Анимированные cp-тосты (§19.2, плейтест «давай анимацию»): живая полоса
    *  трансфера из deck-сообщения 2 Гц; missed — тики без процесса (финиш). */
   private cpToasts: {
     key: string
@@ -688,7 +689,7 @@ export class HackView {
   /** Палитра-дерево на тапе (§15.7): выбранный второй уровень (устройство)
    *  или null — ряд устройств. */
   private paletteDev: string | null = null
-  /** §16.2 ls-листинг в палитре («терминал»): host ('deck'|devId), чьи
+  /** §19.2 ls-листинг в палитре («терминал»): host ('deck'|devId), чьи
    *  данные показаны в списке кандидатов; null — обычные кандидаты.
    *  Сбрасывается ручным вводом (input-событие) и закрытием палитры. */
   private paletteLs: string | null = null
@@ -696,7 +697,7 @@ export class HackView {
    *  чипов. Только когда групп много: плоский список из 25+ устройств на
    *  телефоне — «пипец здоровый, искать неудобно скролом» (ревебр owner). */
   private paletteGroup: string | null = null
-  /** Touch-дерево §16.2: уровень items хоста ('deck'|devId) / уровень
+  /** Touch-дерево §19.2: уровень items хоста ('deck'|devId) / уровень
    *  приёмника cp (выбранный item). null — обычные уровни дерева. */
   private paletteDataHost: string | null = null
   private paletteDataItem: { host: string; key: string; prog: 'cp' | 'mv' } | null = null
@@ -708,7 +709,7 @@ export class HackView {
   private paletteCands: readonly PalCand[] = []
   private paletteSel = -1
   /** Токен, который дополняет Tab: 0 = устройство, 1 = программа, у data
-   *  (§16.2) — дальше по грамматике (хост → подкоманда → ключ → приёмник). */
+   *  (§19.2) — дальше по грамматике (хост → подкоманда → ключ → приёмник). */
   private paletteTok = 0
   private readonly cmdHistory: string[] = []
   private histIdx = 0
@@ -1051,7 +1052,7 @@ export class HackView {
   onDenied(msg: DeniedMsg): void {
     if (!this._active) return
     this.netmapDeny(msg.dev ?? this.target)
-    // cp_cancel (§16.2): у активного cp/mv-тоста своя судьба — полоса
+    // cp_cancel (§19.2): у активного cp/mv-тоста своя судьба — полоса
     // краснеет и мигает («ой-ой отказ»), общий тост не нужен (дубль).
     if (msg.reason === 'cp_cancel') {
       this.failCpToasts(msg.dev ?? '')
@@ -1068,7 +1069,7 @@ export class HackView {
       }
       return
     }
-    // Отказ data-операции (denied несёт prog/data, §16.2): красим ТУ ЖЕ
+    // Отказ data-операции (denied несёт prog/data, §19.2): красим ТУ ЖЕ
     // оптимистичную карточку красным мигающим баром (плейтест: «два
     // прогрессбара» — вторую не плодим); карточки нет (rm или рассинхрон) —
     // создаём готовую красную.
@@ -1108,7 +1109,7 @@ export class HackView {
     )
   }
 
-  /** Карточка отказа data-операции: бар полный красный, мигает (§16.2). */
+  /** Карточка отказа data-операции: бар полный красный, мигает (§19.2). */
   private denyCard(prog: 'cp' | 'mv' | 'rm' | 'decrypt', key: string, reason: string): void {
     const wrap = el('div', 'hv-toast hv-cptoast fail')
     const row = el('div', 'cprow')
@@ -1490,6 +1491,7 @@ export class HackView {
   /** Запуск программы; dev — до-поленная цель слэш-палитры (null = this.target).
    *  Гейты и протокол те же, что у кнопок/хоткеев деки (§13.3). */
   private runProgAt(prog: RunProg, dev: string | null): void {
+    uiEvent('ui_run_program', { prog, target: dev ?? '' }) // §19.2: UI-событие кибердека
     // rootkit (§18.7): цель выбирает сервер. dev уходит в протоколе только
     // для устройств-излучателей (emp/emptrap): rootkit перепрошивает дроида,
     // оглушённого ЭТОМ излучателем; иначе rootkit общий, от точки джек-ина.
@@ -1593,9 +1595,9 @@ export class HackView {
     }
   }
 
-  // ── команда данных `data` (§16.2) ───────────────────────────────────────
+  // ── команда данных `data` (§19.2) ───────────────────────────────────────
 
-  /** Контекст данных (§16.2, плейтест: «жму data ls — а оно на деке, хотя
+  /** Контекст данных (§19.2, плейтест: «жму data ls — а оно на деке, хотя
    *  T1 затроянен»): устройство активного таба → выбранная на карте цель →
    *  дека. Как у остального софта: цель — то, на что жал. */
   private dataCtxHost(): string {
@@ -1606,7 +1608,7 @@ export class HackView {
     return 'deck'
   }
 
-  /** Токен — адресуемый хост data: 'deck' (алиас localhost, §16.2) или
+  /** Токен — адресуемый хост data: 'deck' (алиас localhost, §19.2) или
    *  устройство (префикс, уникальный). */
   private dataHostAt(q: string): string | null {
     if (q === 'deck' || q === 'localhost') return 'deck'
@@ -1658,7 +1660,7 @@ export class HackView {
     return out
   }
 
-  /** Кнопка 7 DATA / хоткей 7 (§16.2): desktop — палитра сразу с листингом
+  /** Кнопка 7 DATA / хоткей 7 (§19.2): desktop — палитра сразу с листингом
    *  активного таба, touch — дерево на уровне ДАННЫЕ (или корень). */
   private dataEntry(): void {
     this.openPalette('run')
@@ -1677,7 +1679,7 @@ export class HackView {
   }
 
   /** Резолвция источника: явный хост → активный таб → дека → единственный
-   *  свой хост; неоднозначно — null + тост-подсказка (§16.2). */
+   *  свой хост; неоднозначно — null + тост-подсказка (§19.2). */
   private resolveDataSrc(name: string, host: string | null): { host: string; key: string } | null {
     const find = (items: readonly DataItem[]): DataItem | undefined => items.find((it) => it.n === name)
     if (host !== null) {
@@ -1708,7 +1710,7 @@ export class HackView {
     return null
   }
 
-  /** ls: листинг прямо в палитре (§16.2 «терминал») — палитра не закрывается.
+  /** ls: листинг прямо в палитре (§19.2 «терминал») — палитра не закрывается.
    *  Явный хост — переключение цели (плейтест: «data ls t1 — по сути это
    *  переключение цели»): дальше софт 1–6 жал на тот же хост. */
   private execDataLs(host: string, raw: string): void {
@@ -1726,7 +1728,7 @@ export class HackView {
     this.updatePalette()
   }
 
-  /** Запуск `data …` (§16.2): [host] sub key [dst] после токена data;
+  /** Запуск `data …` (§19.2): [host] sub key [dst] после токена data;
    *  prefixHost — хост из обратного порядка «t1 data …». */
   private runDataCmd(args: string[], prefixHost: string | null): void {
     const pal = this.palette
@@ -1785,7 +1787,7 @@ export class HackView {
     const src = this.resolveDataSrc(name, at >= 0 ? this.dataHostAt(keyTok.slice(at + 1)) : host)
     if (src === null) return
     if (sub === 'rm' || sub === 'decrypt') {
-      // rm и decrypt — одноаргументные: приёмника нет (§16.2/§16.4)
+      // rm и decrypt — одноаргументные: приёмника нет (§19.2/§16.4)
       this.sendData(sub, src.host, src.key, null)
       this.pushHistoryClose(pal.input.value.trim())
       return
@@ -1808,7 +1810,7 @@ export class HackView {
   }
 
   /** Отправка cp/mv/rm + тост (короткий путь для палитры, дерева и кнопок).
-   *  cp/mv — анимированный тост-прогресс (§16.2), живёт до финиша/отмены. */
+   *  cp/mv — анимированный тост-прогресс (§19.2), живёт до финиша/отмены. */
   private sendData(sub: 'cp' | 'mv' | 'rm' | 'decrypt', src: string, key: string, dst: string | null): void {
     if (sub === 'rm') {
       this.deps.send({ t: 'run', prog: 'rm', dev: src, data: key })
@@ -1897,7 +1899,7 @@ export class HackView {
     this.updateScanCards()
   }
 
-  /** Покраснить карточку отказа: красный мигающий бар + причина (§16.2). */
+  /** Покраснить карточку отказа: красный мигающий бар + причина (§19.2). */
   private failCard(r: (typeof this.cpToasts)[number], text: string): void {
     r.wrap.classList.add('fail')
     r.fill.style.width = '100%'
@@ -1919,7 +1921,7 @@ export class HackView {
     }, ms)
   }
 
-  /** denied cp_cancel (§16.2): активные cp-тосты источника — красным. */
+  /** denied cp_cancel (§19.2): активные cp-тосты источника — красным. */
   private failCpToasts(dev: string): void {
     for (const r of [...this.cpToasts]) {
       if (r.dev !== dev) continue
@@ -2442,7 +2444,7 @@ export class HackView {
     input.placeholder = mode === 'tab' ? t('hv.pal.tabPlaceholder') : t('hv.pal.runPlaceholder')
     input.addEventListener('input', () => {
       this.paletteSel = -1
-      this.paletteLs = null // ручной ввод покидает ls-листинг (§16.2)
+      this.paletteLs = null // ручной ввод покидает ls-листинг (§19.2)
       this.updatePalette()
     })
     const hint = el('div', 'hv-pal-hint')
@@ -2493,7 +2495,7 @@ export class HackView {
     }
     if (this.paletteMode === 'run' && !portAtEnd) list.append(mkPortscan())
     if (this.paletteMode === 'run') {
-      // §16.2: данные деки — уровень items прямо из корня
+      // §19.2: данные деки — уровень items прямо из корня
       if (this.deckData.length > 0) {
         const d = el('button', 'hv-pal-cand hv-pal-dev')
         d.append(
@@ -2588,7 +2590,7 @@ export class HackView {
     })
     list.append(back)
     const d = this.devices.get(dev)
-    // §16.2: свои данные на устройстве — уровень items (CP → приёмник / RM)
+    // §19.2: свои данные на устройстве — уровень items (CP → приёмник / RM)
     const items = this.dataHostItems(dev)
     if (items.length > 0) {
       const dr = el('button', 'hv-pal-cand hv-pal-data')
@@ -2623,7 +2625,7 @@ export class HackView {
     this.runProgAt(prog, dev)
   }
 
-  /** Уровень items дерева (touch, §16.2): назад + шапка MEM + строки данных
+  /** Уровень items дерева (touch, §19.2): назад + шапка MEM + строки данных
    *  с кнопками CP (→ приёмник) и 🗑 RM (сразу). */
   private paletteTreeItems(pal: NonNullable<HackView['palette']>, host: string): void {
     const { list } = pal
@@ -2689,7 +2691,7 @@ export class HackView {
     }
   }
 
-  /** Уровень приёмника cp дерева (touch, §16.2): назад + ДЕКА + свои хосты. */
+  /** Уровень приёмника cp дерева (touch, §19.2): назад + ДЕКА + свои хосты. */
   private paletteTreeDst(pal: NonNullable<HackView['palette']>): void {
     const item = this.paletteDataItem
     if (item === null) return
@@ -2760,7 +2762,7 @@ export class HackView {
     return d.id.startsWith(q) || d.kind.startsWith(q) || (alias !== undefined && d.kind === alias)
   }
 
-  /** Кандидаты-подкоманды data (§16.2). */
+  /** Кандидаты-подкоманды data (§19.2). */
   private dataSubCands(q: string, subs: readonly DataSub[] = DATA_SUBS): PalCand[] {
     const hints: Record<DataSub, string> = {
       ls: t('hv.sub.ls'),
@@ -2774,7 +2776,7 @@ export class HackView {
       .map((s) => ({ kind: 'sub' as const, text: s, label: s.toUpperCase(), hint: hints[s] }))
   }
 
-  /** Кандидаты-хосты data (§16.2): дека + устройства; dst-режим — только
+  /** Кандидаты-хосты data (§19.2): дека + устройства; dst-режим — только
    *  свои (приёмник cp должен быть под контролем). */
   private dataHostCands(q: string, ownedOnly: boolean): PalCand[] {
     const out: PalCand[] = []
@@ -2815,7 +2817,7 @@ export class HackView {
     return out
   }
 
-  /** Кандидаты-ключи (§16.2): свои источники; если один ключ лежит на
+  /** Кандидаты-ключи (§19.2): свои источники; если один ключ лежит на
    *  нескольких хостах — токен name@host (уточнение источника). */
   /** Имя item'а для вставки в строку: при дубликатах имени на разных хостах —
    *  с суффиксом @host (однозначный выбор, решение владельца 2026-11-20:
@@ -2863,7 +2865,7 @@ export class HackView {
     return srcs.length === 1 ? srcs[0].host : null
   }
 
-  /** Кандидаты аргументов `data …` (§16.2): [host] sub key [dst]. prev —
+  /** Кандидаты аргументов `data …` (§19.2): [host] sub key [dst]. prev —
    *  уже введённые токены после 'data', q — дописываемый; prefixHost — хост
    *  из порядка «t1 data …». */
   private dataCands(prev: string[], q: string, prefixHost: string | null): PalCand[] {
@@ -2890,7 +2892,7 @@ export class HackView {
     return this.dataHostCands(q, true).filter((c) => c.dev !== src)
   }
 
-  /** ls-листинг прямо в палитре (§16.2 «терминал», решение владельца):
+  /** ls-листинг прямо в палитре (§19.2 «терминал», решение владельца):
    *  шапка хоста/MEM + строки-кандидаты; Enter на строке — заготовка cp. */
   private paletteLsRender(pal: NonNullable<HackView['palette']>): void {
     const host = this.paletteLs
@@ -2937,7 +2939,7 @@ export class HackView {
     const pal = this.palette
     if (pal === null) return
     if (pal.input === null) {
-      // Дерево на тапе (§15.7/§16.2): устройства → программы | ДАННЫЕ →
+      // Дерево на тапе (§15.7/§19.2): устройства → программы | ДАННЫЕ →
       // items (CP/RM) → приёмник cp.
       pal.list.replaceChildren()
       if (this.paletteDataItem !== null) {
@@ -2952,7 +2954,7 @@ export class HackView {
       else this.paletteTreeProgs(pal, this.paletteDev)
       return
     }
-    // ls-листинг (§16.2): ручной ввод уже сбросил paletteLs (input-событие)
+    // ls-листинг (§19.2): ручной ввод уже сбросил paletteLs (input-событие)
     if (this.paletteLs !== null) {
       this.paletteLsRender(pal)
       return
@@ -2968,7 +2970,7 @@ export class HackView {
     // Режим «таб» (T): только устройства, второго токена нет (§12.6).
     const isTabMode = this.paletteMode === 'tab'
     // Обратный порядок токенов (плейтест M4): первый токен совпадает с
-    // программой (теперь и data, §16.2) и НЕ совпадает ни с устройством.
+    // программой (теперь и data, §19.2) и НЕ совпадает ни с устройством.
     const progFirst =
       !isTabMode &&
       dq !== '' &&
@@ -2983,7 +2985,7 @@ export class HackView {
       (DATA_SUBS as readonly string[]).some((s) => s.startsWith(dq)) &&
       !paletteProgs().some((p) => p === dq) &&
       ![...this.devices.values()].some((d) => this.devMatch(d, dq))
-    // reverse-форма (§16.2): первый токен — item активного таба
+    // reverse-форма (§19.2): первый токен — item активного таба
     // («door_key cp t2» из открытого таба с данными).
     const activeHost = this.dataCtxHost()
     const revItems = isTabMode
@@ -2997,7 +2999,7 @@ export class HackView {
     const dataMode = !isTabMode && (dq === DATA_CMD || (pq === DATA_CMD && hostPrefix !== null))
     if (isTabMode || (!progFirst && !dataMode && !revMode && !subFirst && this.paletteTok === 0)) {
       // Первый токен (порядок «dev prog» / режим таба): устройства, потом
-      // программы + DATA, в хвосте — items активного таба (reverse §16.2).
+      // программы + DATA, в хвосте — items активного таба (reverse §19.2).
       const devs = [...this.devices.values()]
         .filter((d) => this.devMatch(d, dq))
         .sort((a, b) => (a.id < b.id ? -1 : 1))
@@ -3053,7 +3055,7 @@ export class HackView {
         cands.push({ kind: 'decryptcmd', text: 'decrypt', label: 'DECRYPT', hint: t('hv.decryptHint') })
       }
     } else if (dataMode) {
-      // Аргументы data (§16.2): [host] sub key [dst]. Последний токен 'data'
+      // Аргументы data (§19.2): [host] sub key [dst]. Последний токен 'data'
       // без хвостового пробела — уже завершённая команда, а не запрос.
       const start = dq === DATA_CMD ? 1 : 2
       const prev = tokens.slice(start, tokens.length - (trailing ? 0 : 1)).map((t) => t.toLowerCase())
@@ -3154,7 +3156,7 @@ export class HackView {
     const hadCands = cands.length
     if (lastTok !== '' && this.paletteTok >= 1) cands = cands.filter((c) => c.text !== lastTok)
     const complete = lastTok !== '' && hadCands > 0 && cands.length === 0
-    // §13.3/§16.2: порядок списка = порядок хоткеев: 7 DATA выше 8 ROOTKIT
+    // §13.3/§19.2: порядок списка = порядок хоткеев: 7 DATA выше 8 ROOTKIT
     // (owner 2026-12-20: «почему rootkit выше data, хотя под цифрой 8» —
     // список шёл порядком программ, а DATA Shell-команда дописывалась в
     // хвост, хотя её хоткей 7).
@@ -3202,7 +3204,7 @@ export class HackView {
   }
 
   /** Tab/↑↓: цикл по кандидатам; первый выбор дописывает токен в строку.
-   *  В ls-листинге (§16.2) двигаем только выделение — строку не трогаем. */
+   *  В ls-листинге (§19.2) двигаем только выделение — строку не трогаем. */
   /** Стрелки: двигаем ТОЛЬКО подсветку по списку кандидатов (строку ввода
    *  не трогаем — в отличие от Tab-цикла, плейтест M5 «вниз сразу выбирает
    *  первый объект»). Enter по подсвеченному — paletteRun. */
@@ -3227,7 +3229,7 @@ export class HackView {
       return
     } else {
       // Дополняемый токен paletteTok заменяем кандидатом (+ пробел — следующий
-      // Tab дополнит следующий токен); грамматика data — та же схема (§16.2).
+      // Tab дополнит следующий токен); грамматика data — та же схема (§19.2).
       const tokens = pal.input.value.trim().split(/\s+/).filter((t) => t !== '')
       const parts = tokens.slice(0, Math.min(this.paletteTok, tokens.length))
       parts.push(c.text)
@@ -3258,12 +3260,12 @@ export class HackView {
 
   /** Enter: запуск программы с до-поленной целью; кандидат-устройство без
    *  программы — выбор цели, палитра остаётся (§13.3). В режиме «таб» —
-   *  открыть таб на устройство (§12.6). Команда данных `data` (§16.2) и
+   *  открыть таб на устройство (§12.6). Команда данных `data` (§19.2) и
    *  reverse-форма item-первым-токеном перехватываются до программ. */
   private paletteRun(): void {
     const pal = this.palette
     if (pal === null || pal.input === null) return // на тапе — дерево (§15.7)
-    // ls-листинг (§16.2): Enter на строке — заготовка cp, пустой выбор — ничего
+    // ls-листинг (§19.2): Enter на строке — заготовка cp, пустой выбор — ничего
     if (this.paletteLs !== null) {
       const selLs =
         this.paletteSel >= 0 && this.paletteSel < this.paletteCands.length
@@ -3335,7 +3337,7 @@ export class HackView {
       return
     }
     const finalTokens = tokens
-    // Команда данных (§16.2): 'data …' / '[host] data …'
+    // Команда данных (§19.2): 'data …' / '[host] data …'
     if (t0 === DATA_CMD) {
       this.runDataCmd(finalTokens.slice(1), null)
       return
@@ -3363,7 +3365,7 @@ export class HackView {
       }
       return
     }
-    // Forward-форма подкоманды (§16.2, владелец 2026-11-20 «cp это команда
+    // Forward-форма подкоманды (§19.2, владелец 2026-11-20 «cp это команда
     // же»): `ls|cp|mv|rm <ключ> [приёмник]` — грамматика хвоста `data …`,
     // разбор тот же runDataCmd. Гвард — токен ТОЧНО подкоманда (не «d…»,
     // чтобы `deck cp` не съел reverse/dev-порядки) и не устройство.
@@ -3384,10 +3386,10 @@ export class HackView {
         return
       }
     }
-    // reverse-форма (§16.2/§16.4): item активного таба + cp/rm/decrypt.
+    // reverse-форма (§19.2/§16.4): item активного таба + cp/rm/decrypt.
     // Гвард — точное имя item, иначе «cam1 cp» даст тост про данные до тоста
     // про программу.
-    // reverse-форма (§16.2/§16.4): item активного таба + cp/rm/decrypt.
+    // reverse-форма (§19.2/§16.4): item активного таба + cp/rm/decrypt.
     // Ключ может быть с суффиксом @host (однозначный выбор дубликата).
     const revKeyTok = (finalTokens[0] ?? '').toLowerCase()
     const revAt = revKeyTok.indexOf('@')
@@ -3834,7 +3836,7 @@ export class HackView {
       const [key, name] = DOCK_PROGS_COOP
       run.append(this.dockBtn(key, name, 'rootkit', () => (dev !== null ? this.runProgAt('rootkit', dev) : this.runProg('rootkit'))))
     }
-    // §16.2: одна кнопка данных — палитра с листингом активного таба
+    // §19.2: одна кнопка данных — палитра с листингом активного таба
     // [ / ] — тап-эквивалент клавиши '/' (ГДД §15.2): на мобильнике хоткея нет.
     const slash = el('button', 'hv-btn hv-btn-slash')
     slash.textContent = IS_TOUCH ? t('hv.palette') : t('hv.slashBtn')
@@ -4272,7 +4274,7 @@ export class HackView {
       row('MEM', t('hv.memUsedCap', { used: d.mem - (d.memFree ?? 0), cap: d.mem }))
     }
     // Данные (§16.9): листинг — только владельцу (сервер не шлёт чужим);
-    // рядом кнопки RSYNC → ДЕКА и RM (chaff-игра §16.2).
+    // рядом кнопки RSYNC → ДЕКА и RM (chaff-игра §19.2).
     if (d.data !== undefined && d.data.length > 0) {
       const dr = el('div', 'dev-row')
       dr.append(txt('span', 'dev-k', t('hv.data')))

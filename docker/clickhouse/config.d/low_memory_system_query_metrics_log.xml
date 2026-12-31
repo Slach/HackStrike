@@ -1,0 +1,181 @@
+<!-- config.d/low_memory_system_query_metrics_log.xml
+
+  WHY
+  ===
+  system.query_metric_log is a MergeTree log table with 856 COLUMNS (one row per running query
+  per collect interval, ~1s). Memory of a merge grows as
+
+      rows_in_merge_block x number_of_columns x number_of_source_parts
+
+  so a routine merge of this table is already the single biggest memory consumer on the box.
+  Measured on pay-com / chi-pay-dev-pay-dev-0-0-0 (25.3.8.10041.altinitystable):
+
+      system.merges : an in-progress merge of system.query_metric_log reported 1414 MiB
+                      (part 202608_41695_43880_109). Note: part_log has NO completed MergeParts
+                      for this table in 7 days, so it is better described as a merge that never
+                      gets to finish (background slots are saturated) than as a proven memory hog.
+      the solid number: CurrentMetric_MergesMutationsMemoryTracking peaked at 4766 MiB in 24h,
+                      i.e. background merges alone exceeded the whole 4.41 GiB server budget.
+      table         : 856 columns (851 of them UInt64), PARTITION BY toYYYYMM(event_date), no TTL,
+                      30 parts (19 Compact + 10 Wide), 10 partitions
+
+  Why it hurts the whole server: max_server_memory_usage = 4.41 GiB (0.7 x 6452Mi pod limit) and
+  background merges are NOT bounded below that cap (merges_mutations_memory_usage_soft_limit = 0; the
+  0.5 ratio is taken from RAM, not from max_server_memory_usage; observed merges/mutations peak
+  2.9-4.8 GiB per hour). The total memory limit is checked against total_memory_tracker, not against
+  free RAM, so once the tracker crosses the cap OvercommitTracker can only kill *foreground* queries
+  (merges have no query tracker to stop). That is how arbitrary tiny queries die with
+  MEMORY_LIMIT_EXCEEDED (241), including clickhouse-backup's "SELECT ... FROM system.disks" during
+  the retention step of a backup.
+
+  FIRST, WHAT THESE SETTINGS ARE NOT
+  ==================================
+  merge_max_block_size / merge_max_block_size_bytes do NOT limit how much data a merge processes.
+  Official descriptions (MergeTreeSettings.cpp):
+      merge_max_block_size        "How many rows  in blocks should be formed for merge operations.
+                                   By default has the same value as index_granularity."
+      merge_max_block_size_bytes  "How many bytes in blocks should be formed for merge operations.
+                                   By default has the same value as index_granularity_bytes."
+  They bound one *block* that the merge assembles at a time (MergeTask passes them to
+  ColumnGathererStep), rows OR bytes, whichever fills first, exactly like a granule is bounded by
+  index_granularity / index_granularity_bytes. The merged part still contains everything it merged.
+  The knobs that limit the *volume* of one merge are max_bytes_to_merge_at_max_space_in_pool
+  ("Maximum in total size of parts to merge") and max_parts_to_merge_at_once.
+
+  For THIS table the row cap is inert, because 851 of 856 columns are UInt64 => one row is ~6.7 KiB
+  of uncompressed columns, so the byte cap fills long before any row cap:
+      10 MiB (current)  -> a block is ~1530 rows   (8192-row cap never reached)
+       4 MiB            -> a block is ~ 610 rows
+       1 MiB            -> a block is ~ 150 rows   (10x more gather iterations: pointless CPU churn)
+  => merge_max_block_size is deliberately NOT set here (leave it equal to index_granularity), and
+     merge_max_block_size_bytes is lowered only 2.5x, not 10x.
+
+  WHAT CHANGES (all per-table; nothing else is affected)
+  ======================================================
+    merge_max_block_size_bytes               10 MiB ->  4 MiB   (~2.5x smaller working block)
+    max_parts_to_merge_at_once                   100 ->    10   (the main lever: 10x fewer source parts
+                                                                 alive in one merge, each with its own
+                                                                 read buffers / deserialization state)
+    max_bytes_to_merge_at_max_space_in_pool  150 GiB ->  1 GiB  (caps the volume one merge swallows)
+    PARTITION BY toYYYYMM -> toYYYYMMDD, TTL 14 days, ttl_only_drop_parts = 1
+        => merges stay inside one day, and cleanup drops whole parts instead of rewriting them.
+
+  Deliberately NOT copied from low_memory_system_metrics_log.xml, and why
+  ======================================================================
+  merge_max_block_size* has nothing to do with Compact vs Wide parts. Part format is chosen in
+  MergeTreeData::choosePartFormat():
+
+      auto satisfies = [](bytes, rows) { return bytes_uncompressed < min_bytes_for_wide_part
+                                                 || rows_count < min_rows_for_wide_part; };
+      part_type = satisfies(...) ? PartType::Compact : PartType::Wide;
+
+  i.e. only min_bytes_for_wide_part / min_rows_for_wide_part move a part to Compact. On this box the
+  default threshold is already 10 MiB, so the table is ALREADY mixed: 19 Compact parts (120 MiB
+  uncompressed) + 10 Wide parts (331 MiB) right now.
+
+  Raising min_bytes_for_wide_part to 512 MiB (what the metric_log note does) would push almost every
+  part of this table to Compact, and MergeTask::chooseMergeAlgorithm() contains:
+
+      if (future_part->part_format.part_type != MergeTreeDataPartType::Wide)
+          return MergeAlgorithm::Horizontal;
+
+  Horizontal = every column of every source part is streamed through the merge at the same time.
+  Measured on this box, compact-result merges are NOT expensive in absolute terms (71,495 merges,
+  max 90 MiB, p99 63 MiB) - but that is only because a compact part is small by definition (below the
+  10 MiB default threshold, avg ~8k rows). The danger of copying min_bytes_for_wide_part = 512 MiB
+  here is precisely that it lets a compact part of an 856-column table grow to 512 MiB and *still*
+  be merged horizontally, all columns at once. For metric_log (~10 columns) Compact is a plain win
+  (fewer files, cheap horizontal merges); for a table this wide it removes the only mechanism
+  (Vertical merge) that makes merge memory independent of the column count.
+
+  The opposite extreme is not free either: min_bytes_for_wide_part = 0 forces Wide, but a Wide part of
+  this table means ~856 .bin + ~856 .mrk2 files per part, with a flush every few seconds -> metadata
+  and IO churn. So the part format is intentionally left at its default here; the memory is attacked
+  through the number of source parts and the volume of one merge instead.
+
+  Related, and the reason max_parts_to_merge_at_once is set to 10 and not left at 100:
+
+      bool no_parts_overflow = future_part->parts.size() <= RowSourcePart::MAX_PARTS;
+      // Vertical only if is_supported_storage && enough_rows && enough_bytes && enough_cols && no_parts_overflow
+
+  Too many source parts also disables the cheap per-column (Vertical) merge. Observed on this server:
+  system.merges currently shows merges with num_parts = 35 and 10 for log tables. Caveat: the literal
+  value of RowSourcePart::MAX_PARTS could not be read from the 25.3 headers (file not found at the
+  expected paths) - verify it before raising max_parts_to_merge_at_once above 10.
+
+  HOW TO MEASURE THIS PROPERLY (per-merge numbers in system tables are not trustworthy here)
+  ==========================================================================================
+  part_log.peak_memory_usage / system.merges.memory_usage attribute memory unreliably on this build:
+  in 3 days default.transactions has 3,078 merges recorded as 0 MiB and 732 rows carrying the exact
+  same 2052 MiB while referring to a single result part name. Use the group tracker instead:
+
+      SELECT toStartOfHour(event_time) h, round(max(CurrentMetric_MergesMutationsMemoryTracking)
+                                               / 1048576) AS MiB
+      FROM system.metric_log WHERE event_time > now() - INTERVAL 24 HOUR GROUP BY h ORDER BY h;
+
+  and for "is the vertical algorithm used at all", watch the result part type:
+
+      SELECT part_type, count(), round(max(peak_memory_usage)/1048576) maxMiB
+      FROM system.part_log WHERE event_type = 'MergeParts' AND database = 'system'
+        AND event_time > now() - INTERVAL 7 DAY GROUP BY part_type;
+
+  APPLY / VERIFY  (PARTITION BY changes, so the table is recreated)
+  ================================================================
+    1. Put this file into config.d/ and restart the pod. A plain SYSTEM RELOAD CONFIG does not
+       reliably re-create an already existing log table.
+    2. ClickHouse does NOT delete the old rows: when the CREATE differs it renames the table
+       (src/Interpreters/SystemLog.cpp, old_create_query != create_query) to <name>_0. So expect
+       system.query_metric_log_0 and drop it once checked:
+           DROP TABLE IF EXISTS system.query_metric_log_0;
+       Or truncate before the restart to avoid the leftover entirely (the table comment itself says
+       it is safe to truncate or drop at any time):
+           TRUNCATE TABLE IF EXISTS system.query_metric_log ON CLUSTER '{cluster}' SYNC;
+    3. Check it took effect:
+           SELECT create_table_query FROM system.tables
+           WHERE database = 'system' AND name = 'query_metric_log';
+    4. Watch merge peaks afterwards:
+           SELECT event_time, part_name, round(peak_memory_usage / 1048576) AS MiB
+           FROM system.part_log
+           WHERE database = 'system' AND table = 'query_metric_log' AND event_type = 'MergeParts'
+           ORDER BY event_time DESC
+           LIMIT 10;
+
+  TWO EXTRA KNOBS (intentionally not in this file, they live in users.d / per query)
+  =================================================================================
+    query_metric_log_interval (currently -1 = collect every 1s; 5000 cuts row volume ~5x, which
+    shrinks every merge proportionally). Set it in a users.d profile:
+        <profiles><default><query_metric_log_interval>5000</query_metric_log_interval></default></profiles>
+    NOTE: <query_metric_log><collect_interval_milliseconds> shipped in the stock config.xml is inert:
+    src/Interpreters/SystemLog.cpp reads collect_interval_milliseconds only for metric_log, latency_log
+    and error_log.
+-->
+<clickhouse>
+  <query_metric_log replace="1">
+    <database>system</database>
+    <table>query_metric_log</table>
+
+    <!-- <engine> replaces the whole ENGINE clause: PARTITION BY / ORDER BY / TTL / SETTINGS must all
+         be written inside it. Mixing <engine> with <partition_by> / <order_by> / <ttl> / <settings> /
+         <storage_policy> makes the server throw BAD_ARGUMENTS at startup. -->
+    <engine>
+        ENGINE = MergeTree
+        PARTITION BY toYYYYMMDD(event_date)
+        ORDER BY (event_date, event_time)
+        TTL event_date + INTERVAL 1 DAY DELETE
+        SETTINGS
+            merge_max_block_size_bytes = 4194304,
+            max_parts_to_merge_at_once = 10,
+            max_bytes_to_merge_at_max_space_in_pool = 1073741824,
+            ttl_only_drop_parts = 1,
+            index_granularity = 8192
+    </engine>
+
+    <!-- Fewer rows per flush means smaller parts and smaller merges. The server validates
+         max_size_rows >= reserved_size_rows >= 1 while loading the config. -->
+    <flush_interval_milliseconds>30000</flush_interval_milliseconds>
+    <max_size_rows>131072</max_size_rows>
+    <reserved_size_rows>8192</reserved_size_rows>
+    <buffer_size_rows_flush_threshold>65536</buffer_size_rows_flush_threshold>
+    <flush_on_crash>false</flush_on_crash>
+  </query_metric_log>
+</clickhouse>

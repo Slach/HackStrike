@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"math"
 	"sort"
@@ -228,6 +229,13 @@ func (w *world) damage(shooter, victim *player, dmg int) bool {
 	// Смерти в логе не было: «непонятный» jackout у джекнутого хакера не
 	// отличить от ручного CTRL/CMD+ALT+DEL (баг-репорт владельца 2026-11-16).
 	log.Printf("combat: kill player %d -> player %d", shooter.id, victim.id)
+	// §19: убийство — событие аналитики (source=game, сервер; клиент не может
+	// подделать: генерирует горутина комнаты)
+	analyticsEvent("player_kill", roomName(w), fmt.Sprintf("%d", w.matchStart.Unix()), map[string]any{
+		"shooter": shooter.name, "shooter_team": shooter.team,
+		"victim": victim.name, "victim_team": victim.team,
+		"carry": victim.carry,
+	})
 	return true
 }
 

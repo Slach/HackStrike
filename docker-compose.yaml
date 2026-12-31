@@ -34,11 +34,48 @@ services:
     volumes:
       - zrok_env:/mnt
 
+  # Аналитика (ГДД §19): локальный ClickHouse без ZooKeeper, чистый MergeTree.
+  # Конфиги — из ~/Dropbox/altinity/tips (low memory + честный fsync), TTL
+  # system-таблиц — 1 день. Порт наружу compose не публикуется: авторизация
+  # пользователя hackstrike (пароль из .env) — второй рубеж.
+  clickhouse:
+    image: clickhouse/clickhouse-server:latest
+    restart: unless-stopped
+    ulimits:
+      nofile: 262144
+    environment:
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+      CLICKHOUSE_USER: hackstrike
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_DB: analytics
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./docker/clickhouse/config.d/low_memory.xml:/etc/clickhouse-server/config.d/low_memory.xml:ro
+      - ./docker/clickhouse/config.d/merge_tree_fsync.xml:/etc/clickhouse-server/config.d/merge_tree_fsync.xml:ro
+      - ./docker/clickhouse/config.d/low_memory_system_metrics_log.xml:/etc/clickhouse-server/config.d/low_memory_system_metrics_log.xml:ro
+      - ./docker/clickhouse/config.d/low_memory_system_query_metrics_log.xml:/etc/clickhouse-server/config.d/low_memory_system_query_metrics_log.xml:ro
+      - ./docker/clickhouse/users.d/users.xml:/etc/clickhouse-server/users.d/users.xml:ro
+      - ./docker/clickhouse/users.d/low_memory_profiles.xml:/etc/clickhouse-server/users.d/low_memory_profiles.xml:ro
+      - ./docker/clickhouse/users.d/async_insert.xml:/etc/clickhouse-server/users.d/async_insert.xml:ro
+      - ./docker/clickhouse/users.d/fsync_metadata.xml:/etc/clickhouse-server/users.d/fsync_metadata.xml:ro
+      - ./docker/clickhouse/initdb.d:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # В образе 26.x нет wget — проверяем нативным клиентом с кредами
+      # пользователя hackstrike (дефолтный удалён, /ping тоже закрыт им).
+      # exec-форма: в образе 26.x нет даже /bin/sh; пароль подставляет compose.
+      test: ["CMD", "clickhouse-client", "--user", "hackstrike", "--password", "${CLICKHOUSE_PASSWORD}", "--query", "SELECT 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
   game-client:
     build:
       context: client
       dockerfile: Dockerfile
     depends_on:
+      clickhouse:
+        condition: service_healthy
       game-server:
         condition: service_healthy
     restart: unless-stopped
@@ -67,8 +104,25 @@ services:
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       AUTH_DB_PATH: ${AUTH_DB_PATH:-/data/hackstrike.db}
       AUTH_REQUIRED: ${AUTH_REQUIRED:-0}
+      # §19: аналитика — буфер SQLite → ClickHouse (async_insert). Креды из
+      # .env: локально/на стенде — clickhouse из compose, prod — obsessiondb.
+      CLICKHOUSE_HOST: ${CLICKHOUSE_HOST:-clickhouse}
+      CLICKHOUSE_PORT: ${CLICKHOUSE_PORT:-8123}
+      CLICKHOUSE_SECURE: ${CLICKHOUSE_SECURE:-0}
+      CLICKHOUSE_VERIFY: ${CLICKHOUSE_VERIFY:-0}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-hackstrike}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
+      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-analytics}
+      ANALYTICS_DB_PATH: ${ANALYTICS_DB_PATH:-/data/analytics.db}
+      GEOIP_DB_PATH: ${GEOIP_DB_PATH:-/data/geoip/GeoLite2-City.mmdb}
     volumes:
       - game_data:/data
+      # GeoIP-сид (server/geoip/*.mmdb в .gitignore): если файл лежит — сервер
+      # открывает его без похода в CDN; нет — качает сам в этот же каталог.
+      - ./server/geoip:/data/geoip
+    depends_on:
+      clickhouse:
+        condition: service_healthy
     healthcheck:
       # The image is FROM scratch, so the server binary probes its own
       # /healthz endpoint (see runHealthcheck in main.go).
@@ -81,3 +135,4 @@ services:
 volumes:
   zrok_env:
   game_data:
+  clickhouse-data:

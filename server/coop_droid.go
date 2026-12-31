@@ -330,8 +330,12 @@ func (w *world) droidTick(b *player, now time.Time) {
 		return
 	}
 	if move != nil {
-		w.droidMove(b, move.pos, typ.speed, now)
-		return
+		if w.droidMove(b, move.pos, typ.speed, now) {
+			return
+		}
+		// пути нет (цель в safe-зоне или за закрытой дверью): не кемпим
+		// проём — падаем в патруль, пока цель не станет достижимой
+		// (плейтест 2026-12-29: «столпились в двери entry-s все и стоят»)
 	}
 	// патруль (§18.7): врагов не видно и тревоги нет — по своему маршруту
 	if len(ai.patrol) > 0 {
@@ -399,20 +403,22 @@ func (w *world) droidChaseAllow(n navPt) bool {
 
 // droidMove — шаг по маршруту к цели: путь BFS по навигационной сетке
 // (свой этаж, вне безопасных зон), пересчёт 2 Гц; движение теми же осями и
-// физикой, что у игроков (двери и геометрия — те же коллизии). Цель в
-// безопасной зоне или недостижима — дроид идёт к ближней разрешённой точке
-// и ждёт игрока там.
-func (w *world) droidMove(b *player, to vec3, speed float64, now time.Time) {
+// физикой, что у игроков (двери и геометрия — те же коллизии). Возвращает
+// false, если маршрута к цели нет: вызывающий (droidTick) отступает в
+// патруль — дроиды больше не кемпят проёмы дверей и границы safe-зон
+// (плейтест 2026-12-29).
+func (w *world) droidMove(b *player, to vec3, speed float64, now time.Time) bool {
 	ai := b.bot
 	g := w.cp.nav
 	cur, ok := g.nodeNear(b.pos)
 	if !ok {
-		return
+		return false
 	}
 	cost := 1
 	if ai.chaser {
 		cost = coopRoutesPerTick
 	}
+	recomputed := false
 	if (len(ai.path) == 0 || !now.Before(ai.repathAt)) && cost <= w.cp.routesLeft {
 		w.cp.routesLeft -= cost
 		allow := w.droidAllow(ai.floor)
@@ -431,9 +437,15 @@ func (w *world) droidMove(b *player, to vec3, speed float64, now time.Time) {
 		ai.path = g.route(cur, to, allow)
 		ai.pathAt = 1
 		ai.repathAt = now.Add(coopRepathEvery)
+		recomputed = true
 	}
 	if len(ai.path) <= 1 {
-		return // пути нет (стоит на месте)
+		// пути нет; после свежего пересчёта — точно недостижима (safe-зона,
+		// закрытая дверь), иначе бюджет поисков этого тика кончился
+		if recomputed {
+			ai.path, ai.pathAt = nil, 0
+		}
+		return false
 	}
 	for ai.pathAt < len(ai.path)-1 {
 		n := ai.path[ai.pathAt]
@@ -452,7 +464,7 @@ func (w *world) droidMove(b *player, to vec3, speed float64, now time.Time) {
 			ai.avoid[ai.path[ai.pathAt]] = now.Add(10 * time.Second)
 			ai.path, ai.pathAt, ai.repathAt = nil, 0, time.Time{}
 			ai.stuckAt = now
-			return
+			return false // узел недостижим — ждём перевычисления
 		}
 	} else {
 		ai.stuckAt, ai.stuckPos = now, b.pos
@@ -465,7 +477,7 @@ func (w *world) droidMove(b *player, to vec3, speed float64, now time.Time) {
 	dx, dz := wx-b.pos[0], wz-b.pos[2]
 	d := math.Hypot(dx, dz)
 	if d < 0.05 {
-		return
+		return true // встали на конечный узел
 	}
 	step := speed * tickDT
 	if step > d {
@@ -479,6 +491,7 @@ func (w *world) droidMove(b *player, to vec3, speed float64, now time.Time) {
 	m.applyPhysics(b, tickDT, blocked)
 	b.yaw = math.Atan2(ux, uz)
 	b.pitch = 0
+	return true
 }
 
 // droidShoot — выстрел дроида: не hitscan игрока, а бросок точности по

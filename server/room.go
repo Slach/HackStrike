@@ -20,6 +20,7 @@ type client struct {
 	conn  *websocket.Conn
 	send  chan message // fed by the room goroutine, drained by the writer
 	email string       // подтверждённый Google email из cookie-сессии (§15.52); пусто у гостя
+	ip    string       // реальный адрес клиента (X-Forwarded-For/X-Real-IP, §19.2)
 }
 
 type taggedMessage struct {
@@ -106,6 +107,14 @@ func (r *room) run(ctx context.Context) {
 	}
 }
 
+// roomName — имя комнаты для событий аналитики (§19).
+func roomName(w *world) string {
+	if w.coop {
+		return "coop"
+	}
+	return "arena"
+}
+
 func (r *room) handleConnect(c *client) {
 	r.clients[c.id] = c
 	log.Printf("room: client %d connected (%d online)", c.id, len(r.clients))
@@ -150,6 +159,14 @@ func (r *room) handleInput(in taggedMessage) {
 		r.world.addPlayer(in.from.id, str(in.msg, "name"), str(in.msg, "cls"), wantTeam)
 		log.Printf("room: player %d joined team %d as %s (auth=%q)", in.from.id,
 			r.world.players[in.from.id].team, r.world.players[in.from.id].cls, in.from.email)
+		// §19: игровое событие входа (source=game, генерирует сервер)
+		analyticsEvent("player_join", roomName(r.world), "", map[string]any{
+			"player": r.world.players[in.from.id].name,
+			"team":   r.world.players[in.from.id].team,
+			"cls":    r.world.players[in.from.id].cls,
+			"auth":   in.from.email != "",
+			"ip":     in.from.ip,
+		})
 	default:
 		if pl := r.world.players[in.from.id]; pl != nil {
 			r.world.handleMessage(pl, in.msg)
@@ -307,7 +324,7 @@ func gameWS(arena, coop *room, auth *authService) http.HandlerFunc {
 		} else if str(first, "mode") == "coop" {
 			target = coop
 		}
-		c := &client{id: nextClientID.Add(1), conn: conn, send: make(chan message, 64), email: email}
+		c := &client{id: nextClientID.Add(1), conn: conn, send: make(chan message, 64), email: email, ip: clientIP(req)}
 		target.join <- c
 		go writer(ctx, c)
 		// watch комнате не нужен: это не ввод, игрок не создаётся

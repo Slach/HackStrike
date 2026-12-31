@@ -1,0 +1,15 @@
+<clickhouse>
+  <text_log remove="1"/>
+  <metric_log replace="1">
+    <database>system</database>
+    <table>metric_log</table>
+    <engine>
+        ENGINE = MergeTree
+        PARTITION BY (event_date)
+        ORDER BY (event_time)
+        TTL event_date + INTERVAL 1 DAY DELETE
+        SETTINGS min_bytes_for_wide_part = 536870912
+    </engine>
+    <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+  </metric_log>
+</clickhouse>

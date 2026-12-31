@@ -115,7 +115,7 @@ func newAuthTestServer(t *testing.T, svc *authService) *httptest.Server {
 	ctx, cancel := context.WithCancel(context.Background())
 	go arena.run(ctx)
 	go coop.run(ctx)
-	srv := httptest.NewServer(newHTTPMux(arena, coop, svc))
+	srv := httptest.NewServer(newHTTPMux(arena, coop, svc, nil))
 	t.Cleanup(func() {
 		srv.Close()
 		cancel()

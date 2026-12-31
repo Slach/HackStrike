@@ -38,6 +38,17 @@ func main() {
 	}
 	defer func() { _ = auth.close() }()
 
+	// §19: аналитика — SQLite-буфер → ClickHouse (async_insert). Не поднялась
+	// (нет ClickHouse/не открылся буфер) — игра работает как раньше, события
+	// просто не пишутся: аналитика не на критическом пути.
+	acfg := analyticsConfigFromEnv()
+	var sink *analyticsSink
+	if sink, err = newAnalyticsSink(acfg); err != nil {
+		log.Printf("analytics: отключена: %v", err)
+	}
+	analytics = sink
+	defer func() { sink.close() }()
+
 	m, err := parseGameMap(h2dm1JSON)
 	if err != nil {
 		log.Fatalf("map: embedded h2dm1.json is broken: %v", err)
@@ -55,6 +66,9 @@ func main() {
 	defer cancel()
 	go arena.run(ctx)
 	go coop.run(ctx)
+	if sink != nil {
+		go sink.run(ctx)
+	}
 
 	if simSpeed > 1 {
 		log.Printf("main: TEST SPEED x%d — ticks %.0f/s, world clock is tick-based", simSpeed, float64(tickRate*simSpeed))
@@ -63,13 +77,13 @@ func main() {
 		*addr, tickRate, m.Name, len(m.Colliders), coopMap.Name, len(coopMap.Colliders))
 	log.Printf("auth: google sign-in configured=%v required=%v db=%s",
 		auth.configured(), auth.cfg.required, auth.cfg.dbPath)
-	log.Fatal(http.ListenAndServe(*addr, newHTTPMux(arena, coop, auth)))
+	log.Fatal(http.ListenAndServe(*addr, newHTTPMux(arena, coop, auth, sink)))
 }
 
 // newHTTPMux — HTTP-роуты: healthz, карта (единый источник геометрии),
 // WebSocket игры, вход через Google (§15.52). ?mode=coop — карта и комната
 // коопа.
-func newHTTPMux(arena, coop *room, auth *authService) *http.ServeMux {
+func newHTTPMux(arena, coop *room, auth *authService, sink *analyticsSink) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -94,6 +108,8 @@ func newHTTPMux(arena, coop *room, auth *authService) *http.ServeMux {
 	// Диагностика ввода — только арены (в кооп-комнате держатель стенда не тестирует).
 	mux.HandleFunc("/api/diag", arena.handleDiagGET)
 	mux.HandleFunc("/api/diagdump", arena.handleDiagDumpGET)
+	// §19.2: UI-события кибердека (сессия Google, per-session rate-limit).
+	mux.HandleFunc("/api/events", auth.handleClientEvents(sink, newEventsRateLimiter()))
 	return mux
 }
 

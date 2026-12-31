@@ -12,6 +12,7 @@ import type { FreeCamera } from '@babylonjs/core/Cameras/freeCamera'
 import { gameMode, GameSocket, modeUrl } from './net'
 import type { Cls, CoopSnap, GameMode, ServerMessage, SnapPlayer } from './net'
 import { startUpdateWatch } from './updatewatch'
+import { initAnalytics } from './analytics'
 import { createScene } from './scene'
 import { fetchMap, MapWorld } from './map'
 import {
@@ -66,6 +67,7 @@ const camView = new CamView(scene)
 // до первого кадра join-экрана.
 setStripKeyHints(IS_TOUCH) // на таче «ЗАКРЫТЬ [ESC]» → «ЗАКРЫТЬ»: клавиатуры нет
 initI18n()
+initAnalytics() // §19.6: первичное открытие + UTM-метки
 const hud = new Hud()
 const controls = new Controls(canvas)
 // ?inputdiag=1 — счётчики клавиш/мыши/pointer-lock на экране (ГДД §15.40):

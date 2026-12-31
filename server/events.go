@@ -1,0 +1,85 @@
+package main
+
+// Каталог аналитических событий (ГДД §19.5) — единственный источник имён.
+// Новая фича = сначала запись в eventCatalog (в том же коммите), потом вызовы
+// analyticsEvent/uiEvent. Инструментарий против «забыли покрыть евентами»:
+//  1. сервер: имя вне каталога → warning в лог при каждом emit'е (не молча);
+//  2. клиент: uiEvent принимает только UIEventName — TypeScript не скомпилирует
+//     неизвестное имя (client/src/analytics.ts);
+//  3. TestEventCatalogConsistency: сканирует Go и TS исходники и падает, если
+//     событие вызывается, но не задокументировано в каталоге (и наоборот —
+//     каталог без вызова = кандидат на удаление, предупреждает только для UI).
+//
+// Продактивный поток как в PostHog («лить всё») не включаем сознательно:
+// события дёшевы, но без каталога они теряют смысл — лучше меньше, но
+// задокументированных и ретроспективно анализируемых.
+
+type eventDef struct {
+	source string   // game | ui
+	desc   string   // что за событие и когда emit'ится
+	props  []string // ключи properties (не исчерпывающе — JSON открыт)
+}
+
+var eventCatalog = map[string]eventDef{
+	"player_join": {
+		source: "game",
+		desc:   "игрок вошёл в матч (join-кадр, горутина комнаты)",
+		props:  []string{"player", "team", "cls", "auth", "ip"},
+	},
+	"player_kill": {
+		source: "game",
+		desc:   "убийство игрока игроком (combat.go; фраг/ловушка)",
+		props:  []string{"shooter", "shooter_team", "victim", "victim_team", "carry"},
+	},
+	"match_end": {
+		source: "game",
+		desc:   "финал матча (endMatch: frags/time/extract)",
+		props:  []string{"winner", "reason", "scores"},
+	},
+	"ui_run_program": {
+		source: "ui",
+		desc:   "запуск программы из кибердека (runProgAt)",
+		props:  []string{"prog", "target"},
+	},
+	"ui_lang_switch": {
+		source: "ui",
+		desc:   "смена языка интерфейса (setLang)",
+		props:  []string{"lang"},
+	},
+	"ui_app_open": {
+		source: "ui",
+		desc:   "первичное открытие страницы (initAnalytics, каждое открытие; first=первый запуск)",
+		props:  []string{"first", "ref", "path", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"},
+	},
+	"ui_share": {
+		source: "ui",
+		desc:   "кнопка «поделиться» (PWA-шеринг, инвайт Web Share, копирование QR)",
+		props:  []string{"kind", "method"},
+	},
+	"ui_settings_open": {
+		source: "ui",
+		desc:   "открытие панели настроек",
+		props:  []string{},
+	},
+	"ui_settings_change": {
+		source: "ui",
+		desc:   "изменение настройки (сенса/масштабы/invertY/ringMenu/ник)",
+		props:  []string{"setting", "value"},
+	},
+	"player_login": {
+		source: "game",
+		desc:   "вход через Google OAuth (handleAuthCallback, сервер)",
+		props:  []string{"email"},
+	},
+	"player_logout": {
+		source: "game",
+		desc:   "выход из Google-сессии (handleAuthLogout, сервер)",
+		props:  []string{},
+	},
+}
+
+// catalogKnown — имя есть в каталоге. Публично только для тестов и warning'а.
+func catalogKnown(name string) bool {
+	_, ok := eventCatalog[name]
+	return ok
+}
