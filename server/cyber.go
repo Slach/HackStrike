@@ -2660,6 +2660,10 @@ func (w *world) handleEnter(pl *player, msg message) {
 			w.cp.known[dev.codeGroup] = true // верный ввод = команда знает код (HUD)
 		}
 		log.Printf("room: player %d entered valid code on %s (open=%v)", pl.id, devID, dev.open)
+		// §19.5: дверь кодом открыта (грубый прогресс коопа/арены)
+		analyticsEvent("player_door_unlocked", roomName(w), fmt.Sprintf("%d", w.matchStart.Unix()), map[string]any{
+			"player": pl.name, "device": devID, "open": dev.open,
+		})
 		// §18.10 (ред. 2026-12-26): мясное вскрытие замка — событие для ИИ
 		// (тревога + закрытие створки); только когда код ОТКРЫЛ дверь
 		if w.coop && dev.open {

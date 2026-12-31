@@ -14,6 +14,8 @@ export const UI_EVENTS = [
   'ui_share',
   'ui_settings_open',
   'ui_settings_change',
+  'ui_deploy',
+  'ui_pwa_install',
 ] as const
 
 export type UIEventName = (typeof UI_EVENTS)[number]

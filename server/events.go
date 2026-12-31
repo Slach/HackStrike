@@ -71,6 +71,31 @@ var eventCatalog = map[string]eventDef{
 		desc:   "вход через Google OAuth (handleAuthCallback, сервер)",
 		props:  []string{"email"},
 	},
+	"player_watch": {
+		source: "game",
+		desc:   "подключение наблюдателя (watch-кадр, room.go)",
+		props:  []string{"ip"},
+	},
+	"player_death": {
+		source: "game",
+		desc:   "смерть от окружения/ловушек (envDamage; прямые киллы — в player_kill)",
+		props:  []string{"victim", "cause"},
+	},
+	"player_door_unlocked": {
+		source: "game",
+		desc:   "дверь открыта кодом (cyber.go; грубый прогресс)",
+		props:  []string{"player", "device", "open"},
+	},
+	"ui_deploy": {
+		source: "ui",
+		desc:   "кнопка ДЕПЛОЙ — вход в бой с выбранным классом",
+		props:  []string{"cls", "team"},
+	},
+	"ui_pwa_install": {
+		source: "ui",
+		desc:   "установка PWA через нативный диалог (pwaInstallBtn)",
+		props:  []string{},
+	},
 	"player_logout": {
 		source: "game",
 		desc:   "выход из Google-сессии (handleAuthLogout, сервер)",

@@ -272,6 +272,10 @@ func (w *world) envDamage(victim *player, dmg int, owner uint64) bool {
 		}
 		w.coopBotDied(victim, killer)
 		w.broadcast(message{"t": "envkill", "victim": victim.id, "owner": owner})
+		// §19.5: смерть от окружения (лава) — грубое событие, киллы в player_kill
+		analyticsEvent("player_death", roomName(w), fmt.Sprintf("%d", w.matchStart.Unix()), map[string]any{
+			"victim": victim.name, "cause": "env",
+		})
 		return true
 	}
 	victim.respawnAt = w.now().Add(w.respawnDelayFor())

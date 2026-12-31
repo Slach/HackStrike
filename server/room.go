@@ -328,7 +328,10 @@ func gameWS(arena, coop *room, auth *authService) http.HandlerFunc {
 		target.join <- c
 		go writer(ctx, c)
 		// watch комнате не нужен: это не ввод, игрок не создаётся
-		if str(first, "t") != "watch" {
+		if str(first, "t") == "watch" {
+			// §19.5: наблюдатель (грубая метрика «смотрят, а не играют»)
+			analyticsEvent("player_watch", roomName(target.world), "", map[string]any{"ip": c.ip})
+		} else {
 			select {
 			case target.inputs <- taggedMessage{from: c, msg: first}:
 			case <-ctx.Done():

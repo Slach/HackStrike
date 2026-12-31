@@ -6639,6 +6639,11 @@ game/UI-события → SQLite-буфер → батчи в ClickHouse (`asyn
   name, `value`. Nickname — по blur (финальное значение, не на каждый символ).
 - **`player_login` / `player_logout`** — вход/выход через Google OAuth
   (серверные события из auth.go; `email` в properties).
+- **Грубые геймплейные (2026-12-31, «слишком детально не надо»)**:
+  `ui_deploy` (кнопка ДЕПЛОЙ: cls/team), `ui_pwa_install` (установка PWA),
+  `player_watch` (наблюдатель, watch-кадр), `player_death` (смерть от
+  окружения/ловушек, envDamage: victim/cause — прямые киллы в player_kill),
+  `player_door_unlocked` (дверь кодом: player/device/open).
 - **`player_id` = SnowflakeID** (§19.6): 41 бит времени от эпохи
   2025-01-01 | 10 бит случайного экземпляра | 12 бит секвенции (BigInt).
   Генерит клиент один раз (`hs.pid` в localStorage) и шлёт `pid` в теле

@@ -849,6 +849,7 @@ export class Hud {
       if (!this.el.pwa.classList.contains('hidden')) this.el.pwaInstallBtn.classList.remove('hidden')
     })
     this.el.pwaInstallBtn.addEventListener('click', () => {
+      uiEvent('ui_pwa_install') // §19.5: установка PWA
       const p = this.deferredInstall
       if (!p) return
       void p.prompt()
@@ -1083,6 +1084,7 @@ export class Hud {
   }
 
   private deploy(): void {
+    uiEvent('ui_deploy', { cls: this.joinCls, team: this.joinTeam }) // §19.5: вход в бой
     this.reapplySens() // гарантии нет, что wiring уже отработал — применяем на входе (§15.5)
     const name = this.el.name.value.trim() || 'hack'
     localStorage.setItem('hs.name', name) // не генерировать заново при каждом заходе
