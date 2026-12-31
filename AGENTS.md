@@ -124,8 +124,8 @@ cd client && npm run dev                   # :5173, /ws и /api проксиру
   делать не нужно:
   1. закоммитить и запушить код в **этот** репозиторий (`git push`);
   2. поставить тег в репозитории **infra** (`~/src/github.com/slach/infra`) в формате
-     `game/vYYYY-MM-DD` (день можно повторять с суффиксом: `game/v2026-12-31-2`)
-     и запушить его: `git tag game/vYYYY-MM-DD && git push origin game/vYYYY-MM-DD`;
+     `game/vYYYY-MM-DD-HHII` (часы и минуты выпуска, например `game/v2026-12-31-1842`)
+     и запушить его: `git tag game/vYYYY-MM-DD-HHII && git push origin game/vYYYY-MM-DD-HHII`;
   3. бот (контейнер на маке) раз в 30 секунд поллит теги infra, собирает образы из
      **HEAD этого чекаута HackStrike** (buildx amd64), доставляет на хост через uncloud
      и присылает результат в Telegram. При провале тоже придёт уведомление.
