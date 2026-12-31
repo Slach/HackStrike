@@ -5727,13 +5727,18 @@ CREATE TABLE sessions (
 в URL); успех — `/?auth=ok`. Выход — `POST /api/auth/logout`.
 
 **Клиент.** Решение владельца 2026-12-31: выбор языка — компактный
-выпадающий список `#langPicker` в правом верхнем углу join-экрана (кнопка
-`RU/EN` + меню с флагами inline SVG; выбор хранится в `localStorage hs.lang`,
-смена перезагружает страницу). Вход через Google — отдельная заметная белая
+выпадающий список `#langPicker` в правом верхнем углу join-экрана (кнопка с
+иконкой-глобусом и текущим кодом `RU/EN` + меню с флагами inline SVG и
+названиями «Русский»/«English»; `position: fixed` с учётом
+`env(safe-area-inset-top/right)`, чтобы на портретном мобильном не уезжать
+под статус-бар; выбор хранится в `localStorage hs.lang`, смена перезагружает
+страницу). Вход через Google — отдельная заметная белая
 кнопка `#authGoogleBtn` с цветной иконкой
 Google (`client/public/assets/google.svg`, файл `Google_Favicon_2025.svg` с
 Wikimedia Commons) между выбором режима и ником; после входа на её месте
-email и «ВЫЙТИ». Состояние берётся из `GET /api/auth/me` при загрузке; если
+аватар пользователя (`picture` из Google userinfo; если его нет или картинка
+не загрузилась — та же иконка `google.svg`), email и «ВЫЙТИ». Состояние
+берётся из `GET /api/auth/me` при загрузке; если
 вход не настроен (`configured=false`), кнопка видна, но неактивна, а под ней
 подсказка «ВХОД ЧЕРЕЗ GOOGLE НЕ НАСТРОЕН» — молча спрятанной кнопки нет
 (иначе на стенде без ключей непонятно, что фича собрана). При `AUTH_REQUIRED=1`
@@ -5746,7 +5751,11 @@ email и «ВЫЙТИ». Состояние берётся из `GET /api/auth/m
 `PUBLIC_BASE_URL + /api/auth/google/callback`, иначе из Host и
 `X-Forwarded-Proto/Host`), `PUBLIC_BASE_URL`, `AUTH_DB_PATH`,
 `AUTH_REQUIRED`. Для тестов переопределяются Google-эндпоинты
-`GOOGLE_AUTH_URL`, `GOOGLE_TOKEN_URL`, `GOOGLE_USERINFO_URL`.
+`GOOGLE_AUTH_URL`, `GOOGLE_TOKEN_URL`, `GOOGLE_USERINFO_URL`. В образе
+`server/Dockerfile` (`FROM scratch`) копируются CA-корни
+`/etc/ssl/certs/ca-certificates.crt` из `golang:1.27-alpine` — без них Go не
+проверит TLS-сертификат `oauth2.googleapis.com` (`x509: certificate signed by
+unknown authority`, ГДД §11, 2026-12-31).
 
 **Nginx/Vite.** `/api` проксируется с сохранением `Host` и
 `X-Forwarded-Proto`, чтобы callback-URL совпадал с доменом, который видит

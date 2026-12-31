@@ -492,6 +492,7 @@ export class Hud {
     auth: byId('joinAuth'),
     authGoogle: byId<HTMLButtonElement>('authGoogleBtn'),
     authAccount: byId('authAccount'),
+    authAvatar: byId<HTMLImageElement>('authAvatar'),
     authEmail: byId('authEmail'),
     authLogout: byId<HTMLButtonElement>('authLogoutBtn'),
     authNote: byId('authNote'),
@@ -1084,6 +1085,18 @@ export class Hud {
     this.el.authAccount.classList.toggle('hidden', !state.authenticated)
     this.el.authEmail.textContent = state.authenticated ? state.email : ''
     this.el.authEmail.title = state.authenticated ? state.email : ''
+    // Вошедший пользователь видит свой Google-аватар; если picture нет или
+    // картинка не загрузилась — цветная иконка Google рядом с email.
+    this.el.authAvatar.onerror = null
+    if (state.authenticated && state.picture !== '') {
+      this.el.authAvatar.onerror = () => {
+        this.el.authAvatar.onerror = null
+        this.el.authAvatar.src = '/assets/google.svg'
+      }
+      this.el.authAvatar.src = state.picture
+    } else {
+      this.el.authAvatar.src = '/assets/google.svg'
+    }
     if (!state.configured) {
       this.el.authNote.textContent = t('auth.notConfigured')
       this.el.authNote.classList.remove('err')

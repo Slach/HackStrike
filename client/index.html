@@ -502,10 +502,14 @@
          (решение владельца 2026-12-31). Флаги остались inline SVG: эмодзи
          флагов не рисуются на Windows. */
       .langPicker {
-        position: absolute;
-        top: 10px;
-        right: 12px;
-        z-index: 3;
+        /* fixed + safe-area: в портретной ориентации на мобильном (особенно в
+           PWA standalone со статус-баром) top:6px оказывался под статус-баром,
+           и кнопку языка было вообще не видно; fixed ещё и не уезжает при
+           скролле join-экрана. */
+        position: fixed;
+        top: calc(10px + env(safe-area-inset-top, 0px));
+        right: calc(12px + env(safe-area-inset-right, 0px));
+        z-index: 30;
         font-size: 11px;
       }
       .langBtn {
@@ -524,6 +528,15 @@
       }
       .langBtn:hover {
         border-color: var(--cy);
+      }
+      /* Глобус в кнопке выпадающего списка: на десктопе язык больше не висит
+         отдельной строкой под логотипом, поэтому иконка явно указывает на выбор языка. */
+      .langGlobe {
+        width: 13px;
+        height: 13px;
+        display: block;
+        flex: 0 0 auto;
+        color: rgba(55, 255, 155, 0.85);
       }
       .langCaret {
         font-size: 9px;
@@ -614,6 +627,18 @@
         letter-spacing: 1px;
         color: var(--ink);
       }
+      /* Аватар вошедшего пользователя (picture из Google userinfo); без картинки
+         — цветная иконка Google, поэтому фон белый и круглый кроп. */
+      .authAvatar {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        display: block;
+        flex: 0 0 auto;
+        object-fit: cover;
+        background: #fff;
+        border: 1px solid rgba(55, 255, 155, 0.45);
+      }
       .authEmail {
         overflow: hidden;
         text-overflow: ellipsis;
@@ -643,16 +668,17 @@
         color: var(--mg);
       }
       body.touch #joinScreen .langPicker {
-        top: 6px;
-        right: 8px;
+        top: calc(6px + env(safe-area-inset-top, 0px));
+        right: calc(8px + env(safe-area-inset-right, 0px));
       }
       body.touch #joinScreen .langBtn {
-        padding: 2px 6px;
-        font-size: 10px;
+        padding: 3px 8px;
+        min-height: 22px;
+        font-size: 11px;
       }
       body.touch #joinScreen .langOpt {
-        padding: 3px 6px;
-        font-size: 10px;
+        padding: 4px 8px;
+        font-size: 11px;
       }
       body.touch #joinScreen .authRow {
         margin: 0 0 2px;
@@ -673,6 +699,10 @@
       body.touch #joinScreen .authEmail {
         max-width: 42vw;
         font-size: 10px;
+      }
+      body.touch #joinScreen .authAvatar {
+        width: 20px;
+        height: 20px;
       }
       body.touch #joinScreen .authNote {
         margin: -4px 0 2px;
@@ -5360,14 +5390,15 @@
       <!-- Выбор языка — выпадающий список в правом верхнем углу join-экрана -->
       <div id="langPicker" class="langPicker">
         <button id="langBtn" class="langBtn" type="button" aria-haspopup="listbox" aria-expanded="false" data-i18n-aria-label="join.langAria">
+          <svg class="langGlobe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18" /></svg>
           <span id="langCurrent">RU</span><span class="langCaret" aria-hidden="true">▾</span>
         </button>
         <div id="langMenu" class="langMenu hidden" role="listbox" data-i18n-aria-label="join.langAria">
           <button type="button" class="langOpt" data-lang="ru" role="option" aria-selected="false">
-            <svg class="flag" viewBox="0 0 24 16" aria-hidden="true"><rect width="24" height="5.33" fill="#fff" /><rect y="5.33" width="24" height="5.33" fill="#1c4fa1" /><rect y="10.66" width="24" height="5.34" fill="#d52b1e" /></svg><span>РУС</span>
+            <svg class="flag" viewBox="0 0 24 16" aria-hidden="true"><rect width="24" height="5.33" fill="#fff" /><rect y="5.33" width="24" height="5.33" fill="#1c4fa1" /><rect y="10.66" width="24" height="5.34" fill="#d52b1e" /></svg><span>Русский</span>
           </button>
           <button type="button" class="langOpt" data-lang="en" role="option" aria-selected="false">
-            <svg class="flag" viewBox="0 0 24 16" aria-hidden="true"><rect width="24" height="16" fill="#012169" /><path d="M0 0 24 16M24 0 0 16" stroke="#fff" stroke-width="3.2" /><path d="M0 0 24 16M24 0 0 16" stroke="#c8102e" stroke-width="1.6" /><path d="M12 0v16M0 8h24" stroke="#fff" stroke-width="5.4" /><path d="M12 0v16M0 8h24" stroke="#c8102e" stroke-width="3.2" /></svg><span>EN</span>
+            <svg class="flag" viewBox="0 0 24 16" aria-hidden="true"><rect width="24" height="16" fill="#012169" /><path d="M0 0 24 16M24 0 0 16" stroke="#fff" stroke-width="3.2" /><path d="M0 0 24 16M24 0 0 16" stroke="#c8102e" stroke-width="1.6" /><path d="M12 0v16M0 8h24" stroke="#fff" stroke-width="5.4" /><path d="M12 0v16M0 8h24" stroke="#c8102e" stroke-width="3.2" /></svg><span>English</span>
           </button>
         </div>
       </div>
@@ -5393,6 +5424,7 @@
             <img class="googleIco" src="/assets/google.svg" alt="" aria-hidden="true" /><span data-i18n="auth.google">ВОЙТИ ЧЕРЕЗ GOOGLE</span>
           </button>
           <span id="authAccount" class="authAccount hidden">
+            <img id="authAvatar" class="authAvatar" src="/assets/google.svg" alt="" aria-hidden="true" referrerpolicy="no-referrer" />
             <span id="authEmail" class="authEmail"></span>
             <button id="authLogoutBtn" class="authLink" type="button" data-i18n="auth.logout">ВЫЙТИ</button>
           </span>
