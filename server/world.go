@@ -44,6 +44,15 @@ type world struct {
 	fragLimit      int
 	matchLen       time.Duration
 
+	// cfg — настройки комнаты «Поведение» (§15.53): огонь по своим и
+	// сложность коопа. Дефолт — newRoomCfg(); меняют join (первый человек)
+	// и кадр cfg (через голосование).
+	cfg roomCfg
+	// vote — открытое голосование за новые cfg (§15.53); voteNotBefore — пауза
+	// после отказа/истечения.
+	vote          *roomVote
+	voteNotBefore time.Time
+
 	// §16.5 (ревизия 2026-11-18): door_key — лут на время. DOORKEY генерит
 	// поколение раз в doorKeyRot; код d3 меняется с поколением (грейс —
 	// предыдущее валидно). Старые ключи не удаляются сами — чистятся rm.
@@ -172,6 +181,7 @@ func newWorld(m *gameMap) *world {
 		cyber:            buildCyber(m),
 		fragLimit:        fragLimit,
 		matchLen:         matchDuration,
+		cfg:              newRoomCfg(),
 		now:              time.Now,
 		gasDebt:          make(map[gasDebtKey]float64),
 		fireDebt:         make(map[fireDebtKey]float64),
@@ -420,11 +430,15 @@ func (w *world) addPlayer(id uint64, name, cls string, wantTeam int) *player {
 	if pl.diag {
 		wl["diag"] = 1 // §15.40: клиент сам поднимет оверлей ?inputdiag
 	}
+	// §15.53: текущее «Поведение» комнаты — клиент приводит к нему настройки
+	wl["ff"] = b2i(w.cfg.ff)
+	wl["diff"] = w.cfg.diff
 	w.sendTo(id, wl)
 	// §16.4/§16.6: коды, узнанные командой (decrypt → HUD), знает навсегда
 	// в рамках матча — вошедшему позже досылаем (вор убил носителя — код
 	// у команды не пропадает).
 	w.sendCodes(pl.team)
+	w.sendOpenVote(id) // §15.53: идёт голосование — новый тоже голосует
 	// Death overlay is drawn only by the private `death` message; при возврате
 	// из сессии мёртвым оно уже упущено — без досыла игрок застревает с 0 HP
 	// без кнопки респавна (баг-репорт владельца 2026-11-17, ГДД §9.2/§11).
@@ -470,6 +484,7 @@ func (w *world) removePlayer(id uint64) {
 		}
 	}
 	delete(w.players, id)
+	w.resetCfgIfEmpty() // §15.53: пустая комната — дефолты «Поведения»
 }
 
 // rebalanceTeams — если команды перекошены на 2+ (ушёл игрок, призрак
@@ -539,6 +554,10 @@ func (w *world) handleMessage(pl *player, msg message) {
 		w.handleDlg(pl, msg)
 	case "puzzle": // ход в пятнашках-портрете (§18.9)
 		w.handlePuzzle(pl, msg)
+	case "cfg": // предложение «Поведения» комнаты — открывает голосование (§15.53)
+		w.handleCfg(pl, msg)
+	case "vote": // ответ на голосование: pick 1 = за, иначе против (§15.53)
+		w.handleVotePick(pl, msg)
 	}
 }
 
@@ -596,6 +615,7 @@ func (w *world) handleRespawn(pl *player, cls string) {
 // снапшот всем.
 func (w *world) simulateTick() {
 	w.tick++
+	w.voteTick()                   // §15.53: срок голосования за «Поведение»
 	w.netF = w.computeNetFactors() // §16.3: конкуренция за bw — до очередей CPU
 	for _, pl := range w.players {
 		if pl.bot != nil {

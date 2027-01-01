@@ -4,6 +4,7 @@
 import ru from './ru'
 import { uiEvent } from '../analytics'
 import en from './en'
+import { bindLabel } from '../keybinds'
 
 export type Lang = 'ru' | 'en'
 export type MsgKey = keyof typeof ru
@@ -55,6 +56,11 @@ export function t(key: MsgKey, params?: MsgParams): string {
   const dict = DICTS[getLang()]
   let s = dict[key] ?? ru[key] ?? key
   if (stripKeyHints && KEY_HINT_KEYS.has(key)) s = s.replace(/\s*\[[A-Z]+\]\s*$/, '')
+  // {act} — текущая клавиша ДЕЙСТВИЯ (назначение клавиш, §15.53): подсказки
+  // «[SPACE]» следуют за переводом, вызовы параметр не передают.
+  if (!params || !('act' in params)) {
+    if (s.includes('{act}')) return s.replace(/\{act\}/g, bindLabel('interact'))
+  }
   if (!params) return s
   return s.replace(/\{(\w+)\}/g, (m, k: string) => (k in params ? String(params[k]) : m))
 }

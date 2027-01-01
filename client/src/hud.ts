@@ -5,9 +5,11 @@
 import { CLASSES } from './classes'
 import type { AuthState } from './auth'
 import { gameMode } from './net'
-import type { Cls, GameMode, NetStats, SnapPlayer } from './net'
+import type { Cls, Difficulty, GameMode, NetStats, RoomPrefs, ServerMessage, SnapPlayer } from './net'
+import { DIFFICULTIES } from './net'
 import { IS_TOUCH, IS_IOS_PLATFORM, IS_MOBILE_PLATFORM, isStandalonePWA } from './mobile'
-import { getLang, setLang, t } from './i18n'
+import { applyDom, getLang, setLang, t, type MsgKey } from './i18n'
+import { BIND_ACTIONS, bindLabel, resetBinds, setBind, type BindAction } from './keybinds'
 import { uiEvent } from './analytics'
 import QRCode from 'qrcode'
 
@@ -397,6 +399,20 @@ function composeSplashText(splash: HTMLCanvasElement, url: string): HTMLCanvasEl
   return c
 }
 
+/** Подписи действий в строках клавиш (§15.53). */
+const DIFF_LABEL_KEYS: Record<Difficulty, MsgKey> = { easy: 'set.diffEasy', normal: 'set.diffNormal', hard: 'set.diffHard' }
+
+const BIND_LABEL_KEYS: Record<BindAction, MsgKey> = {
+  fwd: 'set.bind.fwd',
+  back: 'set.bind.back',
+  left: 'set.bind.left',
+  right: 'set.bind.right',
+  interact: 'set.bind.interact',
+  cybermap: 'set.bind.cybermap',
+  cams: 'set.bind.cams',
+  menu: 'set.bind.menu',
+}
+
 function byId<T extends HTMLElement>(id: string): T {
   const e = document.getElementById(id)
   if (e === null) throw new Error(`hud: missing #${id}`)
@@ -454,7 +470,21 @@ export class Hud {
   /** Вход через Google (§15.52): OAuth-поток на сервере, HUD только кнопки. */
   onGoogleLogin: () => void = () => {}
   onGoogleLogout: () => void = () => {}
+  /** §15.53: назначение клавиш изменилось — main пересаживает controls.setBinds. */
+  onBindsChange: () => void = () => {}
+  /** §15.53: игрок сменил «Поведение» в настройках — main шлёт cfg (на всю комнату). */
+  onRoomPrefs: (prefs: RoomPrefs) => void = () => {}
+  /** §15.53: мой ответ на чужое голосование (1 = за, 0 = против) — main шлёт vote. */
+  onVotePick: (pick: 0 | 1) => void = () => {}
 
+  /** Значение комнаты (истина сервера) — к нему возвращаем контролы, если голосование провалилось. */
+  private roomFF = true
+  private roomDiff: Difficulty = 'normal'
+  private voteLeft = 0
+  private voteTimer: ReturnType<typeof setInterval> | null = null
+  /** Действие, ждущее нажатия клавиши (null — записи нет). */
+  private bindCapture: BindAction | null = null
+  private diffSel: Difficulty = 'normal'
   private joinCls: Cls = 'assault'
   /** Последнее состояние входа с сервера; null — ещё не спросили / старый сервер. */
   private authState: AuthState | null = null
@@ -508,6 +538,19 @@ export class Hud {
     settingsBtn: byId('settingsBtn'),
     settings: byId('joinSettings'),
     settingsClose: byId('settingsClose'),
+    setTabs: byId('setTabs'),
+    pageControls: byId('setPageControls'),
+    pageBehavior: byId('setPageBehavior'),
+    bindRows: byId('bindRows'),
+    bindReset: byId<HTMLButtonElement>('bindReset'),
+    ff: byId<HTMLInputElement>('friendlyFire'),
+    diffSeg: byId('diffSeg'),
+    diffArenaNote: byId('diffArenaNote'),
+    voteBar: byId('voteBar'),
+    voteText: byId('voteText'),
+    voteBtns: byId('voteBtns'),
+    voteYes: byId<HTMLButtonElement>('voteYes'),
+    voteNo: byId<HTMLButtonElement>('voteNo'),
     pwa: byId('joinPwa'),
     pwaIos: byId('pwaIos'),
     pwaAndroid: byId('pwaAndroid'),
@@ -705,6 +748,36 @@ export class Hud {
     buildCards(this.el.deathCards, this.deathCls, (c) => (this.deathCls = c))
     this.el.invertY.checked = localStorage.getItem('hs.invertY') === '1'
     this.el.ringMenu.checked = localStorage.getItem('hs.ringMenu') !== '0'
+    // §15.53: закладки настроек; выбранная переживает перезагрузку
+    this.setTab(localStorage.getItem('hs.settingsTab') === 'behavior' ? 'behavior' : 'controls', false)
+    this.el.setTabs.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => {
+      b.addEventListener('click', () => this.setTab(b.dataset.tab === 'behavior' ? 'behavior' : 'controls', true))
+    })
+    // Клавиши: строка «действие · клавиша»; клик — ждём следующую клавишу
+    this.renderBinds()
+    window.addEventListener('keydown', this.onBindKey, { capture: true })
+    this.el.bindReset.addEventListener('click', () => {
+      resetBinds()
+      this.bindCapture = null
+      this.renderBinds()
+      this.onBindsChange()
+      applyDom() // подсказки «[SPACE]» — статическая разметка
+      uiEvent('ui_settings_change', { setting: 'keybind', value: 'reset' }) // §19.5
+    })
+    // Поведение: общие настройки комнаты; пока комната не ответила — предпочтение
+    this.el.ff.checked = localStorage.getItem('hs.ff') !== '0'
+    this.setDiff(this.savedDiff(), false)
+    this.el.ff.addEventListener('change', () => {
+      localStorage.setItem('hs.ff', this.el.ff.checked ? '1' : '0')
+      uiEvent('ui_settings_change', { setting: 'friendlyFire', value: this.el.ff.checked ? 1 : 0 }) // §19.5
+      this.onRoomPrefs(this.roomPrefs())
+    })
+    this.el.diffSeg.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((b) => {
+      b.addEventListener('click', () => this.setDiff(b.dataset.diff as Difficulty, true))
+    })
+    // §15.53: голосование за «Поведение» — ответы на чужое предложение
+    this.el.voteYes.addEventListener('click', () => this.onVotePick(1))
+    this.el.voteNo.addEventListener('click', () => this.onVotePick(0))
     this.reapplySens()
     this.el.lookSens.addEventListener('input', () => {
       this.applySens()
@@ -730,6 +803,8 @@ export class Hud {
     // затемнению и ESC закрывают. Одна механика на desktop и touch.
     this.el.settingsBtn.addEventListener('click', () => {
       uiEvent('ui_settings_open') // §19.5
+      this.bindCapture = null
+      this.renderBinds()
       this.el.settings.classList.remove('hidden')
     })
     // §15.22: кнопка «ПРИМЕНИТЬ» — честный смысл: прогоняет apply* (идемпотентно,
@@ -1247,10 +1322,161 @@ export class Hud {
   setModeUi(mode: GameMode): void {
     const coop = mode === 'coop'
     document.querySelectorAll('#modeSeg .segBtn').forEach((b) => b.classList.toggle('on', (b as HTMLElement).dataset.mode === mode))
+    // §15.53: сложность балансирует только «СПУСК» — в арене сегмент погашен
+    this.el.diffSeg.classList.toggle('disabled', !coop)
+    this.el.diffArenaNote.classList.toggle('hidden', coop)
     this.el.teamSeg.classList.toggle('hidden', coop) // в коопе команда одна
     document.getElementById('coopBlurb')?.classList.toggle('hidden', !coop)
     document.getElementById('coopTag')?.classList.toggle('hidden', !coop)
     document.getElementById('arenaTag')?.classList.toggle('hidden', coop)
+  }
+
+  /** §15.53: предпочтения «Поведения» — уходят в кадре join (применит их
+   *  сервер только первому в комнате). */
+  roomPrefs(): RoomPrefs {
+    return { ff: this.el.ff.checked, diff: this.diffSel }
+  }
+
+  /** §15.53: «Поведение» комнаты из welcome/cfg — истина сервера: приводим
+   *  галочку/сегмент и своё предпочтение, чтобы F5 не развалил картину. */
+  roomCfg(ff: boolean, diff: Difficulty): void {
+    this.roomFF = ff
+    this.roomDiff = diff
+    this.el.ff.checked = ff
+    localStorage.setItem('hs.ff', ff ? '1' : '0')
+    this.setDiff(diff, false)
+  }
+
+  /** §15.53: ход голосования. mine — предложение моё: жду голосов вместо
+   *  кнопок; при отказе/истечении контролы возвращаются к значению комнаты. */
+  vote(v: Extract<ServerMessage, { t: 'vote' }>, mine: boolean): void {
+    if (v.st === 'open') {
+      this.setVoting(true)
+      this.el.voteBtns.classList.toggle('hidden', mine)
+      this.el.voteBar.classList.remove('hidden')
+      this.voteLeft = Math.max(0, Math.floor(v.left ?? 30))
+      this.paintVote(v, mine)
+      if (this.voteTimer === null) {
+        this.voteTimer = setInterval(() => {
+          this.voteLeft = Math.max(0, this.voteLeft - 1)
+          if (this.voteTimer !== null && this.voteLeft > 0 && this.lastVote !== null) this.paintVote(this.lastVote, this.lastMine)
+        }, 1000)
+      }
+      return
+    }
+    this.setVoting(false)
+    if (this.voteTimer !== null) clearInterval(this.voteTimer)
+    this.voteTimer = null
+    this.el.voteBtns.classList.add('hidden')
+    if (v.st === 'passed') {
+      // cfg придёт следом и приведёт контролы; плашку просто прячем
+      this.el.voteBar.classList.add('hidden')
+      return
+    }
+    // отказ/истечение: у предложившего — откат к комнате и причина на плашке
+    this.el.ff.checked = this.roomFF
+    localStorage.setItem('hs.ff', this.roomFF ? '1' : '0')
+    this.setDiff(this.roomDiff, false)
+    if (!mine) {
+      this.el.voteBar.classList.add('hidden')
+      return
+    }
+    this.el.voteText.textContent = t(v.st === 'rejected' ? 'vote.rejected' : 'vote.expired')
+    setTimeout(() => {
+      if (this.voteTimer === null) this.el.voteBar.classList.add('hidden') // новое голосование не открылось
+    }, 2600)
+  }
+
+  private lastVote: Extract<ServerMessage, { t: 'vote' }> | null = null
+  private lastMine = false
+
+  private paintVote(v: Extract<ServerMessage, { t: 'vote' }>, mine: boolean): void {
+    this.lastVote = v
+    this.lastMine = mine
+    const changed = this.voteSummary(v)
+    this.el.voteText.textContent = mine
+      ? `${changed}\n${t('vote.wait', { yes: v.yes, need: v.need, left: this.voteLeft })}`
+      : `${t('vote.title', { name: v.name })}\n${changed}`
+  }
+
+  /** Что предлагается изменить — только отличающиеся от комнаты пункты. */
+  private voteSummary(v: Extract<ServerMessage, { t: 'vote' }>): string {
+    const parts: string[] = []
+    if ((v.ff === 1) !== this.roomFF) parts.push(t(v.ff === 1 ? 'vote.ff.on' : 'vote.ff.off'))
+    if (v.diff !== this.roomDiff) parts.push(t('vote.diff', { v: t(DIFF_LABEL_KEYS[v.diff]) }))
+    return parts.join(' · ')
+  }
+
+  private setVoting(on: boolean): void {
+    this.el.pageBehavior.classList.toggle('voting', on)
+  }
+
+  private setTab(tab: 'controls' | 'behavior', save: boolean): void {
+    if (save) localStorage.setItem('hs.settingsTab', tab)
+    this.el.setTabs.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => {
+      const on = b.dataset.tab === tab
+      b.classList.toggle('on', on)
+      b.setAttribute('aria-selected', on ? 'true' : 'false')
+    })
+    this.el.pageControls.classList.toggle('hidden', tab !== 'controls')
+    this.el.pageBehavior.classList.toggle('hidden', tab !== 'behavior')
+  }
+
+  private savedDiff(): Difficulty {
+    const v = localStorage.getItem('hs.diff')
+    return v !== null && (DIFFICULTIES as readonly string[]).includes(v) ? (v as Difficulty) : 'normal'
+  }
+
+  private setDiff(diff: Difficulty, byUser: boolean): void {
+    this.diffSel = diff
+    localStorage.setItem('hs.diff', diff)
+    this.el.diffSeg.querySelectorAll<HTMLElement>('[data-diff]').forEach((b) => {
+      const on = b.dataset.diff === diff
+      b.classList.toggle('on', on)
+      b.setAttribute('aria-selected', on ? 'true' : 'false')
+    })
+    if (byUser) {
+      uiEvent('ui_settings_change', { setting: 'difficulty', value: diff }) // §19.5
+      this.onRoomPrefs(this.roomPrefs())
+    }
+  }
+
+  private renderBinds(): void {
+    this.el.bindRows.replaceChildren()
+    for (const action of BIND_ACTIONS) {
+      const label = document.createElement('span')
+      label.className = 'setLabel'
+      label.textContent = t(BIND_LABEL_KEYS[action])
+      const key = document.createElement('button')
+      key.type = 'button'
+      key.className = 'bindKey'
+      key.dataset.action = action
+      const capturing = this.bindCapture === action
+      key.classList.toggle('capture', capturing)
+      key.textContent = capturing ? t('set.keys.press') : bindLabel(action)
+      key.addEventListener('click', () => {
+        this.bindCapture = action
+        this.renderBinds()
+      })
+      this.el.bindRows.append(label, key)
+    }
+  }
+
+  /** Запись клавиши: capture-фаза, событие не доходит до игры и деки. */
+  private readonly onBindKey = (e: KeyboardEvent): void => {
+    if (this.bindCapture === null) return
+    e.preventDefault()
+    e.stopPropagation()
+    const action = this.bindCapture
+    this.bindCapture = null
+    if (e.code !== 'Escape') {
+      if (setBind(action, e.code)) {
+        this.onBindsChange()
+        applyDom() // подсказки «[SPACE]» — статическая разметка
+        uiEvent('ui_settings_change', { setting: 'keybind', value: `${action}:${e.code}` }) // §19.5
+      }
+    }
+    this.renderBinds()
   }
 
   joinVisible(): boolean {

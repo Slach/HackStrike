@@ -4491,6 +4491,8 @@
         border-radius: 10px;
         padding: 18px 22px;
         width: min(380px, 92%);
+        max-height: calc(100% - 24px); /* §15.53: вкладка «Управление» с клавишами выше экрана ноутбука — прокрутка внутри */
+        overflow-y: auto;
         display: flex;
         flex-direction: column;
         gap: 14px;
@@ -4840,6 +4842,121 @@
       }
       body.touch .settings .dskl {
         display: none;
+      }
+      /* §15.53: плашка голосования — по центру под топбаром, поверх HUD */
+      #voteBar {
+        position: absolute;
+        top: 64px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 6;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        max-width: min(680px, 92%);
+        padding: 10px 16px;
+        background: var(--panel);
+        border: 1px solid #37ff9b;
+        border-radius: 6px;
+        box-shadow: 0 0 24px rgba(55, 255, 155, 0.3);
+        font-size: 13px;
+        letter-spacing: 1px;
+        color: var(--cy);
+        white-space: pre-line;
+        text-align: center;
+      }
+      #voteBar.hidden {
+        display: none;
+      }
+      #voteBtns {
+        display: flex;
+        gap: 8px;
+        flex: none;
+      }
+      /* открытое голосование: контролы «Поведения» погашены */
+      .setPage.voting .chk,
+      .setPage.voting .setTabs,
+      .setPage.voting .setNote {
+        opacity: 0.45;
+      }
+      .setPage.voting .chk,
+      .setPage.voting #diffSeg {
+        pointer-events: none;
+      }
+      /* §15.53: закладки настроек, строки клавиш, подсказки «Поведения» */
+      .setTabs {
+        display: flex;
+        gap: 8px;
+      }
+      .setTabs .segBtn {
+        flex: 1;
+      }
+      /* сложность в арене ни на что не влияет — сегмент погашен */
+      .setTabs.disabled {
+        opacity: 0.4;
+        pointer-events: none;
+      }
+      .setPage {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .setPage.hidden {
+        display: none;
+      }
+      .setSub {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 12px;
+        letter-spacing: 2px;
+        color: var(--cy);
+      }
+      .setNote {
+        font-size: 11px;
+        line-height: 1.45;
+        color: rgba(55, 255, 155, 0.6);
+        margin-top: -8px; /* заметка поясняет контроль над ней, а не новый блок */
+      }
+      .setKeys {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      body.touch .kbOnly {
+        display: none;
+      }
+      .bindRows {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 6px 10px;
+        align-items: center;
+      }
+      .bindRows .setLabel {
+        font-size: 13px;
+      }
+      .bindKey {
+        min-width: 92px;
+        padding: 5px 10px;
+        font-size: 12px;
+        letter-spacing: 1px;
+        color: var(--cy);
+        background: transparent;
+        border: 1px solid var(--line);
+        border-radius: 3px;
+        cursor: pointer;
+      }
+      .bindKey:hover {
+        border-color: #37ff9b;
+      }
+      .bindKey.capture {
+        border-color: #37ff9b;
+        box-shadow: 0 0 12px rgba(55, 255, 155, 0.45);
+        animation: bindPulse 0.9s ease-in-out infinite alternate;
+      }
+      @keyframes bindPulse {
+        from { opacity: 0.55; }
+        to { opacity: 1; }
       }
 
       /* Экран загрузки (§15.5): поверх join, гасится прозрачностью через .gone */
@@ -5435,6 +5552,12 @@
     <div id="killfeed"></div>
     <canvas id="minimap" width="180" height="180"></canvas>
     <div id="jackinHint" class="hidden"></div>
+    <!-- §15.53: голосование за «Поведение» комнаты (предложение другого
+         игрока: ЗА / ПРОТИВ, отсчёт); строка «ЖДЁМ ГОЛОСОВ» у предложившего -->
+    <div id="voteBar" class="hidden" role="status">
+      <span id="voteText"></span>
+      <span id="voteBtns"><button id="voteYes" class="btn small" type="button" data-i18n="vote.yes">ЗА</button><button id="voteNo" class="btn small ghost" type="button" data-i18n="vote.no">ПРОТИВ</button></span>
+    </div>
     <div id="hudWarn" class="hidden"></div>
     <div id="hudCode" class="hidden"></div>
     <div id="hudCarry" class="hidden"></div>
@@ -5588,28 +5711,59 @@
       <div id="joinSettings" class="settings hidden">
         <div class="setPanel">
           <div class="setHead" data-i18n="set.title">НАСТРОЙКИ</div>
-          <label class="chk"><input id="invertY" type="checkbox" /><span class="dskl" data-i18n="set.invertY">ИНВЕРСИЯ МЫШИ (Y)</span><span class="tskl" data-i18n="set.invertYTouch">ИНВЕРСИЯ ВЗГЛЯДА</span></label>
-          <div class="setRow">
-            <span class="setLabel"><span data-i18n="set.sens">ЧУВСТВИТЕЛЬНОСТЬ</span><span class="dskl" data-i18n="set.sensMouse"> МЫШИ</span><span class="tskl" data-i18n="set.sensCross"> ПРИЦЕЛА</span></span>
-            <input id="lookSens" type="range" min="30" max="400" step="10" value="100" />
-            <span id="lookSensVal" class="setVal">1.0×</span>
+          <!-- §15.53: закладки «Управление» (клиентское) и «Поведение» (настройка
+               комнаты — огонь по своим, сложность); выбранная переживает F5 -->
+          <div class="setTabs" id="setTabs" role="tablist">
+            <button type="button" class="segBtn on" data-tab="controls" role="tab" data-i18n="set.tab.controls">УПРАВЛЕНИЕ</button>
+            <button type="button" class="segBtn" data-tab="behavior" role="tab" data-i18n="set.tab.behavior">ПОВЕДЕНИЕ</button>
           </div>
-          <!-- §15.16: размер и зона тапа мобильных контролов (стик/прицел/
-               ДЕЙСТВИЕ) — row виден только на touch -->
-          <div class="setRow ctlRow">
-            <span class="setLabel" data-i18n="set.ctlSize">РАЗМЕР КОНТРОЛОВ</span>
-            <input id="ctlScale" type="range" min="75" max="150" step="5" value="100" />
-            <span id="ctlScaleVal" class="setVal">1.0×</span>
+          <div class="setPage" id="setPageControls">
+            <!-- §15.53: назначение клавиш тела (8 действий); строки строит hud.ts
+                 из keybinds.ts. На таче блока нет — клавиатуры нет -->
+            <div class="setKeys kbOnly">
+              <div class="setSub">
+                <span data-i18n="set.keys">КЛАВИШИ</span>
+                <button id="bindReset" class="btn small ghost" type="button" data-i18n="set.keys.reset">ПО УМОЛЧАНИЮ</button>
+              </div>
+              <div id="bindRows" class="bindRows"></div>
+              <div class="setNote" data-i18n="set.keys.hint">Клик по клавише, затем нажми новую. Esc — отмена.</div>
+            </div>
+            <label class="chk"><input id="invertY" type="checkbox" /><span class="dskl" data-i18n="set.invertY">ИНВЕРСИЯ МЫШИ (Y)</span><span class="tskl" data-i18n="set.invertYTouch">ИНВЕРСИЯ ВЗГЛЯДА</span></label>
+            <div class="setRow">
+              <span class="setLabel"><span data-i18n="set.sens">ЧУВСТВИТЕЛЬНОСТЬ</span><span class="dskl" data-i18n="set.sensMouse"> МЫШИ</span><span class="tskl" data-i18n="set.sensCross"> ПРИЦЕЛА</span></span>
+              <input id="lookSens" type="range" min="30" max="400" step="10" value="100" />
+              <span id="lookSensVal" class="setVal">1.0×</span>
+            </div>
+            <!-- §15.16: размер и зона тапа мобильных контролов (стик/прицел/
+                 ДЕЙСТВИЕ) — row виден только на touch -->
+            <div class="setRow ctlRow">
+              <span class="setLabel" data-i18n="set.ctlSize">РАЗМЕР КОНТРОЛОВ</span>
+              <input id="ctlScale" type="range" min="75" max="150" step="5" value="100" />
+              <span id="ctlScaleVal" class="setVal">1.0×</span>
+            </div>
+            <!-- §15.18: зона тапа вокруг контролов (хит-тест шире картинки) -->
+            <div class="setRow tapRow">
+              <span class="setLabel" data-i18n="set.tapZone">ЗОНА ТАПА</span>
+              <input id="tapScale" type="range" min="100" max="180" step="10" value="100" />
+              <span id="tapScaleVal" class="setVal">1.0×</span>
+            </div>
+            <!-- §15.51: кольцо программ вокруг узла неткарты (тап) — опционально,
+                 по умолчанию включено; только на таче -->
+            <label class="chk ringRow"><input id="ringMenu" type="checkbox" checked /><span data-i18n="set.ringMenu">БЫСТРЫЙ ЗАПУСК</span></label>
           </div>
-          <!-- §15.18: зона тапа вокруг контролов (хит-тест шире картинки) -->
-          <div class="setRow tapRow">
-            <span class="setLabel" data-i18n="set.tapZone">ЗОНА ТАПА</span>
-            <input id="tapScale" type="range" min="100" max="180" step="10" value="100" />
-            <span id="tapScaleVal" class="setVal">1.0×</span>
+          <div class="setPage hidden" id="setPageBehavior">
+            <!-- §15.53: общие настройки комнаты — применяет сервер, значение
+               комнаты приходит в welcome/cfg и приводит эти контролы к себе -->
+            <label class="chk"><input id="friendlyFire" type="checkbox" checked /><span data-i18n="set.ff">ОГОНЬ ПО СВОИМ</span></label>
+            <div class="setNote" data-i18n="set.ffHint">Выкл — оружие не ранит и не задевает напарников. Общая настройка комнаты.</div>
+            <div class="setSub"><span data-i18n="set.diff">СЛОЖНОСТЬ</span></div>
+            <div class="setTabs" id="diffSeg">
+              <button type="button" class="segBtn" data-diff="easy" data-i18n="set.diffEasy">ЛЁГКИЙ</button>
+              <button type="button" class="segBtn on" data-diff="normal" data-i18n="set.diffNormal">ОБЫЧНЫЙ</button>
+              <button type="button" class="segBtn" data-diff="hard" data-i18n="set.diffHard">СЛОЖНЫЙ</button>
+            </div>
+            <div class="setNote"><span data-i18n="set.diffHint">Волны и дроиды «СПУСКА». Общая настройка комнаты.</span> <span id="diffArenaNote" class="hidden" data-i18n="set.diffArena">Только в «СПУСКЕ»</span></div>
           </div>
-          <!-- §15.51: кольцо программ вокруг узла неткарты (тап) — опционально,
-               по умолчанию включено; только на таче -->
-          <label class="chk ringRow"><input id="ringMenu" type="checkbox" checked /><span data-i18n="set.ringMenu">БЫСТРЫЙ ЗАПУСК</span></label>
           <!-- §15.22: label «ПРИМЕНИТЬ» (ревебр owner) — изменения и так live,
                кнопка фиксирует и выходит; id прежний (settingsClose) -->
           <button id="settingsClose" class="btn small" type="button" data-i18n="set.apply">ПРИМЕНИТЬ</button>

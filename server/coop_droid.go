@@ -104,7 +104,7 @@ func (w *world) coopPorts(f int) []vec3 {
 	return out
 }
 
-// spawnWave — волна этажа (§18.7): размер = база × 0,4 × n (coopWaveSize),
+// spawnWave — волна этажа (§18.7): размер = база × 0,4 × n (w.waveSize,
 // n — игроки (1..4); база и состав — из файла уровня; спавн из портов, дальние
 // от игроков первыми. Возвращает число заспавненных дроидов.
 func (w *world) spawnWave(f int, humans int) int {
@@ -115,7 +115,7 @@ func (w *world) spawnWave(f int, humans int) int {
 	if humans > 4 {
 		humans = 4
 	}
-	n := coopWaveSize(spec.Base, humans)
+	n := w.waveSize(spec.Base, humans) // с множителем сложности (roomcfg.go)
 	if f >= 5 && w.coopFactoryHeld() {
 		// §18.7: коммутатор цеха (−4) наш — волны глубже вдвое меньше
 		n = (n + 1) / 2
@@ -267,7 +267,7 @@ func (w *world) spawnDroid(kind string, f int, pos vec3) *player {
 	id := coopBotIDBase + w.cp.nextBot
 	b := &player{
 		id: id, name: fmt.Sprintf("%s-%d", t.label, droidSeq[kind]), team: 1, cls: "assault",
-		pos: pos, grounded: true, hp: t.hp, alive: true,
+		pos: pos, grounded: true, hp: w.droidHP(t.hp), alive: true, // HP × сложность
 		bot: &droidAI{kind: kind, floor: f},
 	}
 	w.players[id] = b
@@ -342,7 +342,7 @@ func (w *world) droidTick(b *player, now time.Time) {
 		}
 	}
 	if target != nil && target.id != ai.aimTarget {
-		ai.aimTarget, ai.aimUntil = target.id, now.Add(coopDroidAim)
+		ai.aimTarget, ai.aimUntil = target.id, now.Add(w.aimDelay()) // задержка × сложность
 	} else if target == nil {
 		ai.aimTarget = 0
 	}
@@ -533,7 +533,7 @@ func (w *world) droidShoot(b, t *player) {
 	tc := t.pos.add(vec3{0, playerHeight / 2, 0})
 	d := tc.sub(from).length()
 	k := math.Min(1, math.Max(0, (d-5)/(typ.rng-5)))
-	hit := w.cp.rnd.Float64() < typ.accNear+(typ.accFar-typ.accNear)*k
+	hit := w.cp.rnd.Float64() < w.droidAcc(typ.accNear+(typ.accFar-typ.accNear)*k)
 	to := tc
 	if !hit {
 		r := w.cp.rnd
@@ -549,7 +549,7 @@ func (w *world) droidShoot(b, t *player) {
 				t.bot.deadAt = now
 				w.coopBotDied(t, b)
 			}
-		} else if w.damage(b, t, typ.damage) {
+		} else if w.damage(b, t, w.droidDMG(typ.damage)) {
 			w.sendTo(t.id, message{"t": "death", "by": b.id, "respawnAt": t.respawnAt.UnixMilli()})
 		}
 	}

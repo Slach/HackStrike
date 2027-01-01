@@ -122,7 +122,7 @@ func TestCoopTankSolo(t *testing.T) {
 	i := floorIndex(w, -6)
 	w.m.Floors[i].Wave.Mix = [3]int{0, 0, 100}
 	n := w.spawnWave(i, 2)
-	if n != coopWaveSize(4, 2) {
+	if n != w.waveSize(4, 2) {
 		t.Fatalf("wave size = %d", n)
 	}
 	tanks := 0

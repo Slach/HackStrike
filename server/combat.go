@@ -77,6 +77,12 @@ func (w *world) fire(pl *player, yaw, pitch float64) {
 		if p.id == pl.id || !p.alive {
 			continue
 		}
+		// §15.53: огонь по своим выключен — союзник-человек не цель и не
+		// укрытие: пуля проходит насквозь (при автоогне напарник в прицеле
+		// иначе запирал бы огонь)
+		if !w.cfg.ff && pl.bot == nil && p.bot == nil && p.team == pl.team {
+			continue
+		}
 		center := p.pos.add(vec3{0, playerHeight / 2, 0})
 		rel := center.sub(origin)
 		dist := rel.length()

@@ -11,6 +11,7 @@ import type { FreeCamera } from '@babylonjs/core/Cameras/freeCamera'
 
 import { gameMode, GameSocket, modeUrl } from './net'
 import type { Cls, CoopSnap, GameMode, ServerMessage, SnapPlayer } from './net'
+import { bindCode, bindLabel, binds } from './keybinds'
 import { startUpdateWatch } from './updatewatch'
 import { initAnalytics } from './analytics'
 import { createScene } from './scene'
@@ -70,6 +71,7 @@ initI18n()
 initAnalytics() // §19.6: первичное открытие + UTM-метки
 const hud = new Hud()
 const controls = new Controls(canvas)
+controls.setBinds(binds()) // назначение клавиш (§15.53)
 // ?inputdiag=1 — счётчики клавиш/мыши/pointer-lock на экране (ГДД §15.40):
 // удалённая диагностика «мышь и WASD одновременно» на чужих машинах.
 // Второй вход — серверный флаг по нику (welcome.diag / {"t":"diag"} ниже).
@@ -352,7 +354,7 @@ function openCodePad(dev: string, kp: string, len = 4): void {
     // Space = свернуть/развернуть (autorepeat игнорируем: удержанная
     // клавиша не должна хлопать падом). Гасим здесь же — до Controls
     // (джек-ин по interact) событие не доходит
-    if (e.key === ' ') {
+    if (e.code === bindCode('interact')) {
       e.preventDefault()
       e.stopPropagation()
       if (!e.repeat) toggleCodePad()
@@ -833,6 +835,8 @@ const sock = new GameSocket({
         hud.setTeam(msg.team)
         hud.hideJoin()
         coopUI.setVisible(msg.mode === 'coop')
+        // §15.53: «Поведение» комнаты — как у сервера (вошёл в играющую компанию)
+        if (msg.ff !== undefined && msg.diff !== undefined) hud.roomCfg(msg.ff === 1, msg.diff)
         if (msg.mode === 'coop') {
           // Кооп (§18.1): панель этажа; нарратив — один раз за сессию
           if (sessionStorage.getItem('hs.coopIntro') !== '1') {
@@ -858,6 +862,12 @@ const sock = new GameSocket({
       case 'team':
         myTeam = msg.team
         hud.setTeam(msg.team)
+        break
+      case 'cfg': // §15.53: голосование прошло — комната сменила огонь по своим/сложность
+        hud.roomCfg(msg.ff === 1, msg.diff)
+        break
+      case 'vote': // §15.53: предложение «Поведения» (моё или чужое)
+        hud.vote(msg, msg.by === myId)
         break
       case 'snap':
         handleSnap(msg)
@@ -1197,7 +1207,7 @@ window.addEventListener(
 // Кибер-слой миникарты (M3 §13.8): тогл клавишей C, только хакер. Слой
 // знания (scanDevs) копится у любого игрока, но рисуется лишь хакеру.
 window.addEventListener('keydown', (e) => {
-  if (e.code !== 'KeyC' || e.repeat) return
+  if (e.code !== bindCode('cybermap') || e.repeat) return
   if (e.target instanceof HTMLElement && e.target.closest('button, input, .card, .chk, .segBtn') !== null) return
   if (playing && myCls === 'hacker') cyberMapOn = !cyberMapOn
 })
@@ -1220,7 +1230,7 @@ function camToggle(): void {
   camView.toggle()
 }
 window.addEventListener('keydown', (e) => {
-  if (e.code !== 'KeyV' || e.repeat || !playing || hackview.active) return
+  if (e.code !== bindCode('cams') || e.repeat || !playing || hackview.active) return
   if (e.target instanceof HTMLElement && e.target.closest('button, input, .card, .chk, .segBtn') !== null) return
   camToggle()
 })
@@ -1392,6 +1402,10 @@ window.addEventListener('keydown', (e) => {
 hud.onSensScale = (k) => {
   controls.setSensScale(k)
 }
+hud.onBindsChange = () => controls.setBinds(binds()) // §15.53
+hud.onRoomPrefs = (prefs) => sock.sendCfg(prefs.ff, prefs.diff) // §15.53: предложение — сервер открывает голосование
+// ( reconnect/соло — единственный «за» проходит сразу)
+hud.onVotePick = (pick) => sock.sendVote(pick)
 hud.reapplySens() // конструктор Hud отработал до этой строки — применяем заново (§15.5)
 // Вход через Google (§15.52): состояние с /api/auth/me, сам OAuth — редиректом
 // на серверный /api/auth/google/start. Секретов в браузере нет.
@@ -1419,7 +1433,9 @@ hud.onJoin = (name, cls, team) => {
   myCls = cls
   controls.setInvertY(hud.invertYOn) // settings checkbox on the join screen
   hackview.setRingMenuOn(hud.ringMenuOn) // кольцо программ (§15.51, тач)
-  sock.join(name, cls, team, gameMode()) // mode выбирает комнату на сервере (§18.1)
+  // mode выбирает комнату на сервере (§18.1); ff/diff — предпочтения «Поведения»:
+  // применяются, если я первый в комнате (§15.53)
+  sock.join(name, cls, team, gameMode(), hud.roomPrefs())
   // The deploy click is a user gesture: grab the mouse right away, no extra
   // "click to lock" step.
   controls.requestLock()
@@ -1522,7 +1538,7 @@ hud.onResume = () => {
   if (menuOpen) gameMenu(false)
 }
 window.addEventListener('keydown', (e) => {
-  if (e.code !== 'Backquote' || e.repeat || IS_TOUCH) return
+  if (e.code !== bindCode('menu') || e.repeat || IS_TOUCH) return
   if (e.target instanceof HTMLElement && e.target.closest('input') !== null) return
   if (!playing) return
   gameMenu(!menuOpen)
@@ -1961,7 +1977,7 @@ engine.runRenderLoop(() => {
     }
     prevInteractUi = it
     const kpHint = kp !== null && kp.dist <= 2 ? kp : null
-    const act = IS_TOUCH ? t('hint.action') : 'SPACE'
+    const act = IS_TOUCH ? t('hint.action') : bindLabel('interact')
     if (kpHint !== null) {
       hint = t('hint.keypadLock', { act, door: kpHint.door.toUpperCase() })
     } else if (near !== null) {

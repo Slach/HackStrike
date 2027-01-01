@@ -510,11 +510,11 @@ func TestCoopWaves(t *testing.T) {
 	}
 	// только волновые дроиды: патрульные (с маршрутом) на этаже с начала матча
 	// соло: base × 0,4 (casual-решение 2026-12-04, §18.7), минимум 1
-	if want := coopWaveSize(w.m.Floors[i].Wave.Base, 1); want < 1 || want > 2 {
+	if want := w.waveSize(w.m.Floors[i].Wave.Base, 1); want < 1 || want > 2 {
 		t.Fatalf("solo wave size must be casual (1–2 droids), formula gives %d", want)
 	}
-	if n := coopBots(w, 1) - coopPatrolBots(w); n != coopWaveSize(w.m.Floors[i].Wave.Base, 1) {
-		t.Fatalf("wave size = %d, want %d (solo = base × 0,4; patrols not counted)", n, coopWaveSize(w.m.Floors[i].Wave.Base, 1))
+	if n := coopBots(w, 1) - coopPatrolBots(w); n != w.waveSize(w.m.Floors[i].Wave.Base, 1) {
+		t.Fatalf("wave size = %d, want %d (solo = base × 0,4; patrols not counted)", n, w.waveSize(w.m.Floors[i].Wave.Base, 1))
 	}
 	for _, p := range w.players {
 		if p.bot != nil && !p.bot.aiDefender && len(p.bot.patrol) == 0 && w.coopFloorOf(p.pos[1]) != i {
@@ -525,7 +525,7 @@ func TestCoopWaves(t *testing.T) {
 	fl := &w.cp.floors[i]
 	// соло, casual: волна = 1 дроид, потолок = волна + 1 = 2 — пока оба
 	// живы, третья не нужна; меньше двух волн за 155 с — волны остановились
-	if cap := coopWaveCap(w.m.Floors[i].Wave.Base, 1); fl.waves < 2 || fl.waves > cap {
+	if cap := w.waveCap(w.m.Floors[i].Wave.Base, 1); fl.waves < 2 || fl.waves > cap {
 		t.Fatalf("waves while the team is on the floor: %d in 155 s, cap %d", fl.waves, cap)
 	}
 	// волновые дроиды ЭТОГО этажа: патрульные (с маршрутом) других этажей —
@@ -538,7 +538,7 @@ func TestCoopWaves(t *testing.T) {
 	}
 	// потолок — про насыщение (§18.7), не жёсткий предел: смерть одного
 	// дроида в момент старта волны даёт cap + один размер волны
-	if cap, one := coopWaveCap(w.m.Floors[i].Wave.Base, 1), coopWaveSize(w.m.Floors[i].Wave.Base, 1); n > cap+one || cap != one+1 {
+	if cap, one := w.waveCap(w.m.Floors[i].Wave.Base, 1), w.waveSize(w.m.Floors[i].Wave.Base, 1); n > cap+one || cap != one+1 {
 		t.Fatalf("alive wave droids %d exceed the cap %d (+one wave = %d); cap must be one wave + 1", n, cap, one)
 	}
 }
@@ -547,6 +547,7 @@ func TestCoopWaves(t *testing.T) {
 // не две волны (ревизия 2026-12-31: «двух пулемётчиков разматывает охрана
 // −1 за 5 с» — 4 дроида плюс 3 патрульных).
 func TestCoopWaveCapPair(t *testing.T) {
+	w, _, _ := coopTestWorld(t) // «обычная» сложность: множители 1
 	for _, tc := range []struct{ base, humans, size, cap int }{
 		{2, 1, 1, 2}, // −1, соло
 		{2, 2, 2, 3}, // −1, вдвоём: было 4
@@ -554,10 +555,10 @@ func TestCoopWaveCapPair(t *testing.T) {
 		{5, 2, 4, 5}, // −7, вдвоём: было 8
 		{5, 4, 8, 9}, // −7, вчетвером
 	} {
-		if got := coopWaveSize(tc.base, tc.humans); got != tc.size {
+		if got := w.waveSize(tc.base, tc.humans); got != tc.size {
 			t.Fatalf("wave size base=%d humans=%d: %d, want %d", tc.base, tc.humans, got, tc.size)
 		}
-		if got := coopWaveCap(tc.base, tc.humans); got != tc.cap {
+		if got := w.waveCap(tc.base, tc.humans); got != tc.cap {
 			t.Fatalf("wave cap base=%d humans=%d: %d, want %d (wave + 1)", tc.base, tc.humans, got, tc.cap)
 		}
 	}

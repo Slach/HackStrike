@@ -28,7 +28,7 @@ func (w *world) coopAlarm(f int, pos vec3, lock, arm []string, rush bool) {
 	cp.hotspot[f] = alarmSpot{pos: pos, until: w.now().Add(alarmHold)}
 	now := w.now()
 	cp.floors[f].awake = true
-	if rush && cp.floors[f].alive < coopWaveCap(w.m.Floors[f].Wave.Base, w.coopHumans()) {
+	if rush && cp.floors[f].alive < w.waveCap(w.m.Floors[f].Wave.Base, w.coopHumans()) {
 		cp.floors[f].nextWaveAt = now // следующая волна — сразу
 		cp.floors[f].rush = true      // и сверх бюджета волн
 	}

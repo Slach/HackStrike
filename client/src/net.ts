@@ -56,7 +56,7 @@ export interface KeysState {
 export type RunProg = 'portscan' | 'vulnscan' | 'trojan' | 'watcher' | 'firewall' | 'antivirus' | 'cp' | 'mv' | 'rm' | 'decrypt' | 'rootkit' // GDD §12.4, §13.1-13.6, §16.2 (cp=копия, mv=перенос), §16.4 decrypt, §18.7 rootkit
 
 export type ClientMessage =
-  | { t: 'join'; name: string; cls: Cls; team: number; mode?: GameMode } // team: -1 авто | 0 | 1; mode — комната (§18.1)
+  | { t: 'join'; name: string; cls: Cls; team: number; mode?: GameMode; ff?: boolean; diff?: Difficulty } // team: -1 авто | 0 | 1; mode — комната (§18.1); ff/diff — предпочтения «Поведения» (§15.53), применяются только первому в комнате
   | { t: 'input'; seq: number; keys: KeysState; yaw: number; pitch: number }
   | { t: 'fire'; yaw: number; pitch: number }
   | { t: 'respawn'; cls: Cls }
@@ -66,6 +66,8 @@ export type ClientMessage =
   | { t: 'diagrec'; kd: number; ku: number; kg: number; mm: number; mp: number; mg: number; lk: number; lg: number; le: number; gh: number; fps: number; held: string; ua: string }
   // M2 (GDD §12.5). Jack-in rides on input.keys.interact — nothing separate.
   | { t: 'jackout' }
+  | { t: 'cfg'; ff: 0 | 1; diff: Difficulty } // §15.53: ПРЕДЛОЖИТЬ «Поведение» комнаты (огонь по своим, сложность) — открывает голосование
+  | { t: 'vote'; pick: 0 | 1 } // §15.53: ответ на голосование: 1 = за, 0 = против
   | { t: 'run'; prog: RunProg; dev?: string; dst?: string; data?: string } // §16.2/§16.4: cp/mv/rm — dst/data, decrypt — data (джоба на dev)
   | { t: 'enter'; dev: string; code: string } // §16.7: код на клавиатуре d3 / §16.6: у PHYSAFE (dev=physafe)
   | { t: 'takesafe' } // §16.6: кнопка ВЗЯТЬ в паде PHYSAFE (space занят падом)
@@ -286,7 +288,10 @@ export interface MatchPlayer {
 }
 
 export type ServerMessage =
-  | { t: 'welcome'; id: number; team: number; tick: number; diag: boolean; mode?: 'coop' } // diag: §15.40 сервер включил диагностику ввода по нику; mode — комната коопа (§18.10)
+  | { t: 'welcome'; id: number; team: number; tick: number; diag: boolean; mode?: 'coop'; ff?: number; diff?: Difficulty } // ff/diff: текущее «Поведение» комнаты (§15.53);
+  | { t: 'cfg'; ff: number; diff: Difficulty } // §15.53: комната сменила огонь по своим/сложность — привести настройки
+  | { t: 'vote'; st: 'open' | 'passed' | 'rejected' | 'expired'; ff: number; diff: Difficulty; by: number; name: string; yes: number; need: number; left?: number } // §15.53: голосование за «Поведение»; left — секунды до истечения (только open)
+  // diag: §15.40 сервер включил диагностику ввода по нику; mode — комната коопа (§18.10)
   | { t: 'diag'; on: number } // §15.40: мгновенное вкл/выкл оверлея онлайн-игроку
   | { t: 'team'; team: number } // server rebalanced me to the other team
   | ({ t: 'snap' } & Snapshot)
@@ -346,6 +351,22 @@ interface JoinCreds {
   cls: Cls
   team: number
   mode?: GameMode
+  ff?: boolean
+  diff?: Difficulty
+}
+
+/** Сложность коопа (ГДД §18.7) — настройка комнаты. */
+export type Difficulty = 'easy' | 'normal' | 'hard'
+export const DIFFICULTIES: readonly Difficulty[] = ['easy', 'normal', 'hard']
+
+/** «Поведение» комнаты (ГДД §15.53): огонь по своим и сложность. */
+export interface RoomPrefs {
+  ff: boolean
+  diff: Difficulty
+}
+
+function difficulty(v: unknown): Difficulty | null {
+  return typeof v === 'string' && (DIFFICULTIES as readonly string[]).includes(v) ? (v as Difficulty) : null
 }
 
 export interface GameSocketHandlers {
@@ -599,7 +620,30 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
         tick: num(m.tick, 0),
         diag: m.diag === 1, // §15.40
         ...(m.mode === 'coop' ? { mode: 'coop' as const } : {}),
+        ...(typeof m.ff === 'number' ? { ff: m.ff } : {}),
+        ...(difficulty(m.diff) !== null ? { diff: difficulty(m.diff) as Difficulty } : {}),
       }
+    case 'vote': {
+      // §15.53: голосование за «Поведение» комнаты
+      const d = difficulty(m.diff)
+      if (d === null || typeof m.st !== 'string') return null
+      if (m.st !== 'open' && m.st !== 'passed' && m.st !== 'rejected' && m.st !== 'expired') return null
+      const left = num(m.left, NaN)
+      return {
+        t: 'vote',
+        st: m.st,
+        ff: num(m.ff, 1),
+        diff: d,
+        by: num(m.by, 0),
+        name: typeof m.name === 'string' ? m.name : '?',
+        yes: num(m.yes, 0),
+        need: num(m.need, 0),
+        ...(Number.isFinite(left) ? { left } : {}),
+      }
+    }
+    case 'cfg': // §15.53: «Поведение» комнаты
+      if (difficulty(m.diff) === null) return null
+      return { t: 'cfg', ff: num(m.ff, 0), diff: m.diff as Difficulty }
     case 'diag': // §15.40: мгновенное вкл/выкл диагностики по нику
       return { t: 'diag', on: num(m.on, 0) }
     case 'team':
@@ -1042,10 +1086,21 @@ export class GameSocket {
     this.connect()
   }
 
-  join(name: string, cls: Cls, team: number, mode?: GameMode): void {
-    this.joinCreds = { name, cls, team, mode }
+  join(name: string, cls: Cls, team: number, mode?: GameMode, prefs?: RoomPrefs): void {
+    const pp = prefs !== undefined ? { ff: prefs.ff, diff: prefs.diff } : {}
+    this.joinCreds = { name, cls, team, mode, ...pp }
     this.inputSeq = 0
-    this.send({ t: 'join', name, cls, team, ...(mode !== undefined ? { mode } : {}) })
+    this.send({ t: 'join', name, cls, team, ...(mode !== undefined ? { mode } : {}), ...pp })
+  }
+
+  /** §15.53: предложить «Поведение» комнаты — сервер открывает голосование. */
+  sendCfg(ff: boolean, diff: Difficulty): void {
+    this.send({ t: 'cfg', ff: ff ? 1 : 0, diff })
+  }
+
+  /** §15.53: ответ на открытое голосование (1 = за, 0 = против). */
+  sendVote(pick: 0 | 1): void {
+    this.send({ t: 'vote', pick })
   }
 
   sendInput(keys: KeysState, yaw: number, pitch: number): void {

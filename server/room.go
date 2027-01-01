@@ -149,6 +149,9 @@ func (r *room) handleInput(in taggedMessage) {
 		if _, playing := r.world.players[in.from.id]; playing {
 			return // повторный join игнорируем
 		}
+		// §15.53: предпочтения «Поведения» (ff/diff) — до addPlayer: первый
+		// человек в комнате задаёт их, welcome уйдёт уже с её значениями
+		r.world.applyJoinPrefs(in.msg)
 		wantTeam := -1 // -1 = авто-баланс; 0|1 = просьба игрока
 		switch num(in.msg, "team") {
 		case 0:

@@ -3,6 +3,7 @@
 // server-authoritative — keys are shipped to the server ~30/s by main.ts.
 
 import type { KeysState } from './net'
+import { DEFAULT_BINDS, type Binds } from './keybinds'
 import { IS_TOUCH as TOUCH } from './mobile'
 
 const SENS_RAD_PER_PX = 0.0022
@@ -22,6 +23,8 @@ export class Controls {
   /** Пользовательский множитель чувствительности взгляда, 0.3..3.0
    *  (экран настроек §15.5): и мышью, и тач-прицелом — look() общий путь. */
   sensScale = 1
+  /** Назначенные клавиши (настройки §15.53): движение и ДЕЙСТВИЕ. */
+  private binds: Binds = { ...DEFAULT_BINDS }
   readonly keys: KeysState = { w: 0, a: 0, s: 0, d: 0, interact: 0 }
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -44,6 +47,10 @@ export class Controls {
 
   setInvertY(on: boolean): void {
     this.invertY = on
+  }
+
+  setBinds(b: Binds): void {
+    this.binds = b
   }
 
   /** Множитель 0.3..4 (настройки §15.5), значения вне — обрезаются. */
@@ -140,9 +147,9 @@ export class Controls {
   }
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
-    // Autorepeat Space не должен дёргать перехват ДЕЙСТВИЯ (пад кода:
+    // Autorepeat ДЕЙСТВИЯ не должен дёргать его перехват (пад кода:
     // удержанная клавиша сворачивала/разворачивала его каждый repeat)
-    if (e.repeat && e.code === 'Space') return
+    if (e.repeat && e.code === this.binds.interact) return
     if (this.setKey(e.code, 1) && this.locked) e.preventDefault()
     // autorepeat (e.repeat) не флешим — состояние не менялось, слот 30 Гц
     // и так его передаёт; flush только на rising edge клавиши.
@@ -163,20 +170,21 @@ export class Controls {
     this.keys.interact = 0
   }
 
-  private setKey(code: string, v: 0 | 1): boolean {    switch (code) {
-      case 'KeyW':
+  private setKey(code: string, v: 0 | 1): boolean {
+    switch (code) {
+      case this.binds.fwd:
         this.keys.w = v
         return true
-      case 'KeyA':
+      case this.binds.left:
         this.keys.a = v
         return true
-      case 'KeyS':
+      case this.binds.back:
         this.keys.s = v
         return true
-      case 'KeyD':
+      case this.binds.right:
         this.keys.d = v
         return true
-      case 'Space':
+      case this.binds.interact:
         // rising edge у клавиатуры замка — отдаём UI, сервер джек-ина не видит.
         if (v === 1 && this.interceptInteract()) {
           return true

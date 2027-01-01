@@ -442,14 +442,14 @@ func (w *world) coopWaveTick(now time.Time) {
 			continue
 		}
 		last := f == len(w.m.Floors)-1
-		if fl.alive >= coopWaveCap(spec.Base, humans) {
-			fl.nextWaveAt = now.Add(coopWaveGap) // этаж насыщен — следующая позже
+		if fl.alive >= w.waveCap(spec.Base, humans) {
+			fl.nextWaveAt = now.Add(w.waveGap()) // этаж насыщен — следующая позже
 			continue
 		}
 		if !last && fl.alive > 0 && now.Sub(fl.waveSpawnAt) < coopWaveMaxWait {
 			continue // ждём зачисты (или 45 с)
 		}
-		if !last && fl.waves >= coopWaveBudget && !fl.rush && !w.coopPassNeeded(f) {
+		if !last && fl.waves >= w.waveBudget() && !fl.rush && !w.coopPassNeeded(f) {
 			// бюджет волн этажа выбран: спокойствие до тревоги
 			fl.nextWaveAt = time.Time{}
 			continue
@@ -458,11 +458,11 @@ func (w *world) coopWaveTick(now time.Time) {
 		n := w.spawnWave(f, humans)
 		fl.waves++
 		fl.waveSpawnAt = now
-		fl.nextWaveAt = now.Add(coopWaveGap)
+		fl.nextWaveAt = now.Add(w.waveGap())
 		if last {
 			fl.nextWaveAt = now.Add(coopWaveEndlessGap)
 		}
-		w.coopEv("wave", map[string]any{"n": fl.waves, "floor": w.m.Floors[f].N, "left": n, "total": coopWaveBudget, "rush": last})
+		w.coopEv("wave", map[string]any{"n": fl.waves, "floor": w.m.Floors[f].N, "left": n, "total": w.waveBudget(), "rush": last})
 	}
 }
 
@@ -471,36 +471,14 @@ func (w *world) coopWaveTotal(f int) int {
 	if f == len(w.m.Floors)-1 {
 		return 0
 	}
-	return coopWaveBudget
+	return w.waveBudget()
 }
 
 // coopWaveBudget — сколько волн приходит на этаж, пока команда на нём (кроме
-// ядра). Вдвоём на −1 это 3 волны по 2 дроида; тревога лазера или ИИ
+// ядра), на «обычном»; текущее значение комнаты — w.waveBudget() (сложность,
+// roomcfg.go). Вдвоём на −1 это 3 волны по 2 дроида; тревога лазера или ИИ
 // (coopAlarm с rush) приносит дополнительную.
 const coopWaveBudget = 3
-
-// coopWaveSize — размер волны: base × 0,4 × n (минимум 1), n — игроки
-// (1..4). Решение владельца 2026-12-04 «нужен casual»: прежде было
-// base × (0,5 + 0,5·n) — одиночка получал полную базу, e2e-бот терял 1–3
-// жизни на этаж. Теперь одиночка — 1–2 дроида в волне, четверо — 1,6 базы.
-func coopWaveSize(base, humans int) int {
-	if humans < 1 {
-		humans = 1
-	}
-	if humans > 4 {
-		humans = 4
-	}
-	return max(1, int(math.Round(float64(base)*0.4*float64(humans))))
-}
-
-// coopWaveCap — потолок живых дроидов волн на этаже: волны идут непрерывно,
-// пока команда на этаже, но не заливают его. Размер волны + 1 (ревизия
-// 2026-12-31, плейтест вдвоём: «двух пулемётчиков разматывает охрана −1 за
-// 5 с» — при двух волнах на двоих это 4 дроида плюс 3 патрульных; до
-// casual-решения 2026-12-04 было три волны).
-func coopWaveCap(base, humans int) int {
-	return coopWaveSize(base, humans) + 1
-}
 
 // coopNextFloor — индекс этажа, на который ведёт шлюз с этажа f: этажом
 // ниже; для 1-го и 0-го это один и тот же шлюз −1 (между ними лестницы
