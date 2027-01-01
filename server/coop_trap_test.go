@@ -73,6 +73,34 @@ func TestTrapCrusherSensor(t *testing.T) {
 	}
 }
 
+// TestTrapCrusherAutoWaitsForHuman — автоцикл дробителя не тикает, пока
+// живого игрока нет на его этаже в радиусе видимости: патрульные дроиды не
+// гибнут под плитой до прихода команды (рев. 2027-01-01). Подошёл на этаж —
+// цикл пошёл, плита начинает с телеграфа.
+func TestTrapCrusherAutoWaitsForHuman(t *testing.T) {
+	w, clock, pl, _ := crusherTestWorld(t, "auto")
+	i := floorIndex(w, -1)
+	y := w.m.Floors[i].Y
+	pl.pos = vec3{30, 0, 70} // другой этаж
+	for k := 0; k < 30*10; k++ {
+		advance(w, clock, 1)
+		if w.cp.traps[0].st != "idle" {
+			t.Fatalf("auto crusher must wait for a human nearby, got %s", w.cp.traps[0].st)
+		}
+	}
+	pl.pos = vec3{40, y, 40} // тот же этаж, в радиусе 24 м
+	warned := false
+	for k := 0; k < 30*2; k++ {
+		advance(w, clock, 1)
+		if w.cp.traps[0].st == "warn" {
+			warned = true
+		}
+	}
+	if !warned {
+		t.Fatalf("auto crusher must start its cycle when the player approaches")
+	}
+}
+
 // TestTrapCrusherAutoAndDisarm — автоцикл идёт без датчика; реле (disabled)
 // и хакер (open=false) останавливают плиту в поднятом положении.
 func TestTrapCrusherAutoAndDisarm(t *testing.T) {
@@ -494,5 +522,47 @@ func TestCoopMeatOpensDrain(t *testing.T) {
 	}
 	if !d.open {
 		t.Fatalf("meat space must open the drain: open=%v", d.open)
+	}
+}
+
+// TestFirebirdCrushersNotOnStairs — рев. 2027-01-01 (плейтест: «дробитель
+// все равно кривой и косой и непонятный... надо по другому делать»): плиты
+// дробителей не пересекают лестничные марши (cr-4a прежде врезался в
+// лестницу 3↔4) и между собой не накладываются; в карте все дробители в
+// автоцикле — плита ходит сама, ритм видно до входа.
+func TestFirebirdCrushersNotOnStairs(t *testing.T) {
+	w, _, _ := heistWorld(t)
+	n := 0
+	for _, p := range w.m.props {
+		if p.Kind != "crusher" {
+			continue
+		}
+		n++
+		x, y, z := p.Pos[0], p.Pos[1], p.Pos[2]
+		hw, hh, hd := p.Size[0]/2, p.Size[1]/2, p.Size[2]/2
+		for _, c := range w.m.Colliders {
+			if c.Kind != "stair" {
+				continue
+			}
+			if c.Min[0] < x+hw && c.Max[0] > x-hw && c.Min[1] < y+hh && c.Max[1] > y-hh && c.Min[2] < z+hd && c.Max[2] > z-hd {
+				t.Fatalf("crusher %s slab overlaps stair collider %v..%v", p.ID, c.Min, c.Max)
+			}
+		}
+		if p.Mode == "sensor" {
+			t.Fatalf("crusher %s must be in auto cycle in firebird_ai.json", p.ID)
+		}
+		for _, q := range w.m.props {
+			if q.Kind != "crusher" || q.ID == p.ID {
+				continue
+			}
+			if math.Abs(q.Pos[1]-p.Pos[1]) < 0.1 &&
+				q.Pos[0]-q.Size[0]/2 < x+hw && q.Pos[0]+q.Size[0]/2 > x-hw &&
+				q.Pos[2]-q.Size[2]/2 < z+hd && q.Pos[2]+q.Size[2]/2 > z-hd {
+				t.Fatalf("crusher %s slab overlaps crusher %s", p.ID, q.ID)
+			}
+		}
+	}
+	if n == 0 {
+		t.Fatal("no crushers in firebird_ai.json")
 	}
 }

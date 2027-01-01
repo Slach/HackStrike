@@ -297,7 +297,7 @@ const en: Record<MsgKey, string> = {
   'diag.mm': 'mm   ~{rate}/s px {px}  last {age}  (max gap {gap})  ghost×{ghost}',
 
   // ── World interaction labels (props.ts) ─────────────────────────────
-  'prop.trap.crusher': 'CRUSHER — MOVE ON THE TELEGRAPH',
+  'prop.trap.crusher': 'CRUSHER — CROSS WHEN THE PLATE IS UP',
   'prop.trap.trapdoor': 'TRAPDOOR',
   'prop.trap.compactor': 'COMPACTOR',
   'prop.trap.mine': 'MINE — SHOOT IT FROM AFAR',

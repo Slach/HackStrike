@@ -294,7 +294,7 @@ const ru = {
   'diag.mm': 'mm   ~{rate}/с px {px}  last {age}  (макс.пауза {gap})  ghost×{ghost}',
 
   // ── Мир: метки взаимодействий (props.ts) ─────────────────────────────
-  'prop.trap.crusher': 'ДРОБИТЕЛЬ — ПРОЙТИ ПО ТЕЛЕГРАФУ',
+  'prop.trap.crusher': 'ДРОБИТЕЛЬ — ПРОХОДИ, КОГДА ПЛИТА ПОДНЯТА',
   'prop.trap.trapdoor': 'ЛЮК-ЛОВУШКА',
   'prop.trap.compactor': 'КОМПАКТОР',
   'prop.trap.mine': 'МИНА — РАССТРЕЛЯТЬ ИЗДАЛЕКА',

@@ -1,6 +1,9 @@
 package main
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // Дробитель (ГДД §18.8): плита size [w, h, d], pos — центр плиты В ВЕРХНЕМ
 // (поднятом) положении. Зона поражения — столб под плитой до пола этажа.
@@ -55,6 +58,21 @@ func crusherPhase(in time.Duration) string {
 	return "idle"
 }
 
+// humanNearFloor — есть ли живой игрок (не дроид) на этаже f в пределах r по
+// горизонтали от p: автоцикл дробителя ждёт игрока, чтобы не выбивать
+// патрульных дроидов на пустом этаже.
+func (w *world) humanNearFloor(p vec3, f int, r float64) bool {
+	for _, pl := range w.players {
+		if pl.bot != nil || !pl.alive || w.coopFloorOf(pl.pos[1]) != f {
+			continue
+		}
+		if math.Hypot(pl.pos[0]-p[0], pl.pos[2]-p[2]) <= r {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *world) tickCrusher(t *trap, dev *device, dyn []collider, now time.Time) []collider {
 	floorY := w.m.Floors[t.floor].Y
 	zone := aabb{
@@ -86,10 +104,16 @@ func (w *world) tickCrusher(t *trap, dev *device, dyn []collider, now time.Time)
 				in = 0
 			}
 		}
-	} else {
+	} else if w.humanNearFloor(t.pos, t.floor, coopSightRange) {
 		shift := time.Duration(t.phase * float64(time.Second))
 		in = (t.elapsed(now) + shift) % crushPeriod
 		phase = crusherPhase(in)
+	} else {
+		// автоцикл ждёт игрока: без этого плиты дробили патрульных дроидов
+		// и накручивали «УНИЧТОЖЕНО» ещё до прихода команды (рев. 2027-01-01)
+		t.st, t.stAt, t.strikeHit = "idle", now, false
+		phase = "idle"
+		in = 0
 	}
 	if phase != t.st {
 		if phase == "warn" {

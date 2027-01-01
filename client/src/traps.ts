@@ -44,9 +44,9 @@ interface TrapView {
 // корпусов грани, как у стен (map.ts), а у плиты дробителя кромка — по фазе:
 // покой — тускло-янтарная, телеграф — янтарная, удар — красная.
 const EDGE_WORLD = new Color4(0.22, 1.0, 0.6, 0.5)
-const EDGE_CRUSH_IDLE = new Color4(1.0, 0.62, 0.08, 0.4)
-const EDGE_CRUSH_WARN = new Color4(1.0, 0.62, 0.08, 0.9)
-const EDGE_CRUSH_STRIKE = new Color4(1.0, 0.16, 0.12, 0.95)
+const EDGE_CRUSH_IDLE = new Color4(1.0, 0.62, 0.08, 0.65)
+const EDGE_CRUSH_WARN = new Color4(1.0, 0.62, 0.08, 0.95)
+const EDGE_CRUSH_STRIKE = new Color4(1.0, 0.16, 0.12, 1.0)
 const EDGE_OFF = new Color4(0.25, 0.25, 0.25, 0.35)
 
 const TRAP_COLOR: Record<string, [number, number, number]> = {
@@ -71,6 +71,9 @@ export class TrapViews {
     }
     this.mats = {
       body: mk('body', TRAP_COLOR.body, 0.2),
+      // дробитель (§18.8, рев. 2027-01-01): плита-пресс видна всегда — в покое
+      // янтарная, в телеграфе мигает/дрожит, в ударе красная
+      crushIdle: mk('crushIdle', TRAP_COLOR.warn, 0.35),
       warn: mk('warn', TRAP_COLOR.warn, 0.9),
       strike: mk('strike', TRAP_COLOR.strike, 1.0),
       idle: mk('idle', TRAP_COLOR.idle, 0.35),
@@ -82,6 +85,9 @@ export class TrapViews {
     this.mats.zoneIdle = this.zoneMat('zoneIdle', TRAP_COLOR.idle)
     this.mats.zoneWarn = this.zoneMat('zoneWarn', TRAP_COLOR.warn)
     this.mats.zoneStrike = this.zoneMat('zoneStrike', TRAP_COLOR.strike)
+    // дробитель: янтарная зона и столб поражения видны и в покое
+    this.mats.zoneCrushIdle = this.zoneMat('zoneCrushIdle', TRAP_COLOR.warn)
+    this.mats.columnIdle = this.zoneMat('columnIdle', TRAP_COLOR.warn)
   }
 
   private zoneMat(name: string, c: [number, number, number]): StandardMaterial {
@@ -157,20 +163,26 @@ export class TrapViews {
     v.zone = this.zone(x, z, zw, zd, floor, p.id)
     switch (p.kind) {
       case 'crusher': {
-        // плита в поднятом положении (pos — центр поднятой плиты); рельсы по бокам
-        v.slab = this.box(`trap.${p.id}.slab`, w, h, d, this.mats.body)
+        // плита в поднятом положении (pos — центр поднятой плиты) + станина:
+        // четыре стойки по углам от пола, как у настоящего пресса — плита не
+        // читалась «косым потолком» (плейтест 2027-01-01 «кривой и косой и
+        // непонятный»)
+        v.slab = this.box(`trap.${p.id}.slab`, w, h, d, this.mats.crushIdle)
         v.slab.position.set(x, y, z)
         this.edges(v.slab, EDGE_CRUSH_IDLE, 3) // кромка плиты — по фазе (update)
-        for (const dx of [-w / 2 - 0.1, w / 2 + 0.1]) {
-          const rail = this.box(`trap.${p.id}.rail`, 0.12, 3.2, 0.12, this.mats.body)
-          rail.position.set(x + dx, y + 0.6, z)
-          v.body.push(rail)
+        const top = y + h / 2
+        const postH = Math.max(0.5, top + 0.3 - floor)
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            const post = this.box(`trap.${p.id}.post`, 0.1, postH, 0.1, this.mats.body)
+            post.position.set(x + sx * (w / 2 + 0.12), floor + postH / 2, z + sz * (d / 2 + 0.12))
+            v.body.push(post)
+          }
         }
-        // столб под плитой — объём, в котором убивает: янтарный в телеграфе,
-        // красный при ударе
-        v.column = this.box(`trap.${p.id}.column`, w, 1, d, this.mats.zoneWarn)
+        // столб под плитой — объём, в котором убивает: виден всегда (тускло в
+        // покое), в телеграфе пульсирует янтарным, при ударе красный
+        v.column = this.box(`trap.${p.id}.column`, w, 1, d, this.mats.columnIdle)
         v.column.position.set(x, floor, z)
-        v.column.setEnabled(false)
         v.parts.push(v.slab, ...v.body)
         break
       }
@@ -288,11 +300,20 @@ export class TrapViews {
     v.lastDead = dead
 
     if (v.slab !== undefined && p.y !== undefined) {
-      // телеграф — плита дрожит на рельсах (вибрация видна издалека, удар
-      // летит за 0,25 с — по дрожи видно, что вот-вот)
-      const jit = warn ? Math.sin(Date.now() / 40) * 0.035 : 0
+      // телеграф — плита дрожит и мигает янтарным/красным (удар летит за 0,25 с);
+      // в покое — ровная янтарная плита, при ударе/удержании — красная
+      const blink = Math.floor(Date.now() / 140) % 2 === 0
+      const jit = warn ? Math.sin(Date.now() / 35) * 0.06 : 0
       v.slab.position.y = p.y - prop.size[1] / 2 + jit
-      if (!dead) v.slab.material = strike ? this.mats.strike : warn ? this.mats.warn : this.mats.body
+      v.slab.material = off
+        ? this.mats.char
+        : strike
+          ? this.mats.strike
+          : warn
+            ? blink
+              ? this.mats.strike
+              : this.mats.warn
+            : this.mats.crushIdle
       v.slab.edgesColor = off ? EDGE_OFF : strike ? EDGE_CRUSH_STRIKE : warn ? EDGE_CRUSH_WARN : EDGE_CRUSH_IDLE
     }
     if (v.column !== undefined) {
@@ -300,8 +321,10 @@ export class TrapViews {
       const h = Math.max(0.05, top - v.floor)
       v.column.scaling.y = h
       v.column.position.y = v.floor + h / 2
-      v.column.setEnabled(!off && (warn || strike))
-      v.column.material = strike ? this.mats.zoneStrike : this.mats.zoneWarn
+      // объём удара виден всегда: в покое тусклый янтарный столб, в телеграфе
+      // пульсирует, при ударе красный (плейтест: непонятно, куда бьёт)
+      v.column.setEnabled(!off)
+      v.column.material = warn ? this.mats.zoneWarn : strike ? this.mats.zoneStrike : this.mats.columnIdle
     }
     if (v.panel !== undefined) {
       v.panel.setEnabled(!dead && p.st !== 'strike')
@@ -323,12 +346,24 @@ export class TrapViews {
       // красный луч (излучатель жив), в strike — жёлтая вспышка.
       v.led.material = off ? this.mats.char : prop.kind === 'laser' ? (strike ? this.mats.warn : this.mats.strike) : warn ? this.mats.warn : strike ? this.mats.strike : this.mats.idle
     }
-    // зона: покой — тусклая рамка, телеграф — янтарная пульсация, удар — красная
-    const zm = off ? this.mats.zoneIdle : strike ? this.mats.zoneStrike : warn ? this.mats.zoneWarn : this.mats.zoneIdle
-    const show = !off && (warn || strike)
+    // зона: покой — тусклая рамка (у дробителя — янтарная заливка целиком:
+    // видно, где плита ударит, ещё до входа), телеграф — янтарная пульсация,
+    // удар — красная
+    const isCrusher = prop.kind === 'crusher'
+    const zm = off
+      ? this.mats.zoneIdle
+      : strike
+        ? this.mats.zoneStrike
+        : warn
+          ? this.mats.zoneWarn
+          : isCrusher
+            ? this.mats.zoneCrushIdle
+            : this.mats.zoneIdle
+    const show = !off && (isCrusher || warn || strike)
     for (const m of v.zone) {
       m.material = zm
       // рамка видна всегда (пометка опасного места), заливка — только в цикле
+      // (у дробителя — всегда)
       m.setEnabled(m.name.endsWith('.zone') ? show : true)
     }
     this.mats.zoneWarn.alpha = 0.35 + 0.4 * pulse
@@ -338,6 +373,8 @@ export class TrapViews {
     }
     this.mats.zoneStrike.alpha = 0.42
     this.mats.zoneIdle.alpha = 0.55
+    this.mats.zoneCrushIdle.alpha = 0.18 + 0.12 * pulse
+    this.mats.columnIdle.alpha = 0.08 + 0.04 * pulse
   }
 
   dispose(): void {
