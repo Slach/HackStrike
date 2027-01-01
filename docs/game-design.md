@@ -507,7 +507,9 @@ Path=/, 30 суток; в SQLite — только SHA-256 хеш, таблица
   новый статический арт `og.png` (фрагмент уровня Firebird: логотип в
   огне, здание в трещинах, горящие ящики), `composeSplash` переведён на
   этот арт вместо склейки живого скриншота и SVG неткарты; nginx
-  подменяет хост в OG-URL на Host запроса.
+  подменяет хост в OG-URL на Host запроса. Доп. 2027-01-01 (внешний
+  валидатор: «Schema.org разметка не найдена»): добавлен JSON-LD
+  `@graph` WebSite + VideoGame.
 - 2027-01-01 (плейтест владельца при спуске на −4: «дробитель все равно
   кривой и косой и непонятный, я не понимаю что с ним делать... надо по
   другому делать»): §18.8 — дробитель переделан в читаемый пресс:
@@ -6123,8 +6125,15 @@ redirect URI должен совпадать с ним побайтно.
   записан канонический `https://game.hackstrike.net/`; `client/nginx.conf`
   через `sub_filter` подменяет хост на `$http_host` запроса — превью
   работает на `game.`/`play.hackstrike.net` и zrok-стенде.
+- **Schema.org JSON-LD** (внешний валидатор: «Schema.org разметка не
+  найдена»): в `<head>` — `@graph` из `WebSite` и `VideoGame` (name,
+  alternateName, description, image/screenshot, genre, gamePlatform,
+  playMode MultiPlayer/CoOp, applicationCategory, operatingSystem,
+  inLanguage ru-RU, isAccessibleForFree, offers 0 RUB, publisher).
+  Абсолютные URL те же, хост подменяет nginx `sub_filter`.
 - **Кто читает**: Telegram/Discord/WhatsApp/Slack — без JS, только теги
-  в `<head>`; проверка — curl с UA краулера и просмотр `/og.png`.
+  в `<head>`; поисковики — OG + JSON-LD; проверка — curl с UA краулера,
+  просмотр `/og.png` и валидация JSON-LD (Google Rich Results Test).
 
 ## 18. M8 «СПУСК» — кооператив (реализационная спецификация)
 

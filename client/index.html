@@ -40,6 +40,54 @@
     <meta name="twitter:title" content="HACKSTRIKE — ХАКНИ ИЛИ УМРИ" />
     <meta name="twitter:description" content="Командный кибер-FPS в браузере: BLACKHAT против WHITEHAT. Хакер с кибер-декой открывает двери, ворует камеры и ставит ловушки в сети. Открыл ссылку — играешь, ставить ничего не нужно." />
     <meta name="twitter:image" content="https://game.hackstrike.net/og.png" />
+    <!-- Schema.org JSON-LD (§15.54, внешний валидатор: «Schema.org разметка
+         не найдена»): WebSite + VideoGame — браузерная многопользовательская
+         FPS; хост в абсолютных URL подменяет nginx (sub_filter), как и в og:*. -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://game.hackstrike.net/#website",
+            "url": "https://game.hackstrike.net/",
+            "name": "HACKSTRIKE",
+            "alternateName": "HACKSTRIKE — ХАКНИ ИЛИ УМРИ",
+            "description": "Командный кибер-FPS в браузере: BLACKHAT против WHITEHAT. Хакер с кибер-декой открывает двери, ворует камеры и ставит ловушки в сети. Открыл ссылку — играешь, ставить ничего не нужно.",
+            "inLanguage": "ru-RU",
+            "image": "https://game.hackstrike.net/og.png"
+          },
+          {
+            "@type": "VideoGame",
+            "@id": "https://game.hackstrike.net/#videogame",
+            "name": "HACKSTRIKE",
+            "alternateName": "HACKSTRIKE — ХАКНИ ИЛИ УМРИ",
+            "url": "https://game.hackstrike.net/",
+            "description": "Командный кибер-FPS в браузере: BLACKHAT против WHITEHAT. Хакер с кибер-декой открывает двери, ворует камеры и ставит ловушки в сети. Открыл ссылку — играешь, ставить ничего не нужно.",
+            "image": "https://game.hackstrike.net/og.png",
+            "screenshot": "https://game.hackstrike.net/og.png",
+            "genre": ["Шутер от первого лица", "Киберпанк"],
+            "gamePlatform": ["Web browser", "PC", "Mobile"],
+            "playMode": ["MultiPlayer", "CoOp"],
+            "applicationCategory": "Game",
+            "operatingSystem": "Любая (веб-браузер)",
+            "inLanguage": "ru-RU",
+            "isAccessibleForFree": true,
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "RUB",
+              "availability": "https://schema.org/InStock"
+            },
+            "publisher": {
+              "@type": "Organization",
+              "name": "HACKSTRIKE",
+              "url": "https://game.hackstrike.net/"
+            }
+          }
+        ]
+      }
+    </script>
     <style>
       :root {
         color-scheme: dark;
