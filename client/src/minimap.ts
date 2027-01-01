@@ -270,37 +270,17 @@ export class Minimap {
         ctx.fillRect(x - 3, y - 3, 6, 6)
         ctx.strokeRect(x - 3.5, y - 3.5, 7, 7)
       } else if (p.kind === 'radio') {
-        ctx.strokeStyle = 'rgba(255,77,210,0.9)'
-        ctx.beginPath()
-        ctx.arc(x, y, 4, 0, Math.PI * 2)
-        ctx.stroke()
-        ctx.fillStyle = 'rgba(255,77,210,0.9)'
-        ctx.beginPath()
-        ctx.arc(x, y, 1.2, 0, Math.PI * 2)
-        ctx.fill()
+        this.ring(x, y, 'rgba(255,77,210,0.9)', 1.2)
       } else if (p.kind === 'camera') {
         // камера (M3 §13.7): «глаз» — кольцо с точкой; зона видимости на
         // миникарте — объект M6, сейчас только маркер устройства.
-        ctx.strokeStyle = 'rgba(120,230,255,0.9)'
-        ctx.beginPath()
-        ctx.arc(x, y, 4, 0, Math.PI * 2)
-        ctx.stroke()
-        ctx.fillStyle = 'rgba(120,230,255,0.9)'
-        ctx.beginPath()
-        ctx.arc(x, y, 1.4, 0, Math.PI * 2)
-        ctx.fill()
+        this.ring(x, y, 'rgba(120,230,255,0.9)', 1.4)
       } else if (p.kind === 'gas') {
         // газ (M4 §14.2): ромб с точкой — форма switch'а, цвет состояния:
         // закрытый клапан тусклый, открытый (газ идёт) яркий ядовито-зелёный
         const open = p.open === true
         ctx.strokeStyle = open ? '#7dff50' : '#2b7a4b'
-        ctx.beginPath()
-        ctx.moveTo(x, y - 4.5)
-        ctx.lineTo(x + 4.5, y)
-        ctx.lineTo(x, y + 4.5)
-        ctx.lineTo(x - 4.5, y)
-        ctx.closePath()
-        ctx.stroke()
+        this.diamond(x, y, 4.5)
         ctx.fillStyle = open ? '#7dff50' : '#2b7a4b'
         ctx.beginPath()
         ctx.arc(x, y, 1.2, 0, Math.PI * 2)
@@ -320,14 +300,7 @@ export class Minimap {
         // «вода»; ярче, когда вода идёт (полосы потушены)
         const open = p.open === true
         const c = open ? 'rgba(95,215,255,0.95)' : 'rgba(95,215,255,0.45)'
-        ctx.strokeStyle = c
-        ctx.beginPath()
-        ctx.arc(x, y, 4, 0, Math.PI * 2)
-        ctx.stroke()
-        ctx.fillStyle = c
-        ctx.beginPath()
-        ctx.arc(x, y, 1.4, 0, Math.PI * 2)
-        ctx.fill()
+        this.ring(x, y, c, 1.4)
       } else if (p.kind === 'breaker') {
         // рубильник (§18.4): квадрат-щиток, жёлтый когда питание включено
         ctx.fillStyle = p.open === true ? 'rgba(255,204,77,0.95)' : 'rgba(120,90,30,0.8)'
@@ -383,25 +356,38 @@ export class Minimap {
       } else if (p.kind === 'emp') {
         // Кооп §18.6: ЭМИ-излучатель — ромб в пурпуре
         ctx.strokeStyle = 'rgba(255,120,220,0.95)'
-        ctx.beginPath()
-        ctx.moveTo(x, y - 5)
-        ctx.lineTo(x + 5, y)
-        ctx.lineTo(x, y + 5)
-        ctx.lineTo(x - 5, y)
-        ctx.closePath()
-        ctx.stroke()
+        this.diamond(x, y, 5)
       } else {
         // switch: ромб
         ctx.strokeStyle = 'rgba(255,210,55,0.9)'
-        ctx.beginPath()
-        ctx.moveTo(x, y - 4.5)
-        ctx.lineTo(x + 4.5, y)
-        ctx.lineTo(x, y + 4.5)
-        ctx.lineTo(x - 4.5, y)
-        ctx.closePath()
-        ctx.stroke()
+        this.diamond(x, y, 4.5)
       }
     }
+  }
+
+  /** Маркер устройства: кольцо радиуса 4 с цветной точкой (радиус dot). */
+  private ring(x: number, y: number, color: string, dot: number): void {
+    const ctx = this.ctx
+    ctx.strokeStyle = color
+    ctx.beginPath()
+    ctx.arc(x, y, 4, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.fillStyle = color
+    ctx.beginPath()
+    ctx.arc(x, y, dot, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  /** Маркер устройства: контурный ромб радиуса r (цвет обводки — текущий). */
+  private diamond(x: number, y: number, r: number): void {
+    const ctx = this.ctx
+    ctx.beginPath()
+    ctx.moveTo(x, y - r)
+    ctx.lineTo(x + r, y)
+    ctx.lineTo(x, y + r)
+    ctx.lineTo(x - r, y)
+    ctx.closePath()
+    ctx.stroke()
   }
 
   /** Кибер-слой (§13.8): зоны видимости СВОИХ камер — под контентом. */

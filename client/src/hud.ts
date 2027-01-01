@@ -1545,14 +1545,7 @@ export class Hud {
     v.className = `t${victimTeam}`
     v.textContent = victim
     row.append(k, arrow, v)
-    this.el.killfeed.prepend(row)
-    while (this.el.killfeed.children.length > KILLFEED_ROWS) {
-      this.el.killfeed.lastElementChild?.remove()
-    }
-    window.setTimeout(() => {
-      row.classList.add('fade')
-      window.setTimeout(() => row.remove(), 700)
-    }, KILLFEED_FADE_MS)
+    this.pushKillfeed(row)
   }
 
   /** Сработал watcher (M3 §13.3): янтарная строка в киллфиде — хакер не в деке. */
@@ -1560,6 +1553,11 @@ export class Hud {
     const row = document.createElement('div')
     row.className = 'kf watcher'
     row.textContent = text
+    this.pushKillfeed(row)
+  }
+
+  /** Строка в топ киллфида с отсечкой хвоста и поздним fade-удалением. */
+  private pushKillfeed(row: HTMLDivElement): void {
     this.el.killfeed.prepend(row)
     while (this.el.killfeed.children.length > KILLFEED_ROWS) {
       this.el.killfeed.lastElementChild?.remove()

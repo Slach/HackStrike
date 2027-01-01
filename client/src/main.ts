@@ -1735,6 +1735,13 @@ window.setInterval(() => {
   if (performance.now() - lastInputSentAt >= INPUT_INTERVAL_MS / 2) sendInputNow()
 }, INPUT_INTERVAL_MS)
 controls.onActivity = sendInputNow
+
+/** Расстояние от центра экрана W×H до его края вдоль единичного
+ *  направления (dirX, dirY) в экранной плоскости, с отступом margin. */
+function edgeLimit(dirX: number, dirY: number, W: number, H: number, margin: number): number {
+  return Math.min((W / 2 - margin) / Math.max(Math.abs(dirX), 1e-6), (H / 2 - margin) / Math.max(Math.abs(dirY), 1e-6))
+}
+
 if (touch !== null) touch.onActivity = sendInputNow
 
 engine.runRenderLoop(() => {
@@ -1841,7 +1848,7 @@ engine.runRenderLoop(() => {
         if (len < 1e-6) continue
         const dirX = nx / len
         const dirY = ny / len
-        const lim = Math.min((W / 2 - margin) / Math.max(Math.abs(dirX), 1e-6), (H / 2 - margin) / Math.max(Math.abs(dirY), 1e-6))
+        const lim = edgeLimit(dirX, dirY, W, H, margin)
         const deg = (Math.atan2(dirX, -dirY) * 180) / Math.PI
         items.push({
           label: c.t.kind === 'safe' ? 'NETSAFE' : c.t.id === 'BASE' ? t('nav.base') : c.t.id.toUpperCase(),
@@ -1925,7 +1932,7 @@ engine.runRenderLoop(() => {
         if (len > 1e-6) {
           const dirX = nx / len
           const dirY = ny / len
-          const t = Math.min((W / 2 - margin) / Math.max(Math.abs(dirX), 1e-6), (H / 2 - margin) / Math.max(Math.abs(dirY), 1e-6))
+          const t = edgeLimit(dirX, dirY, W, H, margin)
           left = W / 2 + dirX * t
           top = H / 2 + dirY * t
           deg = (Math.atan2(dirX, -dirY) * 180) / Math.PI

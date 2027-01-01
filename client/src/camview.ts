@@ -164,12 +164,7 @@ export class CamView {
   applyFor(camId: string): boolean {
     const c = this.list.find((k) => k.id === camId)
     if (c === undefined) return false
-    const yaw = this.yawOf(c)
-    const fx = Math.sin(yaw)
-    const fz = Math.cos(yaw)
-    this.camera.position.set(c.x + fx * CAM_OFFSET, c.y + CAM_LIFT, c.z + fz * CAM_OFFSET)
-    this.camera.rotation.set(-this.pitchOf(c), yaw, 0)
-    this.camera.fov = this.fovOf(camId)
+    this.poseAt(c)
     return true
   }
 
@@ -284,6 +279,11 @@ export class CamView {
   apply(): void {
     const c = this.current()
     if (c === null) return
+    this.poseAt(c)
+  }
+
+  /** Поставить рендер-камеру в точку объектива c (позиция, наклон, fov). */
+  private poseAt(c: CamInfo): void {
     // Вынос точки рендера вдоль взгляда (см. CAM_OFFSET): из самого крепления
     // кадр — стена/корпус, плейтест 2026-11-20.
     const yaw = this.yawOf(c)

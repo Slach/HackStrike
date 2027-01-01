@@ -18,7 +18,7 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector'
 import type { Scene } from '@babylonjs/core/scene'
 import { tuple3, type GameMap } from './map'
 import type { MiniProp } from './minimap'
-import type { CyberKind, PropKind, SnapProp } from './net'
+import { num, str, type CyberKind, type PropKind, type SnapProp } from './net'
 import { TrapViews, type TrapProp } from './traps'
 import { t, type MsgKey } from './i18n'
 
@@ -95,7 +95,7 @@ function parseMapProps(raw: readonly unknown[]): MapProp[] {
   for (const item of raw) {
     if (typeof item !== 'object' || item === null) continue
     const r = item as Record<string, unknown>
-    const id = typeof r.id === 'string' && r.id.length > 0 ? r.id : null
+    const id = str(r.id)
     const kind = PROP_KINDS.includes(r.kind as PropKind) ? (r.kind as PropKind) : null
     // У кабеля нет pos — только points; требование pos выбрасывало их всех
     // (плейтест: «не вижу проводов»).
@@ -110,10 +110,10 @@ function parseMapProps(raw: readonly unknown[]): MapProp[] {
       // но дверь-дефолт дал бы плоский блин вместо камеры и стойку вместо полосы
       size: tuple3(r.size) ?? (kind === 'gas' ? [...GAS_DEFAULT_SIZE] : kind === 'fire' ? [...FIRE_DEFAULT_SIZE] : [...DOOR_DEFAULT_SIZE]),
       axis: r.axis === 'z' ? 'z' : 'x',
-      to: typeof r.to === 'string' && r.to.length > 0 ? r.to : null,
+      to: str(r.to),
       locked: r.locked === true,
-      yaw: typeof r.yaw === 'number' && Number.isFinite(r.yaw) ? r.yaw : 0,
-      pitch: typeof r.pitch === 'number' && Number.isFinite(r.pitch) ? r.pitch : 0,
+      yaw: num(r.yaw, 0),
+      pitch: num(r.pitch, 0),
       onPlatform: r.onPlatform === true,
       sleep: r.sleep === true,
       text: typeof r.text === 'string' ? r.text : '',
@@ -516,12 +516,32 @@ export class PropsView {
     for (const c of this.cameras.values()) this.tintCamera(c)
   }
 
+  /** Коробка-деталь пропса: непикируемая (ховер-метка — через AABB в propAt).
+   *  name — суффикс после `prop.` (id пропса или id.деталь). */
+  private mkBox(
+    name: string,
+    size: { width: number; height: number; depth: number },
+    x: number,
+    y: number,
+    z: number,
+    mat: StandardMaterial,
+  ): Mesh {
+    const m = MeshBuilder.CreateBox(`prop.${name}`, size, this.scene)
+    m.position.set(x, y, z)
+    m.material = mat
+    m.isPickable = false
+    return m
+  }
+
+  /** Точечное устройство (терминал/кнопка/ЭМИ): карточка для ховера и миникарты. */
+  private regPoint(map: Map<string, SimpleProp>, id: string, pos: readonly [number, number, number]): void {
+    map.set(id, { id, x: pos[0], y: pos[1], z: pos[2], radius: 0 })
+  }
+
   /** Кооп §18.6: шкаф-ЭМИ — корпус и пурпурная катушка на крыше. */
   private buildEmp(id: string, pos: readonly [number, number, number]): void {
     const parts: Mesh[] = []
-    const body = MeshBuilder.CreateBox(`prop.${id}`, { width: 1.0, height: 3.2, depth: 0.8 }, this.scene)
-    body.position.set(pos[0], pos[1] + 1.6, pos[2])
-    body.material = this.mats.body
+    const body = this.mkBox(id, { width: 1.0, height: 3.2, depth: 0.8 }, pos[0], pos[1] + 1.6, pos[2], this.mats.body)
     const coil = MeshBuilder.CreateSphere(`prop.${id}.coil`, { diameter: 0.7, segments: 8 }, this.scene)
     coil.position.set(pos[0], pos[1] + 3.4, pos[2])
     coil.material = this.mats.coopViolet
@@ -529,7 +549,7 @@ export class PropsView {
       m.isPickable = false
       parts.push(m)
     }
-    this.empDevs.set(id, { id, x: pos[0], y: pos[1], z: pos[2], radius: 0 })
+    this.regPoint(this.empDevs, id, pos)
     this.coopParts.set(id, parts)
     this.coopInfo.set(id, { kind: 'emp', label: t('prop.emp'), pos: [pos[0], pos[1], pos[2]], size: [1.0, 3.4, 0.8] })
   }
@@ -800,10 +820,7 @@ export class PropsView {
   }
 
   private buildTerminal(id: string, pos: readonly [number, number, number]): void {
-    const body = MeshBuilder.CreateBox(`prop.${id}`, { width: 0.55, height: 1.05, depth: 0.42 }, this.scene)
-    body.position.set(pos[0], pos[1] + 0.525, pos[2])
-    body.material = this.mats.body
-    body.isPickable = false
+    this.mkBox(id, { width: 0.55, height: 1.05, depth: 0.42 }, pos[0], pos[1] + 0.525, pos[2], this.mats.body)
     const screen = MeshBuilder.CreatePlane(
       `prop.${id}.screen`,
       { width: 0.46, height: 0.34, sideOrientation: Mesh.DOUBLESIDE },
@@ -813,7 +830,7 @@ export class PropsView {
     screen.rotation.x = -0.16
     screen.material = this.mats.screen
     screen.isPickable = false
-    this.terminals.set(id, { id, x: pos[0], y: pos[1], z: pos[2], radius: 0 })
+    this.regPoint(this.terminals, id, pos)
   }
 
   private buildRadio(id: string, pos: readonly [number, number, number], radius: number): void {
@@ -821,10 +838,7 @@ export class PropsView {
     mast.position.set(pos[0], pos[1] + 0.75, pos[2])
     mast.material = this.mats.body
     mast.isPickable = false
-    const head = MeshBuilder.CreateBox(`prop.${id}.head`, { width: 0.34, height: 0.22, depth: 0.34 }, this.scene)
-    head.position.set(pos[0], pos[1] + 1.56, pos[2])
-    head.material = this.mats.body
-    head.isPickable = false
+    this.mkBox(`${id}.head`, { width: 0.34, height: 0.22, depth: 0.34 }, pos[0], pos[1] + 1.56, pos[2], this.mats.body)
     const antenna = MeshBuilder.CreateCylinder(`prop.${id}.ant`, { diameter: 0.035, height: 0.9 }, this.scene)
     antenna.position.set(pos[0], pos[1] + 2.1, pos[2])
     antenna.material = this.mats.antenna
@@ -838,51 +852,32 @@ export class PropsView {
 
   /** SRV (§16.5): серверная стойка — выше и толще терминала. */
   private buildSrv(id: string, pos: readonly [number, number, number]): void {
-    const tower = MeshBuilder.CreateBox(`prop.${id}`, { width: 1.2, height: 2.2, depth: 0.8 }, this.scene)
-    tower.position.set(pos[0], pos[1] + 1.1, pos[2])
-    tower.material = this.mats.body
-    tower.isPickable = false
-    const led = MeshBuilder.CreateBox(`prop.${id}.led`, { width: 0.9, height: 0.08, depth: 0.6 }, this.scene)
-    led.position.set(pos[0], pos[1] + 2.26, pos[2])
-    led.material = this.mats.led
-    led.isPickable = false
-    this.terminals.set(id, { id, x: pos[0], y: pos[1], z: pos[2], radius: 0 })
+    this.mkBox(id, { width: 1.2, height: 2.2, depth: 0.8 }, pos[0], pos[1] + 1.1, pos[2], this.mats.body)
+    this.mkBox(`${id}.led`, { width: 0.9, height: 0.08, depth: 0.6 }, pos[0], pos[1] + 2.26, pos[2], this.mats.led)
+    this.regPoint(this.terminals, id, pos)
   }
 
   /** §16.6: NETSAFE — тумба-сейф у s3: корпус + дверца с ручкой. Хранит
    *  safe_key; без щита (защита = дверь-код + лава + дистанция, §16.6). */
   private buildSafe(id: string, pos: readonly [number, number, number]): void {
-    const body = MeshBuilder.CreateBox(`prop.${id}`, { width: 1.0, height: 1.1, depth: 1.0 }, this.scene)
-    body.position.set(pos[0], pos[1] + 0.55, pos[2])
-    body.material = this.mats.body
-    body.isPickable = false
-    const face = MeshBuilder.CreateBox(`prop.${id}.face`, { width: 0.7, height: 0.7, depth: 0.06 }, this.scene)
-    face.position.set(pos[0], pos[1] + 0.55, pos[2] + 0.51)
-    face.material = this.mats.pipe // приглушённый синий — отличим от терминала
-    face.isPickable = false
+    this.mkBox(id, { width: 1.0, height: 1.1, depth: 1.0 }, pos[0], pos[1] + 0.55, pos[2], this.mats.body)
+    // приглушённый синий — отличим от терминала
+    this.mkBox(`${id}.face`, { width: 0.7, height: 0.7, depth: 0.06 }, pos[0], pos[1] + 0.55, pos[2] + 0.51, this.mats.pipe)
     const handle = MeshBuilder.CreateCylinder(`prop.${id}.h`, { diameter: 0.08, height: 0.3 }, this.scene)
     handle.position.set(pos[0] + 0.22, pos[1] + 0.55, pos[2] + 0.55)
     handle.rotation.z = Math.PI / 2
     handle.material = this.mats.led
     handle.isPickable = false
-    this.safes.set(id, { id, x: pos[0], y: pos[1], z: pos[2], radius: 0 })
+    this.regPoint(this.safes, id, pos)
   }
 
   /** §16.6: PHYSAFE — янтарный сейф за код-дверьми (вне сети). Меши
    *  переезжают из snap.props: на земле — на месте, carriedBy — у носителя. */
   private buildPhysafe(id: string, pos: readonly [number, number, number]): void {
-    const body = MeshBuilder.CreateBox(`prop.${id}`, { width: 0.9, height: 0.9, depth: 0.9 }, this.scene)
-    body.position.set(pos[0], pos[1] + 0.45, pos[2])
-    body.material = this.mats.body
-    body.isPickable = false
-    const face = MeshBuilder.CreateBox(`prop.${id}.face`, { width: 0.6, height: 0.6, depth: 0.06 }, this.scene)
-    face.position.set(pos[0], pos[1] + 0.45, pos[2] + 0.47)
-    face.material = this.mats.cable // янтарь — гонка за сейфом видна издалека
-    face.isPickable = false
-    const led = MeshBuilder.CreateBox(`prop.${id}.led`, { width: 0.2, height: 0.05, depth: 0.1 }, this.scene)
-    led.position.set(pos[0], pos[1] + 0.95, pos[2])
-    led.material = this.mats.cable
-    led.isPickable = false
+    const body = this.mkBox(id, { width: 0.9, height: 0.9, depth: 0.9 }, pos[0], pos[1] + 0.45, pos[2], this.mats.body)
+    // янтарь — гонка за сейфом видна издалека
+    const face = this.mkBox(`${id}.face`, { width: 0.6, height: 0.6, depth: 0.06 }, pos[0], pos[1] + 0.45, pos[2] + 0.47, this.mats.cable)
+    const led = this.mkBox(`${id}.led`, { width: 0.2, height: 0.05, depth: 0.1 }, pos[0], pos[1] + 0.95, pos[2], this.mats.cable)
     this.physafeParts = [body, face, led]
     this.physafePos = { x: pos[0], y: pos[1], z: pos[2], carrier: 0 }
     this.physafeCur = { x: pos[0], y: pos[1], z: pos[2] }
@@ -952,15 +947,9 @@ export class PropsView {
    *  Кооп (§18.2, решение владельца): кнопка стоит на платформе — её меши
    *  становятся частями лифта (liftId) и едут вместе с ней. */
   private buildLiftBtn(id: string, pos: readonly [number, number, number], liftId: string | null = null): void {
-    const ped = MeshBuilder.CreateBox(`prop.${id}`, { width: 0.34, height: 1.1, depth: 0.34 }, this.scene)
-    ped.position.set(pos[0], pos[1] + 0.55, pos[2])
-    ped.material = this.mats.body
-    ped.isPickable = false
-    const lamp = MeshBuilder.CreateBox(`prop.${id}.lamp`, { width: 0.22, height: 0.16, depth: 0.08 }, this.scene)
-    lamp.position.set(pos[0], pos[1] + 1.1, pos[2])
-    lamp.material = this.mats.cable
-    lamp.isPickable = false
-    this.liftBtns.set(id, { id, x: pos[0], y: pos[1], z: pos[2], radius: 0 })
+    const ped = this.mkBox(id, { width: 0.34, height: 1.1, depth: 0.34 }, pos[0], pos[1] + 0.55, pos[2], this.mats.body)
+    const lamp = this.mkBox(`${id}.lamp`, { width: 0.22, height: 0.16, depth: 0.08 }, pos[0], pos[1] + 1.1, pos[2], this.mats.cable)
+    this.regPoint(this.liftBtns, id, pos)
     const lift = liftId !== null ? this.lifts.get(liftId) : undefined
     if (liftId !== null && lift !== undefined) {
       const base = lift.offsets ?? lift.parts.slice(0, -2).map(() => 0)
@@ -1024,15 +1013,9 @@ export class PropsView {
   }
 
   private buildSwitch(id: string, pos: readonly [number, number, number]): void {
-    const cab = MeshBuilder.CreateBox(`prop.${id}`, { width: 0.5, height: 0.85, depth: 0.28 }, this.scene)
-    cab.position.set(pos[0], pos[1] + 0.425, pos[2])
-    cab.material = this.mats.body
-    cab.isPickable = false
-    const led = MeshBuilder.CreateBox(`prop.${id}.led`, { width: 0.36, height: 0.05, depth: 0.2 }, this.scene)
-    led.position.set(pos[0], pos[1] + 0.88, pos[2])
-    led.material = this.mats.led
-    led.isPickable = false
-    this.switches.set(id, { id, x: pos[0], y: pos[1], z: pos[2], radius: 0 })
+    this.mkBox(id, { width: 0.5, height: 0.85, depth: 0.28 }, pos[0], pos[1] + 0.425, pos[2], this.mats.body)
+    this.mkBox(`${id}.led`, { width: 0.36, height: 0.05, depth: 0.2 }, pos[0], pos[1] + 0.88, pos[2], this.mats.led)
+    this.regPoint(this.switches, id, pos)
   }
 
   private buildDoor(
@@ -1128,10 +1111,7 @@ export class PropsView {
     const led = new StandardMaterial(`mat.prop.${id}.led`, this.scene)
     led.emissiveColor = new Color3(0.3, 0.38, 0.34)
     led.disableLighting = true
-    const ledMesh = MeshBuilder.CreateBox(`prop.${id}.led`, { width: 0.1, height: 0.05, depth: 0.1 }, this.scene)
-    ledMesh.position.set(pos[0], pos[1] + 0.16, pos[2])
-    ledMesh.material = led
-    ledMesh.isPickable = false
+    const ledMesh = this.mkBox(`${id}.led`, { width: 0.1, height: 0.05, depth: 0.1 }, pos[0], pos[1] + 0.16, pos[2], led)
     body.layerMask = CAM_PROP_LAYER
     lens.layerMask = CAM_PROP_LAYER
     ledMesh.layerMask = CAM_PROP_LAYER
@@ -1286,18 +1266,9 @@ export class PropsView {
   /** Рубильник (§18.4): щиток на стене, рычаг и лампа — красная без
    *  питания, зелёная с питанием; [ДЕЙСТВИЕ] включает любой класс. */
   private buildBreaker(id: string, pos: readonly [number, number, number]): void {
-    const cab = MeshBuilder.CreateBox(`prop.${id}`, { width: 0.6, height: 1.2, depth: 0.24 }, this.scene)
-    cab.position.set(pos[0], pos[1] + 1.2, pos[2])
-    cab.material = this.mats.body
-    cab.isPickable = false
-    const lever = MeshBuilder.CreateBox(`prop.${id}.lever`, { width: 0.12, height: 0.5, depth: 0.12 }, this.scene)
-    lever.position.set(pos[0], pos[1] + 1.0, pos[2] + 0.2)
-    lever.material = this.mats.coopRed
-    lever.isPickable = false
-    const led = MeshBuilder.CreateBox(`prop.${id}.led`, { width: 0.2, height: 0.1, depth: 0.06 }, this.scene)
-    led.position.set(pos[0], pos[1] + 1.6, pos[2] + 0.15)
-    led.material = this.mats.coopRed
-    led.isPickable = false
+    this.mkBox(id, { width: 0.6, height: 1.2, depth: 0.24 }, pos[0], pos[1] + 1.2, pos[2], this.mats.body)
+    const lever = this.mkBox(`${id}.lever`, { width: 0.12, height: 0.5, depth: 0.12 }, pos[0], pos[1] + 1.0, pos[2] + 0.2, this.mats.coopRed)
+    const led = this.mkBox(`${id}.led`, { width: 0.2, height: 0.1, depth: 0.06 }, pos[0], pos[1] + 1.6, pos[2] + 0.15, this.mats.coopRed)
     this.breakers.set(id, { id, x: pos[0], y: pos[1], z: pos[2], open: false, lever, led })
     this.coopInfo.set(id, { kind: 'breaker', label: t('prop.breaker'), pos: [pos[0], pos[1], pos[2]], size: [0.6, 1.2, 0.24] })
   }
@@ -1306,10 +1277,7 @@ export class PropsView {
    *  «[ДЕЙСТВИЕ] ОТКРЫТЬ»: space у слива открывает его любому классу
    *  (запрос owner 2026-12-20). */
   private buildDrain(id: string, pos: readonly [number, number, number]): void {
-    const cab = MeshBuilder.CreateBox(`prop.${id}`, { width: 0.4, height: 1, depth: 0.3 }, this.scene)
-    cab.position.set(pos[0], pos[1] + 0.5, pos[2])
-    cab.material = this.mats.body
-    cab.isPickable = false
+    this.mkBox(id, { width: 0.4, height: 1, depth: 0.3 }, pos[0], pos[1] + 0.5, pos[2], this.mats.body)
     const wheel = MeshBuilder.CreateCylinder(`prop.${id}.wheel`, { diameter: 0.36, height: 0.08 }, this.scene)
     wheel.position.set(pos[0], pos[1] + 0.8, pos[2] + 0.2)
     wheel.rotation.x = Math.PI / 2
@@ -1320,10 +1288,7 @@ export class PropsView {
 
   private buildValve(id: string, pos: readonly [number, number, number]): void {
     const ceiling = pos[1] > 5 // v1/v2 под плитой (y≈6.1), v3 под крышей (y≈14.1)
-    const cab = MeshBuilder.CreateBox(`prop.${id}`, { width: 0.5, height: 0.85, depth: 0.3 }, this.scene)
-    cab.position.set(pos[0], pos[1] + 0.425, pos[2])
-    cab.material = this.mats.body
-    cab.isPickable = false
+    this.mkBox(id, { width: 0.5, height: 0.85, depth: 0.3 }, pos[0], pos[1] + 0.425, pos[2], this.mats.body)
     const head = MeshBuilder.CreateCylinder(`prop.${id}.head`, { diameter: 0.42, height: 0.08 }, this.scene)
     // на потолке маховик снизу кабины (тянешь вниз), на стене — сверху
     head.position.set(pos[0], ceiling ? pos[1] - 0.2 : pos[1] + 1.05, pos[2])
@@ -1628,27 +1593,21 @@ export class PropsView {
     // Терминал/радио/switch: высота от реальной точки пропса (как у камер —
     // плейтест). Жёсткие 1F-высоты (1..2.4) делали t3/s3 2 этажа ненаводимыми:
     // луч ловил плиту лавы lv3, лежащую теперь по всему полу комнаты.
-    for (const tm of this.terminals.values()) {
-      boxes.push({ label: t('prop.terminal', { id: tm.id.toUpperCase() }), min: [tm.x - 0.6, tm.y, tm.z - 0.6], max: [tm.x + 0.6, tm.y + 1.4, tm.z + 0.6] })
+    // квадратный столб half×half от точки пропса вверх на h
+    const column = (p: SimpleProp, label: string, half: number, h: number): void => {
+      boxes.push({ label, min: [p.x - half, p.y, p.z - half], max: [p.x + half, p.y + h, p.z + half] })
     }
-    for (const sf of this.safes.values()) {
-      boxes.push({ label: `NETSAFE ${sf.id.toUpperCase()}`, min: [sf.x - 0.6, sf.y, sf.z - 0.6], max: [sf.x + 0.6, sf.y + 1.2, sf.z + 0.6] })
-    }
-    for (const r of this.radios.values()) {
-      boxes.push({ label: t('prop.radio', { id: r.id.toUpperCase() }), min: [r.x - 0.7, r.y, r.z - 0.7], max: [r.x + 0.7, r.y + 2, r.z + 0.7] })
-    }
-    for (const s of this.switches.values()) {
-      boxes.push({ label: `SWITCH ${s.id.toUpperCase()}`, min: [s.x - 0.5, s.y, s.z - 0.5], max: [s.x + 0.5, s.y + 0.9, s.z + 0.5] })
-    }
+    for (const tm of this.terminals.values()) column(tm, t('prop.terminal', { id: tm.id.toUpperCase() }), 0.6, 1.4)
+    for (const sf of this.safes.values()) column(sf, `NETSAFE ${sf.id.toUpperCase()}`, 0.6, 1.2)
+    for (const r of this.radios.values()) column(r, t('prop.radio', { id: r.id.toUpperCase() }), 0.7, 2)
+    for (const s of this.switches.values()) column(s, `SWITCH ${s.id.toUpperCase()}`, 0.5, 0.9)
     for (const g of this.gases.values()) {
       boxes.push({ label: t('prop.gas', { id: g.id.toUpperCase(), state: g.open ? t('prop.gasOpen') : t('prop.gasClosed') }), min: [g.x - g.w / 2, g.y - g.h / 2, g.z - g.d / 2], max: [g.x + g.w / 2, g.y + g.h / 2, g.z + g.d / 2] })
     }
     for (const f of this.fires.values()) {
       boxes.push({ label: t('prop.fire', { id: f.id.toUpperCase(), state: f.open ? t('prop.fireOut') : t('prop.fireOn') }), min: [f.x - f.w / 2, f.y - f.h / 2, f.z - f.d / 2], max: [f.x + f.w / 2, f.y + f.h / 2, f.z + f.d / 2] })
     }
-    for (const v of this.valves.values()) {
-      boxes.push({ label: t('prop.valve', { id: v.id.toUpperCase(), state: v.open ? t('prop.waterOn') : t('prop.waterClosed') }), min: [v.x - 0.5, v.y, v.z - 0.5], max: [v.x + 0.5, v.y + 1.3, v.z + 0.5] })
-    }
+    for (const v of this.valves.values()) column({ id: v.id, x: v.x, y: v.y, z: v.z, radius: 0 }, t('prop.valve', { id: v.id.toUpperCase(), state: v.open ? t('prop.waterOn') : t('prop.waterClosed') }), 0.5, 1.3)
     for (const c of this.cameras.values()) {
       const state =
         c.owner === null
@@ -1884,27 +1843,18 @@ export class PropsView {
     type P = { id: string; label: string; dist: number; range: number; dx: number; dz: number; ty: number }
     const pts: P[] = []
     // §16.7: клавиатура запертой двери — физический ввод кода (любой класс).
-    for (const dc of this.codeDoors.values()) {
-      const ty = dc.y + 1.5
-      if (!sameFloor(ty)) continue
-      pts.push({ id: dc.id, label: t('prop.lock', { id: dc.id.toUpperCase() }), dist: Math.hypot(dc.x - x, dc.z - z), range: TERMINAL_RANGE, dx: dc.x - x, dz: dc.z - z, ty })
+    // lift — высота центра порта над точкой пропса
+    const add = (src: Iterable<SimpleProp>, label: (id: string) => string, lift: number, range: (radius: number) => number): void => {
+      for (const p of src) {
+        const ty = p.y + lift
+        if (!sameFloor(ty)) continue
+        pts.push({ id: p.id, label: label(p.id), dist: Math.hypot(p.x - x, p.z - z), range: range(p.radius), dx: p.x - x, dz: p.z - z, ty })
+      }
     }
-    for (const tm of this.terminals.values()) {
-      const ty = tm.y + 1.5
-      if (!sameFloor(ty)) continue
-      pts.push({ id: tm.id, label: t('prop.terminal', { id: tm.id.toUpperCase() }), dist: Math.hypot(tm.x - x, tm.z - z), range: TERMINAL_RANGE, dx: tm.x - x, dz: tm.z - z, ty })
-    }
-    for (const sf of this.safes.values()) {
-      const ty = sf.y + 1.2
-      if (!sameFloor(ty)) continue
-      pts.push({ id: sf.id, label: `NETSAFE ${sf.id.toUpperCase()}`, dist: Math.hypot(sf.x - x, sf.z - z), range: TERMINAL_RANGE, dx: sf.x - x, dz: sf.z - z, ty })
-    }
-    for (const r of this.radios.values()) {
-      const range = r.radius ?? DEFAULT_RADIO_RANGE
-      const ty = r.y + 1.5
-      if (!sameFloor(ty)) continue
-      pts.push({ id: r.id, label: t('prop.radio', { id: r.id.toUpperCase() }), dist: Math.hypot(r.x - x, r.z - z), range, dx: r.x - x, dz: r.z - z, ty })
-    }
+    add(this.codeDoors.values(), (id) => t('prop.lock', { id: id.toUpperCase() }), 1.5, () => TERMINAL_RANGE)
+    add(this.terminals.values(), (id) => t('prop.terminal', { id: id.toUpperCase() }), 1.5, () => TERMINAL_RANGE)
+    add(this.safes.values(), (id) => `NETSAFE ${id.toUpperCase()}`, 1.2, () => TERMINAL_RANGE)
+    add(this.radios.values(), (id) => t('prop.radio', { id: id.toUpperCase() }), 1.5, (radius) => radius ?? DEFAULT_RADIO_RANGE)
     // (1) в радиусе — выбор как у серверного jackTarget: при конкуренции
     // портов (камера над проёмом двери) побеждает та, НА КОТОРУЮ СМОТРИМ
     // (конус ~25° по 3D-направлению, dir — полный вектор взгляда камеры);
@@ -2126,12 +2076,15 @@ export class PropsView {
   private rebuildMini(): void {
     const out: MiniProp[] = []
     // y — этаж пропса: миникарта коопа показывает один этаж (§18.2)
-    for (const t of this.terminals.values()) out.push({ x: t.x, z: t.z, y: t.y, kind: 'terminal' })
-    for (const sf of this.safes.values()) out.push({ x: sf.x, z: sf.z, y: sf.y, kind: 'safe' })
+    const addPoints = (src: Iterable<SimpleProp>, kind: MiniProp['kind']): void => {
+      for (const p of src) out.push({ x: p.x, z: p.z, y: p.y, kind })
+    }
+    addPoints(this.terminals.values(), 'terminal')
+    addPoints(this.safes.values(), 'safe')
     if (this.physafePos !== null) out.push({ x: this.physafePos.x, z: this.physafePos.z, kind: 'physafe' })
-    for (const b of this.liftBtns.values()) out.push({ x: b.x, z: b.z, y: b.y, kind: 'liftbtn' })
-    for (const r of this.radios.values()) out.push({ x: r.x, z: r.z, y: r.y, kind: 'radio' })
-    for (const s of this.switches.values()) out.push({ x: s.x, z: s.z, y: s.y, kind: 'switch' })
+    addPoints(this.liftBtns.values(), 'liftbtn')
+    addPoints(this.radios.values(), 'radio')
+    addPoints(this.switches.values(), 'switch')
     for (const c of this.cameras.values()) out.push({ x: c.x, z: c.z, y: c.fy, kind: 'camera' })
     for (const d of this.doors.values()) {
       out.push({ x: d.x, z: d.z, y: d.baseY, kind: 'door', open: d.open, axis: d.axis, len: d.len })
@@ -2147,7 +2100,7 @@ export class PropsView {
     for (const v of this.valves.values()) {
       out.push({ x: v.x, z: v.z, y: v.y, kind: 'valve', open: v.open })
     }
-    for (const e of this.empDevs.values()) out.push({ x: e.x, z: e.z, y: e.y, kind: 'emp' })
+    addPoints(this.empDevs.values(), 'emp')
     for (const b of this.breakers.values()) out.push({ x: b.x, z: b.z, y: b.y, kind: 'breaker', open: b.open })
     for (const c of this.coopInfo.values()) {
       if (c.kind === 'archive' || c.kind === 'core') out.push({ x: c.pos[0], z: c.pos[2], y: c.pos[1], kind: c.kind })

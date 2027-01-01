@@ -863,17 +863,8 @@ export class HackView {
     // но её карточка пересоздастся из job при новом джек-ине. Интервалы —
     // остановить (утечка setInterval, §16.4). Контейнер — под ноль:
     // никаких зомби-карточек прошлой сессии.
-    for (const r of this.jobCards) window.clearInterval(r.timer)
-    this.jobCards = []
-    this.cpToasts = []
-    this.scanCards = []
-    this.toasts.replaceChildren()
-    this.logBody.querySelectorAll<HTMLElement>('.hv-log-row').forEach((n) => n.remove())
-    this.logLast = null
-    this.logWide = false
+    this.clearDeckOverlays()
     this.logManual = false
-    this.log.classList.remove('wide')
-    this.logHide()
     // Дедупликаторы тостов-«находок» живут в синглтоне страницы и переживали
     // смерть/реконнект: повторный vulnscan той же цели приходил как «не новое»
     // и тост «УЯЗВИМОСТЬ НАЙДЕНА» глох — выглядело «vulnscan не находит»
@@ -894,6 +885,23 @@ export class HackView {
     this.menuOpen = false
     this.root.classList.remove('hidden')
     this.render()
+  }
+
+  /** Смерть всех одноразовых оверлеев деки: карточки джобов (интервалы
+   *  hex-скрэмбла — остановить, §16.4), тосты и строки лога. Общее у джек-ина
+   *  (зомби-карточки прошлой сессии) и джек-аута (DECRYPT-карточка «51%»
+   *  висела на экране навсегда). */
+  private clearDeckOverlays(): void {
+    for (const r of this.jobCards) window.clearInterval(r.timer)
+    this.jobCards = []
+    this.cpToasts = []
+    this.scanCards = []
+    this.toasts.replaceChildren()
+    this.logBody.querySelectorAll<HTMLElement>('.hv-log-row').forEach((n) => n.remove())
+    this.logLast = null
+    this.logWide = false
+    this.log.classList.remove('wide')
+    this.logHide()
   }
 
   /** Самочинение курсора: в деке указатель принадлежит WM-панелям; если
@@ -937,16 +945,7 @@ export class HackView {
     // Тосты деки умирают с декой (плейтест: после смерти на экране навсегда
     // висела DECRYPT-карточка «51%» — массивы чистились, DOM нет). Интервалы
     // hex-скрэмбла DECRYPT-карточек — тоже.
-    for (const r of this.jobCards) window.clearInterval(r.timer)
-    this.jobCards = []
-    this.cpToasts = []
-    this.scanCards = []
-    this.toasts.replaceChildren()
-    this.logBody.querySelectorAll<HTMLElement>('.hv-log-row').forEach((n) => n.remove())
-    this.logLast = null
-    this.logWide = false
-    this.log.classList.remove('wide')
-    this.logHide()
+    this.clearDeckOverlays()
     this.sparkRefs = []
     this.progLists = []
     this.netmapBoxes = []
@@ -1395,8 +1394,7 @@ export class HackView {
     // на D1 — цифры работают на D1», а не на последнюю цель с карты (фикс
     // плейтеста: софт уходил на S1, с которого открыли таб). На деке цель —
     // выбранная на карте сети, как раньше.
-    const pane = this.panes[this.activePane]
-    const tabDev = pane !== undefined ? (this.tabs.find((t) => t.key === pane.tabKey)?.dev ?? null) : null
+    const tabDev = this.activeTabDev()
     if (e.code === 'Digit1') {
       e.preventDefault()
       this.runProgAt('portscan', tabDev)
@@ -1597,12 +1595,17 @@ export class HackView {
 
   // ── команда данных `data` (§19.2) ───────────────────────────────────────
 
+  /** Устройство АКТИВНОГО таба (дека → null). */
+  private activeTabDev(): string | null {
+    const pane = this.panes[this.activePane]
+    return pane !== undefined ? (this.tabs.find((t) => t.key === pane.tabKey)?.dev ?? null) : null
+  }
+
   /** Контекст данных (§19.2, плейтест: «жму data ls — а оно на деке, хотя
    *  T1 затроянен»): устройство активного таба → выбранная на карте цель →
    *  дека. Как у остального софта: цель — то, на что жал. */
   private dataCtxHost(): string {
-    const pane = this.panes[this.activePane]
-    const dev = pane !== undefined ? (this.tabs.find((t) => t.key === pane.tabKey)?.dev ?? null) : null
+    const dev = this.activeTabDev()
     if (dev !== null) return dev
     if (this.target !== null) return this.target
     return 'deck'
@@ -1699,7 +1702,7 @@ export class HackView {
     const active = this.dataCtxHost()
     const srcs = this.dataSources()
     const hits = srcs.filter((s) => find(s.items) !== undefined)
-    const pick = hits.find((s) => s.host === active) ?? hits.find((s) => s.host === 'deck')
+    const pick = this.pickDataSrc(hits, active)
     if (pick !== undefined) return { host: pick.host, key: name }
     if (hits.length === 1) return { host: hits[0].host, key: name }
     if (hits.length > 1) {
@@ -1718,11 +1721,7 @@ export class HackView {
     if (pal === null) return
     if (host !== 'deck') this.target = host
     if (pal.input !== null && pal.input.value.trim() !== raw) pal.input.value = raw
-    if (this.cmdHistory[this.cmdHistory.length - 1] !== raw && raw !== '') {
-      this.cmdHistory.push(raw)
-      if (this.cmdHistory.length > 20) this.cmdHistory.shift()
-    }
-    this.histIdx = 0
+    this.pushCmdHistory(raw)
     this.paletteLs = host
     this.paletteSel = -1
     this.updatePalette()
@@ -1734,13 +1733,9 @@ export class HackView {
     const pal = this.palette
     if (pal === null || pal.input === null) return
     const a = args.map((t) => t.toLowerCase())
-    let host: string | null = prefixHost
-    let i = 0
-    if (host === null && a.length > 0 && this.dataHostAt(a[0]) !== null) {
-      host = this.dataHostAt(a[0])
-      i = 1
-    }
-    const sub = a[i] !== undefined && (DATA_SUBS as readonly string[]).includes(a[i]) ? (a[i] as DataSub) : undefined
+    const { host: h0, i } = this.dataCmdHead(a, prefixHost)
+    let host = h0
+    const sub = this.dataSubAt(a[i])
     if (sub === undefined) {
       // `data [host]` без подкоманды = ls (кнопка 7 даёт ровно это)
       if (a.length - i === 0) {
@@ -2031,11 +2026,7 @@ export class HackView {
   }
 
   private pushHistoryClose(raw: string): void {
-    if (this.cmdHistory[this.cmdHistory.length - 1] !== raw && raw !== '') {
-      this.cmdHistory.push(raw)
-      if (this.cmdHistory.length > 20) this.cmdHistory.shift()
-    }
-    this.histIdx = 0
+    this.pushCmdHistory(raw)
     this.closePalette()
   }
 
@@ -2582,13 +2573,10 @@ export class HackView {
    *  с подсказкой готовности (та же логика, что у второго токена строки). */
   private paletteTreeProgs(pal: NonNullable<HackView['palette']>, dev: string): void {
     const { list } = pal
-    const back = el('button', 'hv-pal-cand hv-pal-back')
-    back.append(txt('span', 'hv-pal-name', t('hv.back')), txt('span', 'hv-pal-hintc', t('hv.devices')))
-    back.addEventListener('click', () => {
+    this.paletteTreeBack(list, t('hv.devices'), () => {
       this.paletteDev = null
       this.updatePalette()
     })
-    list.append(back)
     const d = this.devices.get(dev)
     // §19.2: свои данные на устройстве — уровень items (CP → приёмник / RM)
     const items = this.dataHostItems(dev)
@@ -2625,22 +2613,29 @@ export class HackView {
     this.runProgAt(prog, dev)
   }
 
+  /** Кнопка «назад» уровня дерева палитры: подсказка справа — куда ведёт. */
+  private paletteTreeBack(list: HTMLElement, hint: string, onBack: () => void): void {
+    const back = el('button', 'hv-pal-cand hv-pal-back')
+    back.append(txt('span', 'hv-pal-name', t('hv.back')), txt('span', 'hv-pal-hintc', hint))
+    back.addEventListener('click', onBack)
+    list.append(back)
+  }
+
+  /** Шапка ls-листинга: подпись хоста + занятая память (если известна). */
+  private dataLsHead(host: string): HTMLElement {
+    const mem = this.dataHostMem(host)
+    return txt('div', 'hv-pal-lshead', `${this.dataHostLabel(host)}${mem !== '' ? ` · MEM ${mem}` : ''}`)
+  }
+
   /** Уровень items дерева (touch, §19.2): назад + шапка MEM + строки данных
    *  с кнопками CP (→ приёмник) и 🗑 RM (сразу). */
   private paletteTreeItems(pal: NonNullable<HackView['palette']>, host: string): void {
     const { list } = pal
-    const back = el('button', 'hv-pal-cand hv-pal-back')
-    back.append(
-      txt('span', 'hv-pal-name', t('hv.back')),
-      txt('span', 'hv-pal-hintc', host === 'deck' ? t('hv.root') : t('hv.programs')),
-    )
-    back.addEventListener('click', () => {
+    this.paletteTreeBack(list, host === 'deck' ? t('hv.root') : t('hv.programs'), () => {
       this.paletteDataHost = null
       this.updatePalette()
     })
-    list.append(back)
-    const mem = this.dataHostMem(host)
-    list.append(txt('div', 'hv-pal-lshead', `${this.dataHostLabel(host)}${mem !== '' ? ` · MEM ${mem}` : ''}`))
+    list.append(this.dataLsHead(host))
     const items = this.dataHostItems(host)
     if (items.length === 0) {
       list.append(txt('div', 'hv-dim', t('hv.noData')))
@@ -2696,13 +2691,10 @@ export class HackView {
     const item = this.paletteDataItem
     if (item === null) return
     const { list } = pal
-    const back = el('button', 'hv-pal-cand hv-pal-back')
-    back.append(txt('span', 'hv-pal-name', t('hv.back')), txt('span', 'hv-pal-hintc', t('hv.data')))
-    back.addEventListener('click', () => {
+    this.paletteTreeBack(list, t('hv.data'), () => {
       this.paletteDataItem = null
       this.updatePalette()
     })
-    list.append(back)
     list.append(txt('div', 'hv-pal-lshead', `${item.prog.toUpperCase()} ${item.key.toUpperCase()} → ?`))
     if (item.host !== 'deck') {
       const deck = el('button', 'hv-pal-cand hv-pal-dev')
@@ -2860,23 +2852,56 @@ export class HackView {
     if (h !== null) return this.dataHostItems(h).some((it) => it.n === name) ? h : null
     const active = this.dataCtxHost()
     const srcs = this.dataSources().filter((s) => s.items.some((it) => it.n === name))
-    const pick = srcs.find((s) => s.host === active) ?? srcs.find((s) => s.host === 'deck')
+    const pick = this.pickDataSrc(srcs, active)
     if (pick !== undefined) return pick.host
     return srcs.length === 1 ? srcs[0].host : null
+  }
+
+  /** Из источников с искомым ключом — активный таб, иначе дека. */
+  private pickDataSrc(
+    hits: readonly { host: string; items: readonly DataItem[] }[],
+    active: string,
+  ): { host: string; items: readonly DataItem[] } | undefined {
+    return hits.find((s) => s.host === active) ?? hits.find((s) => s.host === 'deck')
+  }
+
+  /** Хост и позиция подкоманды в токенах после `data` (или после него в
+   *  обратном порядке «t1 data …»): ведущий токен — хост, если он
+   *  адресуется и префиксного хоста нет. */
+  private dataCmdHead(a: readonly string[], prefixHost: string | null): { host: string | null; i: number } {
+    let host = prefixHost
+    let i = 0
+    if (host === null && a.length > 0) {
+      const h = this.dataHostAt(a[0])
+      if (h !== null) {
+        host = h
+        i = 1
+      }
+    }
+    return { host, i }
+  }
+
+  /** Токен — подкоманда data (иначе undefined). */
+  private dataSubAt(tok: string | undefined): DataSub | undefined {
+    return tok !== undefined && (DATA_SUBS as readonly string[]).includes(tok) ? (tok as DataSub) : undefined
+  }
+
+  /** Сырая команда в историю (без повтора подряд и пустых) + сброс
+   *  навигации по истории. */
+  private pushCmdHistory(raw: string): void {
+    if (this.cmdHistory[this.cmdHistory.length - 1] !== raw && raw !== '') {
+      this.cmdHistory.push(raw)
+      if (this.cmdHistory.length > 20) this.cmdHistory.shift()
+    }
+    this.histIdx = 0
   }
 
   /** Кандидаты аргументов `data …` (§19.2): [host] sub key [dst]. prev —
    *  уже введённые токены после 'data', q — дописываемый; prefixHost — хост
    *  из порядка «t1 data …». */
   private dataCands(prev: string[], q: string, prefixHost: string | null): PalCand[] {
-    let host = prefixHost
-    let i = 0
-    if (host === null && prev.length > 0 && this.dataHostAt(prev[0]) !== null) {
-      host = this.dataHostAt(prev[0])
-      i = 1
-    }
-    const sub =
-      prev[i] !== undefined && (DATA_SUBS as readonly string[]).includes(prev[i]) ? (prev[i] as DataSub) : undefined
+    const { host, i } = this.dataCmdHead(prev, prefixHost)
+    const sub = this.dataSubAt(prev[i])
     if (sub === undefined) {
       if (host !== null) return this.dataSubCands(q)
       return [...this.dataHostCands(q, false), ...this.dataSubCands(q)]
@@ -2910,8 +2935,7 @@ export class HackView {
     }))
     if (this.paletteSel >= items.length) this.paletteSel = items.length - 1
     pal.list.replaceChildren()
-    const mem = this.dataHostMem(host)
-    pal.list.append(txt('div', 'hv-pal-lshead', `${this.dataHostLabel(host)}${mem !== '' ? ` · MEM ${mem}` : ''}`))
+    pal.list.append(this.dataLsHead(host))
     if (!owner) {
       // Доступ — это ошибка, а не подсказка: красным (плейтест: «надо красным
       // показать, что для данных нужен trojan на цели»)
@@ -2933,6 +2957,52 @@ export class HackView {
       pal.list.append(row)
     })
     pal.list.append(txt('div', 'hv-pal-more', IS_TOUCH ? t('hv.lsTapHint') : t('hv.lsKeyHint')))
+  }
+
+  /** Устройства, подходящие под дописываемый префикс, по id. */
+  private matchingDevs(q: string): ScanDevice[] {
+    return [...this.devices.values()]
+      .filter((d) => this.devMatch(d, q))
+      .sort((a, b) => (a.id < b.id ? -1 : 1))
+  }
+
+  /** Кандидат DECRYPT, если `q` — его префикс (в т.ч. пустой). */
+  private decryptCands(q: string): PalCand[] {
+    return q === '' || 'decrypt'.startsWith(q)
+      ? [{ kind: 'decryptcmd', text: 'decrypt', label: 'DECRYPT', hint: t('hv.decryptHint') }]
+      : []
+  }
+
+  /** Items хоста как кандидаты reverse-формы (item первым токеном, §19.2). */
+  private revItemCands(items: readonly DataItem[], host: string): PalCand[] {
+    return items.map((it) => ({
+      kind: 'item' as const,
+      text: this.itemText(it.n, host),
+      dev: host,
+      data: it.n,
+      label: this.itemLabel(it, true),
+      hint: host === 'deck' ? t('hv.atDeck') : `@${host.toUpperCase()}`,
+    }))
+  }
+
+  /** Первый токен — программа (или data) и НЕ устройство: порядок
+   *  «prog dev» (плейтест M4). */
+  private isProgFirstTok(tok: string): boolean {
+    return (
+      tok !== '' &&
+      (paletteProgs().some((p) => p.startsWith(tok)) || DATA_CMD.startsWith(tok)) &&
+      ![...this.devices.values()].some((d) => this.devMatch(d, tok))
+    )
+  }
+
+  /** Дописать выбор кандидата в строку палитры: дополняемый токен
+   *  paletteTok заменяется текстом (+ пробел — следующий Tab дополнит
+   *  следующий токен). */
+  private palPutTok(input: HTMLInputElement, text: string): void {
+    const tokens = input.value.trim().split(/\s+/).filter((t) => t !== '')
+    const parts = tokens.slice(0, Math.min(this.paletteTok, tokens.length))
+    parts.push(text)
+    input.value = `${parts.join(' ')} `
   }
 
   private updatePalette(): void {
@@ -2971,11 +3041,7 @@ export class HackView {
     const isTabMode = this.paletteMode === 'tab'
     // Обратный порядок токенов (плейтест M4): первый токен совпадает с
     // программой (теперь и data, §19.2) и НЕ совпадает ни с устройством.
-    const progFirst =
-      !isTabMode &&
-      dq !== '' &&
-      (paletteProgs().some((p) => p.startsWith(dq)) || DATA_CMD.startsWith(dq)) &&
-      ![...this.devices.values()].some((d) => this.devMatch(d, dq))
+    const progFirst = !isTabMode && this.isProgFirstTok(dq)
     // Подкоманда данных первым токеном («/cp», «/decrypt» на объекте):
     // forward-форма `cp <ключ> [приёмник]` — грамматика как у хвоста
     // `data …` (владелец 2026-11-20 «cp это команда же»: выбор ключа больше
@@ -3000,9 +3066,7 @@ export class HackView {
     if (isTabMode || (!progFirst && !dataMode && !revMode && !subFirst && this.paletteTok === 0)) {
       // Первый токен (порядок «dev prog» / режим таба): устройства, потом
       // программы + DATA, в хвосте — items активного таба (reverse §19.2).
-      const devs = [...this.devices.values()]
-        .filter((d) => this.devMatch(d, dq))
-        .sort((a, b) => (a.id < b.id ? -1 : 1))
+      const devs = this.matchingDevs(dq)
       for (const d of devs) {
         cands.push({
           kind: 'dev',
@@ -3021,19 +3085,8 @@ export class HackView {
         if (dq === '' || DATA_CMD.startsWith(dq)) {
           cands.push({ kind: 'datacmd', text: DATA_CMD, label: 'DATA', hint: t('hv.dataHint') })
         }
-        if (dq === '' || 'decrypt'.startsWith(dq)) {
-          cands.push({ kind: 'decryptcmd', text: 'decrypt', label: 'DECRYPT', hint: t('hv.decryptHint') })
-        }
-        for (const it of revItems) {
-          cands.push({
-            kind: 'item',
-            text: this.itemText(it.n, activeHost),
-            dev: activeHost,
-            data: it.n,
-            label: this.itemLabel(it, true),
-            hint: activeHost === 'deck' ? t('hv.atDeck') : `@${activeHost.toUpperCase()}`,
-          })
-        }
+        cands.push(...this.decryptCands(dq))
+        cands.push(...this.revItemCands(revItems, activeHost))
       }
     } else if (progFirst && this.paletteTok === 0) {
       // Первый токен (порядок «prog dev»): программы + DATA; Enter уже сейчас
@@ -3067,19 +3120,7 @@ export class HackView {
       if (this.paletteTok === 0) {
         // «de…» — и item, и команда decrypt: item-префикс не должен
         // вытеснять команду из списка.
-        if ('decrypt'.startsWith(dq)) {
-          cands.push({ kind: 'decryptcmd', text: 'decrypt', label: 'DECRYPT', hint: t('hv.decryptHint') })
-        }
-        for (const it of revItems) {
-          cands.push({
-            kind: 'item',
-            text: this.itemText(it.n, activeHost),
-            dev: activeHost,
-            data: it.n,
-            label: this.itemLabel(it, true),
-            hint: activeHost === 'deck' ? t('hv.atDeck') : `@${activeHost.toUpperCase()}`,
-          })
-        }
+        cands.push(...this.decryptCands(dq), ...this.revItemCands(revItems, activeHost))
       } else if (this.paletteTok === 1) {
         cands.push(...this.dataSubCands(pq, ['cp', 'mv', 'rm', 'decrypt']))
       } else {
@@ -3115,9 +3156,7 @@ export class HackView {
       }
     } else if (progFirst) {
       // Второй токен (порядок «prog dev»): список целей с владельцем.
-      const devs = [...this.devices.values()]
-        .filter((d) => this.devMatch(d, pq))
-        .sort((a, b) => (a.id < b.id ? -1 : 1))
+      const devs = this.matchingDevs(pq)
       for (const d of devs) {
         cands.push({
           kind: 'dev',
@@ -3227,14 +3266,8 @@ export class HackView {
       // ls: строка остаётся «data <host> ls», Esc/Enter работают как раньше
       this.updatePalette()
       return
-    } else {
-      // Дополняемый токен paletteTok заменяем кандидатом (+ пробел — следующий
-      // Tab дополнит следующий токен); грамматика data — та же схема (§19.2).
-      const tokens = pal.input.value.trim().split(/\s+/).filter((t) => t !== '')
-      const parts = tokens.slice(0, Math.min(this.paletteTok, tokens.length))
-      parts.push(c.text)
-      pal.input.value = `${parts.join(' ')} `
     }
+    this.palPutTok(pal.input, c.text)
     pal.input.setSelectionRange(pal.input.value.length, pal.input.value.length)
     // Программная правка строки не бросает input-событие, поэтому выделение
     // не сбрасывается — updatePalette просто перерисует список с ним.
@@ -3329,9 +3362,7 @@ export class HackView {
         this.updatePalette()
         return
       }
-      const parts = tokens.slice(0, Math.min(this.paletteTok, tokens.length))
-      parts.push(sel.text)
-      pal.input.value = `${parts.join(' ')} `
+      this.palPutTok(pal.input, sel.text)
       this.paletteSel = -1
       this.updatePalette()
       return
@@ -3450,10 +3481,7 @@ export class HackView {
     }
     // Порядок токенов — тот же детектор, что в updatePalette: первый токен,
     // совпадающий с программой и не с устройством, — это «prog dev».
-    const progFirst =
-      t0 !== '' &&
-      (paletteProgs().some((p) => p.startsWith(t0)) || DATA_CMD.startsWith(t0)) &&
-      ![...this.devices.values()].some((d) => this.devMatch(d, t0))
+    const progFirst = this.isProgFirstTok(t0)
     // Цель: выделенный кандидат-устройство; иначе — токен цели своего
     // порядка (второй в «prog dev», первый в «dev prog»).
     let dev: string | null = null
@@ -3494,15 +3522,9 @@ export class HackView {
       this.toast(t('hv.noSuchProg'))
       return
     }
-    if (this.cmdHistory[this.cmdHistory.length - 1] !== raw && raw !== '') {
-      this.cmdHistory.push(raw)
-      if (this.cmdHistory.length > 20) this.cmdHistory.shift()
-    }
-    this.histIdx = 0
-    this.closePalette()
+    this.pushHistoryClose(raw)
     this.runProgAt(prog, dev)
   }
-
   private push(key: 'cpu' | 'npu' | 'ram' | 'net', v: number): void {
     const a = this.hist[key]
     a.push(Math.max(0, v))
@@ -3512,9 +3534,7 @@ export class HackView {
   // ── отрисовка ───────────────────────────────────────────────────────────
 
   private tabTitle(tab: Tab): string {
-    if (tab.dev === null) return t('hv.deck')
-    const d = this.devices.get(tab.dev)
-    return `${tab.dev.toUpperCase()} ${d !== undefined ? KIND_LABEL[d.kind] : ''}`.trim()
+    return tab.dev === null ? t('hv.deck') : this.dataHostLabel(tab.dev)
   }
 
   private ownerLabel(owner: number | null): string {
@@ -3797,20 +3817,23 @@ export class HackView {
     // owner 2026-12-29: кружок с легендой — сама граница кнопки, а не
     // отдельный ореол внутри: радиус 18 — край 40px-кнопки, стиль ореола
     // программы (цвет/пунктир) идёт по ободу
-    const halo = DOCK_HALO[prog] ?? 'svg-scan'
     const s = svgEl('svg')
     s.setAttribute('width', '40')
     s.setAttribute('height', '40')
     s.setAttribute('viewBox', '-20 -20 40 40')
     s.classList.add('hv-ring-legend')
+    s.append(this.haloCircle(prog))
+    return s
+  }
+
+  /** Кружок-ореол программы: класс из DOCK_HALO, для пары — свой цвет
+   *  обводки (атрибут stroke). */
+  private haloCircle(prog: string): SVGElement {
+    const halo = DOCK_HALO[prog] ?? 'svg-scan'
     const c = svgEl('circle')
-    c.setAttribute('cx', '0')
-    c.setAttribute('cy', '0')
-    c.setAttribute('r', '18')
     c.classList.add(typeof halo === 'string' ? halo : halo[0])
     if (typeof halo !== 'string') c.setAttribute('stroke', halo[1])
-    s.append(c)
-    return s
+    return c
   }
 
   private hideRing(): void {
@@ -3924,21 +3947,19 @@ export class HackView {
   private dockBtn(key: string, name: string, prog: string, onClick: () => void): HTMLButtonElement {
     const b = el('button', 'hv-btn')
     const k = el('span', 'hv-key')
-    const halo = DOCK_HALO[prog] ?? 'svg-scan'
+    const half = DOCK_KEY_HALF
     const s = svgEl('svg')
-    const R = (DOCK_R[prog] ?? NM_R.vulned) * DOCK_RING_K
+    const c = this.haloCircle(prog)
     // коробочка ОДИНАКОВАЯ на все кнопки — по самому большому кольцу
     // (firewall): иначе цифры стоят лесенкой (owner 2026-12-26)
-    const half = DOCK_KEY_HALF
     s.setAttribute('width', String(half * 2))
     s.setAttribute('height', String(half * 2))
     s.setAttribute('class', 'hv-key-halo')
-    const c = svgEl('circle')
+    // Радиус зависит от программы (DOCK_R), центр — в середине коробочки.
+    const R = (DOCK_R[prog] ?? NM_R.vulned) * DOCK_RING_K
     c.setAttribute('cx', String(half))
     c.setAttribute('cy', String(half))
     c.setAttribute('r', String(R))
-    c.classList.add(typeof halo === 'string' ? halo : halo[0])
-    if (typeof halo !== 'string') c.setAttribute('stroke', halo[1])
     s.append(c)
     // px обязателен: значение без единиц браузер отбрасывает, коробочка
     // оставалась 22px и кружок большего радиуса уезжал от цифры
@@ -3975,6 +3996,63 @@ export class HackView {
     return wrap
   }
 
+  /** Каркас панели управляемого устройства (§14.2): обёртка + строка статуса. */
+  private doorPaneHead(): { wrap: HTMLElement; status: HTMLElement } {
+    const wrap = el('div', 'door-ui')
+    const status = el('div', 'door-status')
+    wrap.append(status)
+    return { wrap, status }
+  }
+
+  /** Строка «ВЛАДЕЛЕЦ: …» в панели устройства. */
+  private ownerRow(owner: number | null): HTMLElement {
+    const row = el('div', 'door-owner')
+    row.append(t('hv.ownerPrefix'), this.ownerSpan(owner))
+    return row
+  }
+
+  /** Кнопка устройства, шлющая ctrl toggle (сервер валидирует). */
+  private ctrlBtn(dev: string, label: string, disabled = false): HTMLButtonElement {
+    const btn = el('button', 'hv-btn door-toggle')
+    btn.textContent = label
+    btn.disabled = disabled
+    btn.addEventListener('click', () => this.deps.send({ t: 'ctrl', dev, action: 'toggle' }))
+    return btn
+  }
+
+  /** [ПРОБЕЛ] — подсказка клавиатуры; на touch кнопка тапается (§15.2). */
+  private toggleLbl(owner: number | null): string {
+    return owner === this.myId && !IS_TOUCH ? t('hv.toggleSpace') : 'TOGGLE'
+  }
+
+  /** ROOTKIT рядом с TOGGLE (§18.7, ред. 2026-12-22): перепрошивка
+   *  дроида, оглушённого ЭТИМ устройством («а-ля switch», owner). */
+  private rootkitBtn(dev: string): HTMLButtonElement {
+    const rk = el('button', 'hv-btn door-toggle')
+    rk.textContent = 'ROOTKIT'
+    rk.addEventListener('click', () => this.runProgAt('rootkit', dev))
+    return rk
+  }
+
+  /** Панель TOGGLE-устройства (дверь/газ/клапан/выключатель, ловушка):
+   *  каркас + владелец + кнопка [ПРОБЕЛ]/TOGGLE, активная только у своего
+   *  (ctrl валидирует сервер, это только UX). */
+  private doorTogglePane(d: ScanDevice, dev: string): { wrap: HTMLElement; status: HTMLElement; btn: HTMLButtonElement } {
+    const { wrap, status } = this.doorPaneHead()
+    wrap.append(this.ownerRow(d.owner))
+    const btn = this.ctrlBtn(dev, this.toggleLbl(d.owner), d.owner !== this.myId)
+    wrap.append(btn)
+    return { wrap, status, btn }
+  }
+
+  /** Панель устройства собрана: в DOM, затем панель наблюдения и (на тапе)
+   *  док запуска (§15.31/§15.33). */
+  private devPaneDone(body: HTMLElement, wrap: HTMLElement, dev: string, d: ScanDevice): void {
+    body.append(wrap)
+    this.appendWatchPanel(body, dev, d)
+    if (IS_TOUCH) this.attachPaneDock(body, dev)
+  }
+
   private buildDevicePane(body: HTMLElement, dev: string): void {
     const d = this.devices.get(dev)
     if (d === undefined) {
@@ -3987,110 +4065,61 @@ export class HackView {
     // Кооп §18.6: ЭМИ-излучатель — кнопка импульса (доступна команде
     // владельца: режим командный, сервер валидирует).
     if (d.kind === 'emp') {
-      const wrap = el('div', 'door-ui')
-      const status = el('div', 'door-status')
-      wrap.append(status)
-      const empOwn = el('div', 'door-owner')
-      empOwn.append(t('hv.ownerPrefix'), this.ownerSpan(d.owner))
-      wrap.append(empOwn)
-      const btn = el('button', 'hv-btn door-toggle')
-      btn.textContent = t('hv.empPulse')
-      btn.addEventListener('click', () => this.deps.send({ t: 'ctrl', dev, action: 'toggle' }))
-      wrap.append(btn)
-      // §18.7 (ред. 2026-12-22): ROOTKIT рядом с импульсом — перепрошивка
-      // дроида, оглушённого ЭТИМ излучателем («а-ля switch», owner)
-      const rk = el('button', 'hv-btn door-toggle')
-      rk.textContent = 'ROOTKIT'
-      rk.addEventListener('click', () => this.runProgAt('rootkit', dev))
-      wrap.append(rk)
+      const { wrap, status } = this.doorPaneHead()
+      wrap.append(this.ownerRow(d.owner))
+      const btn = this.ctrlBtn(dev, t('hv.empPulse'))
+      wrap.append(btn, this.rootkitBtn(dev))
       if (d.owner === 0) {
         wrap.append(txt('div', 'hv-dim', t('hv.needTrojan')))
       } else {
         wrap.append(txt('div', 'hv-dim', t('hv.empHelp')))
       }
       wrap.append(txt('div', 'hv-dim', t('hv.rootkitHelp')))
-      body.append(wrap)
       this.doorRefs.push({ dev, kind: 'emp', status, btn })
-      this.appendWatchPanel(body, dev, d)
-      if (IS_TOUCH) this.attachPaneDock(body, dev) // §15.31/§15.33
+      this.devPaneDone(body, wrap, dev, d)
       return
     }
     // Кооп §18.2: switch, управляющий выдвижным мостом (сама платформа —
     // физика, не сеть), — кнопка «убрать/выдвинуть» у владельца switch.
     const bridgeCtl = this.bridges.get(dev)
     if (d.kind === 'switch' && bridgeCtl !== undefined) {
-      const wrap = el('div', 'door-ui')
-      const status = el('div', 'door-status')
-      wrap.append(status)
-      const btn = el('button', 'hv-btn door-toggle')
-      btn.textContent = t('hv.bridgeToggle')
-      btn.disabled = d.owner !== this.myId
-      btn.addEventListener('click', () => this.deps.send({ t: 'ctrl', dev, action: 'toggle' }))
+      const { wrap, status } = this.doorPaneHead()
+      const btn = this.ctrlBtn(dev, t('hv.bridgeToggle'), d.owner !== this.myId)
       wrap.append(btn)
       if (d.owner !== this.myId) {
         wrap.append(txt('div', 'hv-dim', t('hv.bridgeNeedTrojan')))
       }
-      body.append(wrap)
       this.doorRefs.push({ dev, kind: 'bridge', status, btn, bridge: bridgeCtl })
-      this.appendWatchPanel(body, dev, d)
-      if (IS_TOUCH) this.attachPaneDock(body, dev) // §15.31/§15.33
+      this.devPaneDone(body, wrap, dev, d)
       return
     }
     // Кооп §18.8: контроллер ловушки — TOGGLE = обездвижить/включить (сервер:
     // ctrl на trapKinds); срабатывание автономное (зона/датчик/джек-ин),
     // поэтому в панели подсказка, а не «триггер».
     if (isTrapKind(d.kind) || d.kind === 'drain') {
-      const wrap = el('div', 'door-ui')
-      const status = el('div', 'door-status')
-      wrap.append(status)
-      const own = el('div', 'door-owner')
-      own.append(t('hv.ownerPrefix'), this.ownerSpan(d.owner))
-      wrap.append(own)
-      const btn = el('button', 'hv-btn door-toggle')
-      btn.textContent = d.owner === this.myId && !IS_TOUCH ? t('hv.toggleSpace') : 'TOGGLE'
-      btn.disabled = d.owner !== this.myId // ctrl валидирует сервер, это только UX
-      btn.addEventListener('click', () => this.deps.send({ t: 'ctrl', dev, action: 'toggle' }))
-      wrap.append(btn)
+      const { wrap, status, btn } = this.doorTogglePane(d, dev)
       // §18.7 (ред. 2026-12-22): на табе ЭМИ-ловушки — ROOTKIT оглушённых
       // дроида в радиусе ловушки (остальным ловушкам кнопка не нужна:
       // они не оглушают)
       if (ROOTKIT_DEV_KINDS.has(d.kind)) {
-        const rk = el('button', 'hv-btn door-toggle')
-        rk.textContent = 'ROOTKIT'
-        rk.addEventListener('click', () => this.runProgAt('rootkit', dev))
-        wrap.append(rk)
+        wrap.append(this.rootkitBtn(dev))
       }
       if (d.owner !== this.myId) {
         wrap.append(txt('div', 'hv-dim', t('hv.needTrojan')))
       }
       wrap.append(txt('div', 'hv-dim', d.kind === 'drain' ? t('hv.drainHelp') : t('hv.trapHelp')))
       if (ROOTKIT_DEV_KINDS.has(d.kind)) wrap.append(txt('div', 'hv-dim', t('hv.rootkitHelp')))
-      body.append(wrap)
       this.doorRefs.push({ dev, kind: d.kind, status, btn })
-      this.appendWatchPanel(body, dev, d)
-      if (IS_TOUCH) this.attachPaneDock(body, dev)
+      this.devPaneDone(body, wrap, dev, d)
       return
     }
     if (d.kind === 'door' || d.kind === 'gas' || d.kind === 'valve' || d.kind === 'breaker') {
-      const wrap = el('div', 'door-ui')
-      const status = el('div', 'door-status')
-      wrap.append(status)
-      const doorOwn = el('div', 'door-owner')
-      doorOwn.append(t('hv.ownerPrefix'), this.ownerSpan(d.owner))
-      wrap.append(doorOwn)
-      const btn = el('button', 'hv-btn door-toggle')
-      // [ПРОБЕЛ] — подсказка клавиатуры; на touch кнопка тапается (§15.2)
-      btn.textContent = d.owner === this.myId && !IS_TOUCH ? t('hv.toggleSpace') : 'TOGGLE'
-      btn.disabled = d.owner !== this.myId // ctrl валидирует сервер, это только UX
-      btn.addEventListener('click', () => this.deps.send({ t: 'ctrl', dev, action: 'toggle' }))
-      wrap.append(btn)
+      const { wrap, status, btn } = this.doorTogglePane(d, dev)
       if (d.owner !== this.myId) {
         wrap.append(txt('div', 'hv-dim', t('hv.needTrojan')))
       }
-      body.append(wrap)
       this.doorRefs.push({ dev, kind: d.kind, status, btn })
-      this.appendWatchPanel(body, dev, d)
-      if (IS_TOUCH) this.attachPaneDock(body, dev) // §15.31/§15.33
+      this.devPaneDone(body, wrap, dev, d)
       return
     }
     if (d.kind === 'camera') {
@@ -4250,9 +4279,7 @@ export class HackView {
         wrap.append(camOwn)
         wrap.append(txt('div', 'hv-dim', t('hv.needTrojan')))
       }
-      body.append(wrap)
-      this.appendWatchPanel(body, dev, d)
-      if (IS_TOUCH) this.attachPaneDock(body, dev) // §15.31/§15.33
+      this.devPaneDone(body, wrap, dev, d)
       return
     }
     const info = el('div', 'dev-info')
@@ -4370,14 +4397,12 @@ export class HackView {
       info.append(r)
     }
     info.append(txt('div', 'hv-dim', t('hv.noControllers')))
-    body.append(info)
-    this.appendWatchPanel(body, dev, d)
     // §15.31 (ревебр owner: «и чё, как тут мне теперь сделать vulnscan,
     // portscan?»): на тапе в табе устройства контент не лезет без дока —
     // ряд кнопок пристыкован к табам (door/cam/generic). ЦЕЛЬ = это
     // устройство (контекст, не глобальный this.target), палитра открывается
     // сразу на уровне его программ.
-    if (IS_TOUCH) this.attachPaneDock(body, dev)
+    this.devPaneDone(body, info, dev, d)
   }
 
   /** §15.33 (ревебр owner: «надо вертикальный скролл более явно показывать»):
@@ -5268,26 +5293,29 @@ export class HackView {
     const placed: NmRect[] = []
     // Прямоуголки заголовков полос «ЭN» — препятствия для слотов подписей.
     const titleRects: NmRect[] = []
+    // Полупрозрачная тёмная плашка под подпись узла, чтобы текст не перебивал
+    // соседние узлы/подписи (плейтест M3).
+    const plate = (rect: NmRect): SVGElement => {
+      const r = svgEl('rect')
+      r.setAttribute('x', String(rect.x0))
+      r.setAttribute('y', String(rect.y0))
+      r.setAttribute('width', String(rect.x1 - rect.x0))
+      r.setAttribute('height', String(rect.y1 - rect.y0))
+      r.setAttribute('rx', '2')
+      r.classList.add('svg-label-plate')
+      svg.append(r)
+      return r
+    }
     // Подпись без явно заданной плашки — по центру (x, baseline y).
     // С плашкой (узлы) — позицию подбирает nmPlaceLabel: слот, где подпись
     // не наезжает на кружки узлов и соседние подписи.
-    const label = (x: number, y: number, text: string, cls: string, plate?: { rect: NmRect; fs: number }): void => {
-      // Подложка под подпись узла: полупрозрачная тёмная плашка, чтобы
-      // текст не перебивал соседние узлы/подписи (плейтест M3).
-      if (plate !== undefined) {
-        const fs = plate.fs
-        const { rect } = plate
+    const label = (x: number, y: number, text: string, cls: string, plateSpec?: { rect: NmRect; fs: number }): void => {
+      if (plateSpec !== undefined) {
+        const fs = plateSpec.fs
+        const { rect } = plateSpec
         x = (rect.x0 + rect.x1) / 2
         y = rect.y0 + fs
-        const w = rect.x1 - rect.x0
-        const r = svgEl('rect')
-        r.setAttribute('x', String(rect.x0))
-        r.setAttribute('y', String(rect.y0))
-        r.setAttribute('width', String(w))
-        r.setAttribute('height', String(rect.y1 - rect.y0))
-        r.setAttribute('rx', '2')
-        r.classList.add('svg-label-plate')
-        svg.append(r)
+        plate(rect)
       }
       const t = svgEl('text')
       t.setAttribute('x', String(x))
@@ -5309,14 +5337,7 @@ export class HackView {
       const w = text.length * fs * wf + 5
       const h = fs + 3
       const rect = nmLabelRect(cx, cy, w, h, slot, S)
-      const r = svgEl('rect')
-      r.setAttribute('x', String(rect.x0))
-      r.setAttribute('y', String(rect.y0))
-      r.setAttribute('width', String(w))
-      r.setAttribute('height', String(h))
-      r.setAttribute('rx', '2')
-      r.classList.add('svg-label-plate')
-      svg.append(r)
+      const r = plate(rect)
       const t = svgEl('text')
       t.setAttribute('text-anchor', 'middle')
       for (const c of cls.split(' ')) if (c !== '') t.classList.add(c)
@@ -5818,10 +5839,8 @@ export class HackView {
       // видна); 1 — магистраль И ловушки (owner 2026-12-20 «где блять
       // ловушки»: подписи ловушек с приоритетом 2 скрывались первыми на
       // набитых полосах); 2 — остальное (двери/камеры прячутся при тесноте).
-      const isTrap =
-        d.kind === 'crusher' || d.kind === 'trapdoor' || d.kind === 'compactor' || d.kind === 'mine' ||
-        d.kind === 'turret' || d.kind === 'zap' || d.kind === 'laser' || d.kind === 'emptrap' || d.kind === 'flood'
-      const prio = isHost || d.id === this.target || d.owner !== null ? 0 : d.kind === 'terminal' || d.kind === 'switch' || d.kind === 'radio' || isTrap ? 1 : 2
+      const isTrap = isTrapKind(d.kind)
+      const prio =isHost || d.id === this.target || d.owner !== null ? 0 : d.kind === 'terminal' || d.kind === 'switch' || d.kind === 'radio' || isTrap ? 1 : 2
       // Безусловная видимость подписи — только цели и хосту; захваченные
       // устройства (prio 0) проходят общий контроль коллизий (§18.15).
       nodeLabel(cx, cy, text, isHost ? 'svg-label svg-label-host' : 'svg-label', fs, slot, prio, d.id === this.target || isHost, d.id)

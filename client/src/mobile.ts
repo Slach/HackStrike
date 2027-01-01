@@ -261,9 +261,7 @@ export class TouchOverlay {
     this.lookId = null
     this.aiming = false
     this.look.classList.remove('aiming')
-    this.segHot(null)
-    const k = this.controls.keys
-    k.w = k.a = k.s = k.d = 0
+    this.releasePad()
   }
 
   /** 1 ровно один раз на queued-тап ДЕЙСТВИЕ; вызывать из input-цикла main. */
@@ -299,11 +297,22 @@ export class TouchOverlay {
   private readonly onPadUp = (e: PointerEvent): void => {
     if (e.pointerId !== this.padId) return
     this.padId = null
+    this.releasePad() // следующий тап — холодный старт, без гистерезиса прошлого
+    this.onActivity?.() // стоп тоже мгновенно, иначе тело «докатится» до слота
+  }
+
+  /** Движение с крестовины остановлено: сектор сброшен, подсветка снята,
+   *  WASD-ключи обнулены. */
+  private releasePad(): void {
     this.padSec = -1 // следующий тап — холодный старт, без гистерезиса прошлого
     this.segHot(null)
+    this.zeroMoveKeys()
+  }
+
+  /** WASD-флаги движения сброшены (крестовина отпущена или палец в нейтрали). */
+  private zeroMoveKeys(): void {
     const k = this.controls.keys
     k.w = k.a = k.s = k.d = 0
-    this.onActivity?.() // стоп тоже мгновенно, иначе тело «докатится» до слота
   }
 
   /** Индекс активного 45°-сектора стика, -1 = нейтраль. Держится между
@@ -314,8 +323,8 @@ export class TouchOverlay {
     const r = this.pad.getBoundingClientRect()
     const dx = (e.clientX - (r.left + r.width / 2)) / (r.width / 2)
     const dy = (e.clientY - (r.top + r.height / 2)) / (r.height / 2)
+    this.zeroMoveKeys()
     const k = this.controls.keys
-    k.w = k.a = k.s = k.d = 0
 
     const prev = this.padSec
     // Нейтраль — не по Chebyshev, а по радиусу: палец у края по диагонали даёт

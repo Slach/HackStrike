@@ -360,12 +360,34 @@ const CLS_KEYS: readonly Cls[] = ['sniper', 'assault', 'heavy', 'hacker']
 // принимает kind, собственного состояния у него нет (ГДД §14.6.1).
 const PROP_KINDS: readonly PropKind[] = ['terminal', 'radio', 'switch', 'door', 'camera', 'cable', 'gas', 'fire', 'valve', 'srv', 'keypad', 'safe', 'physafe', 'lift', 'liftbtn', 'emp', 'relay', 'bridge', 'pit', 'droidport', 'archive', 'core', 'note', 'breaker', 'tape', 'extract', 'crusher', 'trapdoor', 'compactor', 'mine', 'turret', 'zap', 'laser', 'emptrap', 'flood', 'drain']
 
-function num(v: unknown, dflt: number): number {
+// num/str — общий толерантный парсер полей протокола (map.props в props.ts).
+export function num(v: unknown, dflt: number): number
+export function num(v: unknown, dflt: number | null): number | null
+export function num(v: unknown, dflt: number | undefined): number | undefined
+export function num(v: unknown, dflt: number | null | undefined): number | null | undefined {
   return typeof v === 'number' && Number.isFinite(v) ? v : dflt
 }
 
-function str(v: unknown): string | null {
+export function str(v: unknown): string | null {
   return typeof v === 'string' && v.length > 0 ? v : null
+}
+
+/** Список DataItem из массива протокола (deck/scan): битые записи выбрасываются. */
+function parseDataItems(v: unknown): DataItem[] {
+  const data: DataItem[] = []
+  if (!Array.isArray(v)) return data
+  for (const e of v) {
+    if (typeof e !== 'object' || e === null) continue
+    const r = e as Record<string, unknown>
+    const n = str(r.n)
+    const mb = num(r.mb, Number.NaN)
+    if (n === null || !Number.isFinite(mb)) continue
+    const item: DataItem = { n, mb, enc: r.enc === true }
+    const code = str(r.code)
+    if (code !== null) item.code = code
+    data.push(item)
+  }
+  return data
 }
 
 function vec3(v: unknown): Vec3 | null {
@@ -472,12 +494,12 @@ function parseDevice(v: unknown): ScanDevice | null {
     x: num(p.x, 0),
     y: num(p.y, 0),
     z: num(p.z, 0),
-    owner: typeof p.owner === 'number' && Number.isFinite(p.owner) ? p.owner : null,
+    owner: num(p.owner, null),
     links: Array.isArray(p.links) ? p.links.filter((l): l is string => typeof l === 'string') : [],
     vulned: p.vulned === true,
     watched: p.watched === true,
     firewalled: p.firewalled === true,
-    firewalledBy: typeof p.firewalledBy === 'number' && Number.isFinite(p.firewalledBy) ? p.firewalledBy : undefined,
+    firewalledBy: num(p.firewalledBy, undefined),
     antivirused: p.antivirused === true,
   }
   // bw линков (M5 §16.9, итерация 1.5): парсим защитно, пары без числового
@@ -499,21 +521,8 @@ function parseDevice(v: unknown): ScanDevice | null {
   // сервер и так его шлёт; битые записи выбрасываем.
   if (typeof p.mem === 'number' && Number.isFinite(p.mem) && p.mem > 0) dev.mem = p.mem
   if (typeof p.memFree === 'number' && Number.isFinite(p.memFree) && p.memFree >= 0) dev.memFree = p.memFree
-  if (Array.isArray(p.data)) {
-    const data: DataItem[] = []
-    for (const e of p.data) {
-      if (typeof e !== 'object' || e === null) continue
-      const r = e as Record<string, unknown>
-      const n = str(r.n)
-      const mb = num(r.mb, Number.NaN)
-      if (n === null || !Number.isFinite(mb)) continue
-      const item: DataItem = { n, mb, enc: r.enc === true }
-      const code = str(r.code)
-      if (code !== null) item.code = code
-      data.push(item)
-    }
-    if (data.length > 0) dev.data = data
-  }
+  const data = parseDataItems(p.data)
+  if (data.length > 0) dev.data = data
   if (Array.isArray(p.soft)) {
     const soft: ScanSoft[] = []
     for (const e of p.soft) {
@@ -693,22 +702,8 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
           if (parsed !== null) progs.push(parsed)
         }
       }
-      let data: DataItem[] | undefined
-      if (Array.isArray(m.data)) {
-        data = []
-        for (const e of m.data) {
-          if (typeof e !== 'object' || e === null) continue
-          const r = e as Record<string, unknown>
-          const n = str(r.n)
-          const mb = num(r.mb, Number.NaN)
-          if (n === null || !Number.isFinite(mb)) continue
-          const item: DataItem = { n, mb, enc: r.enc === true }
-          const code = str(r.code)
-          if (code !== null) item.code = code
-          data.push(item)
-        }
-        if (data.length === 0) data = undefined
-      }
+      const parsedData = parseDataItems(m.data)
+      const data: DataItem[] | undefined = parsedData.length === 0 ? undefined : parsedData
       return {
         t: 'deck',
         cpuLoad: num(m.cpuLoad, 0),
