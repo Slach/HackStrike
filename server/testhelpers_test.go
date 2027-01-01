@@ -1,5 +1,7 @@
 package main
 
+import "testing"
+
 // Хелперы только для тестов (gokage: unwired-code): проверки, которые
 // делает продакшн-код иначе, здесь нужны в явном виде для ассертов.
 
@@ -71,4 +73,21 @@ func (g *walkGrid) reachable(from navPt, allow navAllow) map[navPt]bool {
 		}
 	}
 	return seen
+}
+
+// fullSnapProps — snap.props целиком из следующего снапшота. Обычный кадр —
+// дельта изменившихся записей (§9.2, 2027-01-01), поэтому тесту состояния
+// конкретного пропса нужен принудительно полный список.
+func fullSnapProps(t *testing.T, w *world) []any {
+	t.Helper()
+	w.forcePropsFull()
+	w.broadcastSnap()
+	for _, om := range w.takeOut() {
+		if om.msg["t"] == "snap" {
+			props, _ := om.msg["props"].([]any)
+			return props
+		}
+	}
+	t.Fatal("no snap broadcast")
+	return nil
 }

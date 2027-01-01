@@ -104,6 +104,7 @@ const DENIED_TEXT: Readonly<Record<string, string>> = {
   cooldown: t('hv.denied.cooldown'),
   disabled: t('hv.denied.disabled'),
   held: t('hv.denied.held'),
+  busy: t('hv.denied.busy'),
 }
 
 // Только сетевые устройства: fire (M4 §14.6.1) — не девайс, в деку не попадает
@@ -955,6 +956,10 @@ export class HackView {
   }
 
   onDeck(msg: DeckMsg): void {
+    // §20.6: загрузка устройств приходит с deck (2 Гц), не со scan: занятые
+    // помечаем, остальные гасим — кольца на карте пересобираются
+    for (const d of this.devices.values()) d.load = msg.load?.get(d.id)
+    this.updateLoadRings()
     this.push('cpu', msg.cpuLoad)
     this.push('npu', msg.npuLoad)
     this.push('ram', msg.ramUsed)
@@ -1092,7 +1097,7 @@ export class HackView {
     // не открывается — не понимаю, что делать»). Отбитый antivirus (§13.6,
     // ред. 2026-12-22: denied с dev) — тот же вид: хост в скобках, без
     // «НУЖЕН TROJAN» (там trojan и не нужен — установка отбита).
-    if (msg.reason === 'locked' || msg.reason === 'antivirus') {
+    if (msg.reason === 'locked' || msg.reason === 'antivirus' || msg.reason === 'busy') {
       // имя хоста в тексте — само станет кнопкой (logText)
       this.toast(msg.dev !== undefined ? `${base} (${msg.dev.toUpperCase()})` : base, 'deny')
       return
@@ -1106,6 +1111,30 @@ export class HackView {
       // хост с фильтром назван в тексте — кнопка из него
       'deny',
     )
+  }
+
+  /** Кольцо загрузки на узлах карты (§20.6): тонкое, вплотную к кружку узла;
+   *  < 50 % — приглушённое, < 100 % — жёлтое, 100 % — красное (trojan на
+   *  хост не ставится, §20.4). Пересобирается на каждом deck: карты
+   *  перестраиваются редко, а снимок загрузки живёт полсекунды. */
+  private updateLoadRings(): void {
+    for (const old of this.root.querySelectorAll('circle.svg-load')) old.remove()
+    for (const [id, d] of this.devices) {
+      const load = d.load
+      if (load === undefined) continue
+      const peak = Math.max(load[0], load[1])
+      if (peak <= 0) continue
+      const cls = peak >= 1 ? 'svg-load svg-load-full' : peak > 0.5 ? 'svg-load svg-load-high' : 'svg-load'
+      const nodes = this.root.querySelectorAll<SVGCircleElement>(`circle.svg-node[data-dev="${CSS.escape(id)}"]`)
+      for (const c of nodes) {
+        const ring = svgEl('circle') as SVGCircleElement
+        ring.setAttribute('cx', c.getAttribute('cx') ?? '')
+        ring.setAttribute('cy', c.getAttribute('cy') ?? '')
+        ring.setAttribute('r', String((Number(c.getAttribute('r')) || 7) * 1.3))
+        ring.setAttribute('class', cls)
+        c.after(ring)
+      }
+    }
   }
 
   /** Карточка отказа data-операции: бар полный красный, мигает (§19.2). */

@@ -147,6 +147,7 @@ export interface ScanDevice {
   mem?: number // MEM capacity, MB (§16.1)
   memFree?: number // free MEM including active cp reservations
   data?: DataItem[] // data listing — ONLY to the trojan owner (§16.9)
+  load?: [number, number] // [cpu, npu] 0..1 (§20.6): идёт с deck, не со scan — на карте кольцом загрузки
 }
 
 /** Одна запись списка процессов устройства (панель «ПРОЦЕССЫ», §13.1). */
@@ -275,9 +276,13 @@ export interface Snapshot {
   now: number
   players: SnapPlayer[]
   scores: [number, number]
-  timeLeft: number
+  timeLeft: number // мс до конца матча
   keyLeft?: number // §16.5: мс до смены кода d3 (ротация door_key)
-  props: readonly SnapProp[] // M2; empty for pre-M2 servers
+  // M2. Сервер шлёт дельту (§9.2, 2027-01-01): только пропсы, изменившиеся с
+  // прошлого кадра; полный список — первому кадру сокета, при подключении
+  // клиента и каждые 2 с. Потребители накладывают записи по id и не ждут
+  // полного списка; пустой = ничего не изменилось.
+  props: readonly SnapProp[]
   coop?: CoopSnap // кооп: только в комнате «СПУСКА»
 }
 
@@ -304,7 +309,7 @@ export type ServerMessage =
   // M2 (GDD §12.5)
   | { t: 'jackin'; host: string; deck: DeckInfo }
   | { t: 'jackprog'; dev: string; s: number } // установка канала «дорогого входа», 2 Гц (§12.1)
-  | { t: 'deck'; cpuLoad: number; npuLoad: number; ramUsed: number; netLoad: number; memUsed?: number; mem?: number; data?: DataItem[]; progs: DeckProg[] } // ~2 Hz, only while jacked in
+  | { t: 'deck'; cpuLoad: number; npuLoad: number; ramUsed: number; netLoad: number; memUsed?: number; mem?: number; data?: DataItem[]; progs: DeckProg[]; load?: Map<string, [number, number]> } // ~2 Hz, only while jacked in; load — занятые устройства (§20.6)
   | { t: 'scan'; devices: ScanDevice[] }
   // dev (omitempty, §13.5) — где упёрся скан: firewall_scan
   | { t: 'code'; dev: string; ok: boolean; match?: number; mask?: boolean[]; open?: boolean; held?: boolean; frozen?: number; freeze?: number; wait?: number } // frozen — кооп §18.6: панель заморожена на N с // held — кооп §18.9: замок держит архивная копия // §16.7: итог ввода кода (match — N/4; mask — разряды, угаданные на своих местах, rev 2026-11-30; wait — секунд до следующего ввода при анти-флуде match=-1, рев. 2027-01-01; open — итоговое состояние створки: код-тоггл, повторный ввод ЗАКРЫВАЕТ)
@@ -430,6 +435,8 @@ function parsePlayer(v: unknown): SnapPlayer | null {
   const p = v as Record<string, unknown>
   const id = num(p.id, Number.NaN)
   if (!Number.isFinite(id)) return null
+  // Дроид приходит без cls (постоянный assault — §9.2), поэтому «нет поля»
+  // и «мусор» обе падают в assault.
   const cls = CLS_KEYS.includes(p.cls as Cls) ? (p.cls as Cls) : 'assault'
   return {
     id,
@@ -748,7 +755,18 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
       }
       const parsedData = parseDataItems(m.data)
       const data: DataItem[] | undefined = parsedData.length === 0 ? undefined : parsedData
+      // §20.6: загрузка устройств — только занятые, [cpu, npu] в долях 0..1
+      const load = new Map<string, [number, number]>()
+      if (typeof m.load === 'object' && m.load !== null) {
+        for (const [id, v] of Object.entries(m.load as Record<string, unknown>)) {
+          if (!Array.isArray(v) || v.length !== 2) continue
+          const cpu = num(v[0], Number.NaN)
+          const npu = num(v[1], Number.NaN)
+          if (Number.isFinite(cpu) && Number.isFinite(npu)) load.set(id, [Math.min(1, Math.max(0, cpu)), Math.min(1, Math.max(0, npu))])
+        }
+      }
       return {
+        ...(load.size > 0 ? { load } : {}),
         t: 'deck',
         cpuLoad: num(m.cpuLoad, 0),
         npuLoad: num(m.npuLoad, 0),

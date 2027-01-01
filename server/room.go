@@ -117,6 +117,7 @@ func roomName(w *world) string {
 
 func (r *room) handleConnect(c *client) {
 	r.clients[c.id] = c
+	r.world.forcePropsFull() // новому сокету нужна полная картина snap.props (§9.2)
 	log.Printf("room: client %d connected (%d online)", c.id, len(r.clients))
 }
 
@@ -213,6 +214,9 @@ func (r *room) sendTo(c *client, msg message) {
 	case c.send <- msg:
 	default:
 		log.Printf("room: dropping message for slow client %d", c.id)
+		// Сброшенный snap — потерянная дельта snap.props (§9.2): следующий кадр
+		// всем несёт пропсы целиком.
+		r.world.forcePropsFull()
 	}
 }
 
@@ -284,7 +288,12 @@ func gameWS(arena, coop *room, auth *authService) http.HandlerFunc {
 				return
 			}
 		}
-		conn, err := websocket.Accept(w, req, nil)
+		// permessage-deflate с context takeover (ГДД §9.1, §11 2027-01-01):
+		// кооп-кадр 18 КБ × 30 Гц несжиманным JSON — 529 КБ/с на клиента.
+		// Клиент без расширения (Safari, скрипты) получает кадры как раньше.
+		conn, err := websocket.Accept(w, req, &websocket.AcceptOptions{
+			CompressionMode: websocket.CompressionContextTakeover,
+		})
 		if err != nil {
 			log.Printf("ws: accept: %v", err)
 			return

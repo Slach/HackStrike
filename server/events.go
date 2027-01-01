@@ -101,6 +101,11 @@ var eventCatalog = map[string]eventDef{
 		desc:   "кооп: отказ пада кода (too_far — ушли от клавиатуры, power, заморожена)",
 		props:  []string{"player", "reason", "device", "floor"},
 	},
+	"hack_denied": {
+		source: "game",
+		desc:   "кибер-слой: отказ программы (denied); reason — причина, prog — программа, target — устройство или данные",
+		props:  []string{"player", "reason", "prog", "target"},
+	},
 	"player_door_unlocked": {
 		source: "game",
 		desc:   "дверь открыта кодом (cyber.go; грубый прогресс)",

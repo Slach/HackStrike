@@ -424,6 +424,7 @@ const ru = {
   'hv.denied.noTarget': 'НЕТ ЦЕЛИ — НУЖЕН ОГЛУШЁННЫЙ ДРОИД РЯДОМ (ЭМИ)',
   'hv.denied.cooldown': 'ПЕРЕЗАРЯДКА',
   'hv.denied.disabled': 'ОБЕЗВРЕЖЕНО — РЕЛЕ УНИЧТОЖЕНО',
+  'hv.denied.busy': 'ХОСТ ПЕРЕГРУЖЕН — TROJAN НЕ СТАВИТСЯ',
   'hv.denied.held': 'ЗАМОК ДЕРЖИТ АРХИВНАЯ КОПИЯ — ГОВОРИТЕ С НЕЙ',
   'hv.denied.generic': 'ОТКАЗАНО: {reason}',
   'hv.log.title': 'ЛОГ',

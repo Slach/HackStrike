@@ -132,10 +132,12 @@ func TestScansShareBackplane(t *testing.T) {
 	clock := time.UnixMilli(1_700_000_000_100)
 	w.now = func() time.Time { return clock }
 	tickFor(w, &clock, time.Second)
+	// 0.25 = шина bp/2 (§16.3) × 0.5 — хост d1 (§20.3): паспорт CPU 0.2, два
+	// vulnscan (спрос 1.0) делят его пополам.
 	for _, pl := range []*player{a, b} {
 		got := pl.progs[0].progress
-		if diff := got - 0.25; diff > 0.05 || diff < -0.05 {
-			t.Fatalf("shared backplane: player %d progress = %.3f, want ~0.25", pl.id, got)
+		if diff := got - 0.125; diff > 0.05 || diff < -0.05 {
+			t.Fatalf("shared backplane: player %d progress = %.3f, want ~0.125", pl.id, got)
 		}
 	}
 }

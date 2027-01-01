@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"math/rand"
@@ -31,11 +32,16 @@ type outMsg struct {
 // world — состояние матча. Трогает только горутина комнаты (инвариант 2);
 // исходящие сообщения копятся в out и флашатся комнатой.
 type world struct {
-	m       *gameMap
-	players map[uint64]*player
-	scores  [2]int
-	tick    uint64
-	cyber   *cyberState
+	// propSig — последние отправленные JSON-сигнатуры пропсов по позиции в
+	// списке (дельта snap.props, §9.2); propsFull — следующий снапшот несёт
+	// пропсы целиком.
+	propSig   []string
+	propsFull bool
+	m         *gameMap
+	players   map[uint64]*player
+	scores    [2]int
+	tick      uint64
+	cyber     *cyberState
 
 	matchActive    bool
 	matchEndsAt    time.Time
@@ -130,6 +136,12 @@ type world struct {
 	// честные очереди на линках). Пересчитывается в начале simulateTick по
 	// всем игрокам сразу — конкуренция за bw межигроковая.
 	netF map[*program]float64
+
+	// hostLoad — спрос (CPU/NPU) каждого устройства на текущий тик (§20.3):
+	// программы всех хакеров + джобы хоста. Снимок делается в начале
+	// simulateTick; hostLoadNow достраивает его, если тика ещё не было.
+	hostLoad     map[string]load2
+	hostLoadTick uint64
 
 	// Кооп «СПУСК» (§18): coop — это комната коопа (вторая рядом с
 	// ареной), cp — состояние режима (этажи, дроиды, диалог, весы).
@@ -615,8 +627,9 @@ func (w *world) handleRespawn(pl *player, cls string) {
 // снапшот всем.
 func (w *world) simulateTick() {
 	w.tick++
-	w.voteTick()                   // §15.53: срок голосования за «Поведение»
-	w.netF = w.computeNetFactors() // §16.3: конкуренция за bw — до очередей CPU
+	w.voteTick()                                         // §15.53: срок голосования за «Поведение»
+	w.netF = w.computeNetFactors()                       // §16.3: конкуренция за bw — до очередей CPU
+	w.hostLoad, w.hostLoadTick = w.hostDemands(), w.tick // §20.3: загрузка хостов
 	for _, pl := range w.players {
 		if pl.bot != nil {
 			// Кооп: дроид движется своим ИИ в coopTick; история позиций —
@@ -764,10 +777,11 @@ func (w *world) timeLeftMs() int64 {
 }
 
 type snapPlayer struct {
-	ID    uint64  `json:"id"`
-	Name  string  `json:"name"`
-	Team  int     `json:"team"`
-	Cls   string  `json:"cls"`
+	ID   uint64 `json:"id"`
+	Name string `json:"name"`
+	Team int    `json:"team"`
+	// Cls — пустой (и тогда не в кадре) у дроидов: всегда assault (§9.2).
+	Cls   string  `json:"cls,omitempty"`
 	X     float64 `json:"x"`
 	Y     float64 `json:"y"`
 	Z     float64 `json:"z"`
@@ -851,31 +865,73 @@ func (w *world) broadcastSnap() {
 			HP: p.hp, Alive: p.alive, Safe: p.carry, Jacked: p.jacked,
 		}
 		if p.bot != nil {
+			sp.Cls = "" // у дроидов класс постоянный — клиент подставляет assault
 			sp.Droid, sp.Ally = p.bot.kind, p.bot.ally
 			sp.Pass = p.bot.pass != ""
 			sp.Stun = p.alive && w.now().Before(p.bot.stunUntil)
 		}
 		players = append(players, sp)
 	}
-	// timeLeft — миллисекунды (клиент M1 читает это поле); timeLeftMs —
-	// дубль с тем же значением.
+	// timeLeft — миллисекунды; клиент читает только его (дубль timeLeftMs
+	// убран 2027-01-01).
 	snap := message{
-		"t":          "snap",
-		"tick":       w.tick,
-		"now":        w.now().UnixMilli(),
-		"players":    players,
-		"scores":     w.scores,
-		"timeLeft":   w.timeLeftMs(),
-		"timeLeftMs": w.timeLeftMs(),
+		"t":        "snap",
+		"tick":     w.tick,
+		"now":      w.now().UnixMilli(),
+		"players":  players,
+		"scores":   w.scores,
+		"timeLeft": w.timeLeftMs(),
 		// §16.5: остаток до смены поколения door_key (ротация T=120 с) —
 		// таймер «до смены кода осталось» в паде d3. −1: вне матча.
 		"keyLeft": w.doorKeyLeftMs(),
-		"props":   w.snapProps(), // M2: двери/кабели/точки входа (§12.5) + PHYSAFE (§16.6)
+	}
+	// M2: двери/кабели/точки входа (§12.5) + PHYSAFE (§16.6) — дельтой.
+	if props := w.deltaProps(w.snapProps()); len(props) > 0 {
+		snap["props"] = props
 	}
 	if w.coop {
 		snap["coop"] = w.coopSnap() // §18.10: этаж, волна, шлюз, весы
 	}
 	w.broadcast(snap)
+}
+
+// propsFullEvery — период полного snap.props в тиках (2 с): страховка для
+// клиента, пропустившего дельту способами, которые сервер не заметил.
+const propsFullEvery = 60
+
+// forcePropsFull — следующий снапшот несёт snap.props целиком (§9.2): новый
+// сокет в комнате или сброшенный кадр медленному клиенту.
+func (w *world) forcePropsFull() { w.propsFull = true }
+
+// deltaProps — из полного списка пропсов оставляет изменившиеся с прошлого
+// снапшота (сравнение — по JSON-сигнатуре записи: поля уходят целиком, так
+// что исчезнувшее поле тоже попадает в кадр). Полный список — по
+// forcePropsFull и каждые propsFullEvery тиков. Сигнатуры хранятся по
+// позиции в списке, не по id: у ловушки две записи с одним id (устройство
+// из кибер-слоя и фаза из коопа), по id они перетирали бы друг друга каждый
+// тик. Состав списка изменился (появился/пропал PHYSAFE, кассета, лифт) —
+// тоже полный кадр.
+func (w *world) deltaProps(all []any) []any {
+	full := w.propsFull || w.tick%propsFullEvery == 0 || len(w.propSig) != len(all)
+	w.propsFull = false
+	if full {
+		w.propSig = make([]string, len(all))
+	}
+	out := make([]any, 0, len(all))
+	for i, p := range all {
+		// ошибка marshal не ожидается; тогда пропс уходит как изменившийся —
+		// лишний кадр лучше «зависшего» состояния у клиента
+		sig := ""
+		if b, err := json.Marshal(p); err == nil {
+			sig = string(b)
+		}
+		if !full && w.propSig[i] == sig {
+			continue
+		}
+		out = append(out, p)
+		w.propSig[i] = sig
+	}
+	return out
 }
 
 // coopPropsSnap — динамические пропсы коопа (§18.12): мосты, реле и

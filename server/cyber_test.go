@@ -275,36 +275,36 @@ func TestProgramFairQueues(t *testing.T) {
 		t.Fatalf("second portscan must reveal d1, scanned=%v", h.scanned)
 	}
 
-	// Две: каждая 1/2 скорости; portscan (scanned 4 → 4 с работы, §12.4
-	// ревизия) готов на ~240-м тике, vulnscan (3 с) — сразу после.
+	// Две лёгкие (§20.2): спрос 0.25 + 0.5 = 0.75 ≤ паспорт деки 1.0 — обе
+	// на полном ходу (до §20 делили деку пополам). vulnscan (3 с) готов на
+	// ~90-м тике, portscan (scanned 4 → 4 с работы, §12.4 ревизия) — на ~120-м.
 	w.handleMessage(h, message{"t": "run", "prog": "portscan"})
 	w.handleMessage(h, message{"t": "run", "prog": "vulnscan", "dev": "d1"})
-	for i := 0; i < 150; i++ {
-		w.simulateTick()
-	}
-	w.takeOut()
-	if len(h.progs) != 2 {
-		t.Fatalf("at 150 ticks neither program must be done (half speed each)")
-	}
-	for i := 0; i < 50; i++ {
-		w.simulateTick()
-	}
-	w.takeOut()
-	// §12.4 ревизия: portscan (4 с) теперь ДОЛЬШЕ vulnscan (3 с) — первым
-	// уходит vulnscan, portscan доедает на полной доле
-	if len(h.progs) != 1 || h.progs[0].prog != "portscan" {
-		t.Fatalf("vulnscan must finish first at ~180 ticks, progs=%+v", h.progs)
-	}
-	if !w.cyber.devices["d1"].vulnedBy[h.id] {
-		t.Fatalf("vulnscan must have completed")
-	}
-	// После ухода vulnscan portscan идёт на полной доле: остаток работы.
 	for i := 0; i < 80; i++ {
 		w.simulateTick()
 	}
 	w.takeOut()
+	if len(h.progs) != 2 {
+		t.Fatalf("at 80 ticks neither program must be done")
+	}
+	for i := 0; i < 15; i++ {
+		w.simulateTick()
+	}
+	w.takeOut()
+	if len(h.progs) != 1 || h.progs[0].prog != "portscan" {
+		t.Fatalf("vulnscan (3 s) must finish first at ~90 ticks, progs=%+v", h.progs)
+	}
+	if !w.cyber.devices["d1"].vulnedBy[h.id] {
+		t.Fatalf("vulnscan must have completed")
+	}
+	// portscan доедает один (его скорость зависит ещё и от загрузки линков
+	// фронтира, §16.3) — без общих с vulnscan дележа деки это ≤ 4 с работы
+	for i := 0; i < 150 && len(h.progs) > 0; i++ {
+		w.simulateTick()
+	}
+	w.takeOut()
 	if len(h.progs) != 0 {
-		t.Fatalf("vulnscan must complete after speeding up")
+		t.Fatalf("portscan (4 s of work) must finish alone, progs=%+v", h.progs)
 	}
 	if !w.cyber.devices["d1"].vulnedBy[h.id] {
 		t.Fatalf("vulnscan must mark the device vulned for this hacker")
@@ -446,6 +446,7 @@ func TestSnapProps(t *testing.T) {
 	w.takeOut()
 
 	propsOf := func() map[string]message {
+		w.forcePropsFull() // кадр — дельта (§9.2), тесту нужен весь список
 		w.simulateTick()
 		var snap message
 		for _, om := range w.takeOut() {
@@ -454,7 +455,8 @@ func TestSnapProps(t *testing.T) {
 			}
 		}
 		byID := map[string]message{}
-		for _, p := range snap["props"].([]any) {
+		props, _ := snap["props"].([]any)
+		for _, p := range props {
 			m := p.(message)
 			byID[m["id"].(string)] = m
 		}
@@ -2290,16 +2292,10 @@ func TestCamera(t *testing.T) {
 	}
 
 	// snap.props: камера всем, owner — для LED-индикатора.
-	w.broadcastSnap()
 	var camProp message
-	for _, om := range w.takeOut() {
-		if om.msg["t"] != "snap" {
-			continue
-		}
-		for _, p := range om.msg["props"].([]any) {
-			if m := p.(message); m["id"] == "cam1" {
-				camProp = m
-			}
+	for _, p := range fullSnapProps(t, w) {
+		if m := p.(message); m["id"] == "cam1" {
+			camProp = m
 		}
 	}
 	if camProp == nil || camProp["kind"] != "camera" || camProp["owner"] != h.id {
@@ -3739,7 +3735,9 @@ func TestNetSafe(t *testing.T) {
 	if !hasDenied(w.takeOut(), h.id, "npu") {
 		t.Fatalf("NETSAFE must be denied npu")
 	}
-	// cp на деку: ветка 10 МБ/с (c6) — бутылочка маршрута; 120 МБ = 12 с
+	// cp на деку: ветка 10 МБ/с (c6) — бутылочка маршрута; 120 МБ = 12 с.
+	// §20.3: h2 ещё допроверяет netsafe (vulnscan 0.5 против cp 0.1 на паспорте
+	// 0.2) — пока скан идёт, cp из хоста получает 1/6 скорости
 	w.handleMessage(h, message{"t": "run", "prog": "cp", "dev": "netsafe", "dst": "deck", "data": "safe_key"})
 	p := findProg(h, "cp")
 	if p == nil {
@@ -3748,7 +3746,7 @@ func TestNetSafe(t *testing.T) {
 	if p.mb != 120 || p.mbps != 10 {
 		t.Fatalf("cp mb/mbps = %d/%v, want 120/10 (branch cable c6)", p.mb, p.mbps)
 	}
-	for i := 0; i < 13*30 && len(h.progs) > 0; i++ {
+	for i := 0; i < 30*30 && len(h.progs) > 0; i++ {
 		*clock = clock.Add(time.Second / 30)
 		w.simulateTick()
 	}
@@ -4143,16 +4141,10 @@ func TestCamCone(t *testing.T) {
 	}
 
 	// snap.props несёт ориентацию всем (объектив наблюдаем и с земли).
-	w.broadcastSnap()
 	var prop message
-	for _, om := range w.takeOut() {
-		if om.msg["t"] != "snap" {
-			continue
-		}
-		for _, p := range om.msg["props"].([]any) {
-			if pm := p.(message); pm["id"] == "cam1" {
-				prop = pm
-			}
+	for _, p := range fullSnapProps(t, w) {
+		if pm := p.(message); pm["id"] == "cam1" {
+			prop = pm
 		}
 	}
 	if prop["yaw"] == nil || prop["pitch"] == nil {
@@ -4179,16 +4171,10 @@ func TestCamRec(t *testing.T) {
 
 	// beat смотрящего → rec в snap.props у любого игрока
 	w.handleMessage(h, message{"t": "camview", "dev": "cam1", "on": true})
-	w.broadcastSnap()
 	rec := false
-	for _, om := range w.takeOut() {
-		if om.msg["t"] != "snap" {
-			continue
-		}
-		for _, p := range om.msg["props"].([]any) {
-			if pm := p.(message); pm["id"] == "cam1" && pm["rec"] == true {
-				rec = true
-			}
+	for _, p := range fullSnapProps(t, w) {
+		if pm := p.(message); pm["id"] == "cam1" && pm["rec"] == true {
+			rec = true
 		}
 	}
 	if !rec {
@@ -4197,16 +4183,10 @@ func TestCamRec(t *testing.T) {
 
 	// явный off — rec погас
 	w.handleMessage(h, message{"t": "camview", "dev": "cam1", "on": false})
-	w.broadcastSnap()
 	rec = false
-	for _, om := range w.takeOut() {
-		if om.msg["t"] != "snap" {
-			continue
-		}
-		for _, p := range om.msg["props"].([]any) {
-			if pm := p.(message); pm["id"] == "cam1" && pm["rec"] == true {
-				rec = true
-			}
+	for _, p := range fullSnapProps(t, w) {
+		if pm := p.(message); pm["id"] == "cam1" && pm["rec"] == true {
+			rec = true
 		}
 	}
 	if rec {

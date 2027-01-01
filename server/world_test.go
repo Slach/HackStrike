@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -324,7 +326,8 @@ func TestMatchEndByTimerDraw(t *testing.T) {
 	t.Fatalf("matchend by timer missing")
 }
 
-// Снап: все поля §9.2 + timeLeft/timeLeftMs в мс, safe=false, порядок по id.
+// Снап: все поля §9.2 + timeLeft в мс (без дубля timeLeftMs), safe=false,
+// порядок по id.
 func TestSnapFields(t *testing.T) {
 	w, _ := testWorldWithEmbeddedMap(t)
 	w.addPlayer(2, "b", "hacker", -1) // первый join → team 0
@@ -364,12 +367,14 @@ func TestSnapFields(t *testing.T) {
 	if _, ok := snap["scores"].([2]int); !ok {
 		t.Fatalf("snap.scores missing")
 	}
-	tlMs, ok1 := snap["timeLeftMs"]
-	tl, ok2 := snap["timeLeft"]
-	if !ok1 || !ok2 || tlMs.(int64) != tl.(int64) {
-		t.Fatalf("timeLeft (%v) and timeLeftMs (%v) must both be milliseconds and equal", tl, tlMs)
+	tl, ok := snap["timeLeft"].(int64)
+	if !ok {
+		t.Fatalf("timeLeft (%v) must be an integer number of milliseconds", snap["timeLeft"])
 	}
-	if want := w.matchLen.Milliseconds(); tl.(int64) > want || tl.(int64) < want-100 {
+	if _, dup := snap["timeLeftMs"]; dup {
+		t.Fatal("timeLeftMs duplicate must not be in the snap (§9.2, 2027-01-01)")
+	}
+	if want := w.matchLen.Milliseconds(); tl > want || tl < want-100 {
 		t.Fatalf("fresh match timeLeft = %v, want ~%d", tl, want)
 	}
 }
@@ -447,5 +452,112 @@ func TestSendDropPolicy(t *testing.T) {
 	r.sendTo(c, message{"t": "y"}) // дропнута, не блокируется
 	if len(c.send) != 1 {
 		t.Fatalf("buffer must hold 1, got %d", len(c.send))
+	}
+}
+
+// Дельта snap.props (§9.2, 2027-01-01): первый кадр полный, дальше — только
+// изменившиеся записи; исчезнувшее поле — тоже изменение; forcePropsFull и
+// каждый propsFullEvery-й тик — снова полный список.
+func TestDeltaProps(t *testing.T) {
+	w := &world{}
+	door := message{"id": "d1", "kind": "door", "open": false}
+	cam := message{"id": "cam1", "kind": "camera", "yaw": 0.0}
+	all := func() []any { return []any{door, cam} }
+	ids := func(props []any) string {
+		got := ""
+		for _, p := range props {
+			got += p.(message)["id"].(string) + " "
+		}
+		return got
+	}
+
+	if got := ids(w.deltaProps(all())); got != "d1 cam1 " {
+		t.Fatalf("first frame must be full, got %q", got)
+	}
+	w.tick = 1
+	if got := ids(w.deltaProps(all())); got != "" {
+		t.Fatalf("unchanged frame must carry no props, got %q", got)
+	}
+
+	door["open"] = true
+	if got := ids(w.deltaProps(all())); got != "d1 " {
+		t.Fatalf("changed door must be the only prop, got %q", got)
+	}
+
+	// транзиентное поле появилось и пропало — оба кадра несут запись
+	cam["rec"] = true
+	if got := ids(w.deltaProps(all())); got != "cam1 " {
+		t.Fatalf("rec on must be sent, got %q", got)
+	}
+	delete(cam, "rec")
+	if got := ids(w.deltaProps(all())); got != "cam1 " {
+		t.Fatalf("rec off (field gone) must be sent too, got %q", got)
+	}
+
+	w.tick = propsFullEvery
+	if got := ids(w.deltaProps(all())); got != "d1 cam1 " {
+		t.Fatalf("periodic frame must be full, got %q", got)
+	}
+	w.tick++
+	if got := ids(w.deltaProps(all())); got != "" {
+		t.Fatalf("frame after the periodic one is a delta again, got %q", got)
+	}
+	w.forcePropsFull()
+	if got := ids(w.deltaProps(all())); got != "d1 cam1 " {
+		t.Fatalf("forcePropsFull must make the next frame full, got %q", got)
+	}
+
+	// ловушка: две записи с одним id (устройство + фаза) — сигнатуры по
+	// позиции, а не по id, иначе каждая перетирала бы другую каждый тик
+	door["open"] = false
+	device := message{"id": "z1", "kind": "zap", "open": true}
+	phase := message{"id": "z1", "kind": "zap", "st": "idle"}
+	traps := func() []any { return []any{door, device, phase} }
+	if got := ids(w.deltaProps(traps())); got != "d1 z1 z1 " {
+		t.Fatalf("grown list must be sent in full, got %q", got)
+	}
+	if got := ids(w.deltaProps(traps())); got != "" {
+		t.Fatalf("two entries sharing an id must not flip-flop, got %q", got)
+	}
+	phase["st"] = "warn"
+	if got := ids(w.deltaProps(traps())); got != "z1 " {
+		t.Fatalf("phase change must send exactly one entry, got %q", got)
+	}
+	if got := ids(w.deltaProps(all())); got != "d1 cam1 " {
+		t.Fatalf("shrunk list must be sent in full, got %q", got)
+	}
+}
+
+// Дроид в снапшоте без cls (постоянный assault — подставляет клиент), у
+// человека cls на месте.
+func TestSnapDroidHasNoCls(t *testing.T) {
+	w, _, h := coopTestWorld(t)
+	i := floorIndex(w, -1)
+	b := w.spawnDroid("scout", i, vec3{46, w.m.Floors[i].Y, 40})
+	w.takeOut()
+	w.broadcastSnap()
+	var human, droid *snapPlayer
+	for _, om := range w.takeOut() {
+		if om.msg["t"] != "snap" {
+			continue
+		}
+		for _, sp := range om.msg["players"].([]snapPlayer) {
+			switch sp.ID {
+			case h.id:
+				human = &sp
+			case b.id:
+				droid = &sp
+			}
+		}
+	}
+	if human == nil || human.Cls == "" {
+		t.Fatalf("human snap: %+v", human)
+	}
+	if droid == nil || droid.Cls != "" || droid.Droid != "scout" || droid.Name == "" || droid.Team != 1 {
+		t.Fatalf("droid snap: %+v", droid)
+	}
+	raw, err := json.Marshal(droid)
+	if err != nil || strings.Contains(string(raw), `"cls"`) {
+		t.Fatalf("droid must not carry cls on the wire: %s (%v)", raw, err)
 	}
 }

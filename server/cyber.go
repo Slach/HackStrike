@@ -97,11 +97,6 @@ const (
 	radarFeedEvery = tickRate // §13.1 №3: радар-срез 1 Гц (аналог camFeedTick)
 
 	deckStatusEvery = tickRate / 2 // статус деки 2 Гц (§12.5)
-
-	// progNetMbps — «поток» одной активной программы для графика netLoad
-	// (чисто отображение: 10 Мбит/с × N / канал точки входа).
-	progNetMbps = 10.0
-
 	// M5 итерация 1 «канал сети» (§16.3, ревизия 1): bw-модель в МБ/с по
 	// рёбрам графа — входной хоп «дека↔точка входа» не считается.
 	cableTrunkBW     = 40.0 // кабель без явного bw в карте (магистраль по умолчанию)
@@ -247,10 +242,11 @@ type device struct {
 	kind   string // terminal|radio|switch|door|gas|camera
 	pos    vec3
 	radius float64 // радио
-	//gokage:ignore write-only-field данные таблицы §12.2 (TFLOPS): графики загрузки устройств — M5, пока не читаются
+	// cpu/npu (§12.2, §20.3): ёмкость, которую делят программы всех хакеров,
+	// работающие с устройством
 	cpu float64
 	npu float64
-	//gokage:ignore write-only-field данные таблицы §12.2 (MEM, МБ): графики загрузки устройств — M5, пока не читаются
+	//gokage:ignore write-only-field слоты RAM хоста из таблицы §12.2: лимит слотов на хостах не реализован, программы ограничены только RAM деки
 	ram     int
 	netMbps float64
 	box     aabb // дверь/газ: AABB объёма пропа
@@ -1217,14 +1213,33 @@ func (w *world) jackout(pl *player) {
 // --- программы ------------------------------------------------------------
 
 func (w *world) denied(pl *player, reason string, detail ...string) {
+	w.deniedAt(pl, reason, "", detail...)
+}
+
+// deniedAt — отказ с хостом на wire (denied.dev: где упёрлись — §9.2, §20.4).
+func (w *world) deniedAt(pl *player, reason, dev string, detail ...string) {
 	// detail — только для лога (какая программа/цель отказана); на wire
 	// не влияет (§9.2: denied = reason + optional dev).
+	prog, target := "", ""
+	if len(detail) > 0 {
+		prog = detail[0]
+	}
+	if len(detail) > 1 {
+		target = detail[1]
+	}
+	analyticsEvent("hack_denied", roomName(w), w.matchID(), map[string]any{
+		"player": pl.name, "reason": reason, "prog": prog, "target": target,
+	})
 	if len(detail) > 0 {
 		log.Printf("room: player %d denied: %s (%s)", pl.id, reason, strings.Join(detail, " "))
 	} else {
 		log.Printf("room: player %d denied: %s", pl.id, reason)
 	}
-	w.sendTo(pl.id, message{"t": "denied", "reason": reason})
+	msg := message{"t": "denied", "reason": reason}
+	if dev != "" {
+		msg["dev"] = dev
+	}
+	w.sendTo(pl.id, msg)
 }
 
 // dataDenied — отказ data-операции (cp/mv/rm, §16.2): на wire уходят prog и
@@ -1814,6 +1829,13 @@ func (w *world) handleRun(pl *player, msg message) {
 		if w.hitShield(pl, dev, prog) {
 			return
 		}
+		// §20.4: хост занят под 100 % (CPU или NPU) — trojan не ставится.
+		// Спрос пересчитываем на месте: джобы и программы из этого же кадра
+		// ещё не попали в снимок тика.
+		if prog == "trojan" && w.hostDemands()[devID].full(dev.spec()) {
+			w.deniedAt(pl, "busy", devID, prog, devID)
+			return
+		}
 		// Решение владельца (c) 2026-11-16 «vulnscan = отмычка»: утилиты
 		// (watcher/firewall/antivirus) на ЧУЖИХ/НЕЙТРАЛЬНЫХ устройствах тоже
 		// требуют найденной уязвимости — установка софта на не-своё это тот же
@@ -2156,13 +2178,9 @@ func (w *world) devJobTick() {
 		}
 		// джобы копирования (dst != "") ведёт copyJobTick — в NPU-очередь
 		// расшифровки они не входят
-		npu := 0
-		for _, j := range dev.jobs {
-			if j.dst == "" {
-				npu++
-			}
-		}
-		rate := srvDecryptMbps / float64(npu)
+		// доля джобы (§20.3): одна на SRV (NPU 1.0) — полный ход, две и больше
+		// при цене 0.5 — по 1/N, как прежде
+		rate := srvDecryptMbps * (progCost{npu: decryptNPU}).share(w.hostLoadNow()[dev.id], dev.spec())
 		var finished []*devJob
 		for _, j := range dev.jobs {
 			if j.dst != "" {
@@ -2860,14 +2878,15 @@ func (w *world) computeNetFactors() map[*program]float64 {
 	return factors
 }
 
-// cyberTick — честные очереди (§12.4): доля каждой программы = 1/N ×
-// сетевой фактор линков (§16.3); завершённые выполняют эффект и покидают
-// деку.
+// cyberTick — честные очереди (§12.4, §20.2–§20.3): доля программы = полный
+// ход, пока спрос CPU/NPU деки в паспорте, при перегрузке — цена/спрос; то же
+// на хостах, которые она грузит; × сетевой фактор линков (§16.3).
+// Завершённые выполняют эффект и покидают деку.
 func (w *world) cyberTick(pl *player, dt float64) {
 	if !pl.jacked || len(pl.progs) == 0 {
 		return
 	}
-	share := dt / float64(len(pl.progs))
+	deck, demand := deckDemands(pl), w.hostLoadNow()
 	var finished []*program
 	var cancelled []*program
 	for _, p := range pl.progs {
@@ -2877,11 +2896,11 @@ func (w *world) cyberTick(pl *player, dt float64) {
 			cancelled = append(cancelled, p)
 			continue
 		}
-		f := w.netF[p]
+		f := w.netF[p] * costOf(p).share(deck, load2{cpu: deckCPU, npu: deckNPU}) * w.hostShare(p, demand)
 		if f <= 0 {
 			f = 1
 		}
-		p.progress += share * f
+		p.progress += dt * f
 		if p.progress >= p.work {
 			finished = append(finished, p)
 		}
@@ -3356,10 +3375,10 @@ type deckProg struct {
 	Mbps   float64 `json:"mbps,omitempty"`
 }
 
-// deckStatusTick — статус деки 2 Гц джекнутым (§12.5). Загрузки: cpuLoad =
-// N слотов из 4 (каждая программа — четверть деки, при N=4 каждая идёт в
-// 1/4 скорости); netLoad — доля канала точки входа (радио 20 Мбит
-// насыщается быстрее терминала 100).
+// deckStatusTick — статус деки 2 Гц джекнутым (§12.5). Загрузки (§20.2):
+// cpuLoad/npuLoad — сумма цен работающих программ к паспорту деки, netLoad —
+// сумма их NET к каналу точки входа (радио 20 насыщается раньше терминала
+// 100); load — загрузка известных игроку устройств (карта сети, §20.6).
 func (w *world) deckStatusTick() {
 	if w.tick%deckStatusEvery != 0 {
 		return
@@ -3369,14 +3388,17 @@ func (w *world) deckStatusTick() {
 			continue
 		}
 		n := len(p.progs)
+		deck, demand := deckDemands(p), w.hostLoadNow()
 		progs := make([]deckProg, 0, n)
+		var net float64
 		for _, pr := range p.progs {
-			f := w.netF[pr]
+			// ETA при текущих долях: доля деки × хостов × канал (÷f, §16.3)
+			f := w.netF[pr] * costOf(pr).share(deck, load2{cpu: deckCPU, npu: deckNPU}) * w.hostShare(pr, demand)
 			if f <= 0 {
 				f = 1
 			}
-			// ETA при текущих долях: CPU-очередь (×N) × канал (÷f, §16.3)
-			remain := (pr.work - pr.progress) * float64(n) / f
+			net += costOf(pr).net
+			remain := (pr.work - pr.progress) / f
 			if remain < 0 {
 				remain = 0
 			}
@@ -3399,8 +3421,8 @@ func (w *world) deckStatusTick() {
 		}
 		w.sendTo(p.id, message{
 			"t":       "deck",
-			"cpuLoad": round3(math.Min(1, float64(n)/deckRAM)),
-			"npuLoad": 0.0, // NPU-программ в M2 нет
+			"cpuLoad": round3(math.Min(1, deck.cpu/deckCPU)),
+			"npuLoad": round3(math.Min(1, deck.npu/deckNPU)),
 			"ramUsed": n,
 			// §16.1: MEM деки — занято данными + резервациями (МБ)
 			"memUsed": w.deckItemsUsed(p),
@@ -3409,7 +3431,8 @@ func (w *world) deckStatusTick() {
 			"data": deckInventory(p),
 			// §12.1 «дорогой вход»: канал не-точки входа — худший кабель, а
 			// не паспортный netMbps устройства.
-			"netLoad": round3(math.Min(1, float64(n)*progNetMbps/w.deckNet(p))),
+			"netLoad": round3(math.Min(1, net/w.deckNet(p))),
+			"load":    w.hostLoadView(p, demand),
 			"progs":   progs,
 		})
 	}

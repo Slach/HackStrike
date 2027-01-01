@@ -427,6 +427,7 @@ const en: Record<MsgKey, string> = {
   'hv.denied.noTarget': 'NO TARGET — A STUNNED DROID IS NEEDED NEARBY (EMP)',
   'hv.denied.cooldown': 'RECHARGING',
   'hv.denied.disabled': 'DISABLED — RELAY DESTROYED',
+  'hv.denied.busy': "HOST OVERLOADED — TROJAN WON'T START",
   'hv.denied.held': 'THE LOCK IS HELD BY THE ARCHIVE COPY — TALK TO IT',
   'hv.denied.generic': 'DENIED: {reason}',
   'hv.log.title': 'LOG',
