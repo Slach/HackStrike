@@ -1043,20 +1043,20 @@ func TestAIKeypad(t *testing.T) {
 	if !w.cp.floors[fi].awake {
 		t.Fatalf("brute-force alarm must wake the floor")
 	}
-	pad.freezeUntil, pl.enterAt = time.Time{}, time.Time{}
+	pl.padFreeze, pl.enterAt = nil, time.Time{}
 	w.handleMessage(pl, message{"t": "enter", "dev": pad.id, "code": wrong})
 	if n := alarms(w.takeOut()); n != 0 {
 		t.Fatalf("second brute-force attempt inside the throttle must be silent, got %d", n)
 	}
 	*clock = clock.Add(aiKeypadEvery + time.Second)
-	pad.freezeUntil, pl.enterAt = time.Time{}, time.Time{}
+	pl.padFreeze, pl.enterAt = nil, time.Time{}
 	w.handleMessage(pl, message{"t": "enter", "dev": pad.id, "code": wrong})
 	if n := alarms(w.takeOut()); n != 1 {
 		t.Fatalf("brute force after the throttle must alarm again, got %d", n)
 	}
 
 	// Верный код: дверь открылась, тревога, ИИ закрывает её через реакцию.
-	pad.freezeUntil, pl.enterAt = time.Time{}, time.Time{}
+	pl.padFreeze, pl.enterAt = nil, time.Time{}
 	w.handleMessage(pl, message{"t": "enter", "dev": pad.id, "code": door.code})
 	out := w.takeOut()
 	if !door.open || door.locked {
@@ -1067,7 +1067,7 @@ func TestAIKeypad(t *testing.T) {
 	}
 	// верный код — давление по-прежнему полное: волна сразу (§18.10)
 	w.cp.floors[fi].nextWaveAt = stand.Add(time.Minute)
-	pad.freezeUntil, pl.enterAt = time.Time{}, time.Time{}
+	pl.padFreeze, pl.enterAt = nil, time.Time{}
 	door.locked, door.open = true, false
 	w.handleMessage(pl, message{"t": "enter", "dev": pad.id, "code": door.code})
 	w.takeOut()

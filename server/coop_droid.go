@@ -47,7 +47,7 @@ type droidType struct {
 var droidTypes = map[string]droidType{
 	"scout": {label: "СКАУТ", hp: 60, speed: 7.0, damage: 4, interval: 250 * time.Millisecond, rng: 12, accNear: 0.45, accFar: 0.20},
 	"guard": {label: "СТРАЖ", hp: 125, speed: 4.2, damage: 6, interval: 333 * time.Millisecond, rng: 22, accNear: 0.50, accFar: 0.25},
-	"tank":  {label: "КОЛОСС", hp: 320, speed: 2.6, damage: 16, interval: 1250 * time.Millisecond, rng: 18, accNear: 0.60, accFar: 0.30},
+	"tank":  {label: "КОЛОСС", hp: 220, speed: 2.6, damage: 16, interval: 1250 * time.Millisecond, rng: 18, accNear: 0.60, accFar: 0.30},
 }
 
 var droidKinds = []string{"scout", "guard", "tank"}
@@ -147,6 +147,9 @@ func (w *world) spawnWave(f int, humans int) int {
 		// разброс внутри клетки, чтобы волна не стояла в точке
 		p = p.add(vec3{(w.cp.rnd.Float64() - 0.5) * 1.6, 0, (w.cp.rnd.Float64() - 0.5) * 1.6})
 		kind := droidPickKind(spec.Mix, w.cp.rnd.Float64()*100)
+		if kind == "tank" && w.coopTankAlive(f) {
+			kind = "guard" // §18.7: колосс на этаже — один живой
+		}
 		if i == 0 && w.coopPassNeeded(f) {
 			kind = "guard" // носитель пропуска — заметный: крупнее разведчика
 		}
@@ -157,6 +160,16 @@ func (w *world) spawnWave(f int, humans int) int {
 	}
 	log.Printf("coop: floor %d wave %d droids", f+1, n)
 	return n
+}
+
+// coopTankAlive — есть ли живой колосс на этаже f.
+func (w *world) coopTankAlive(f int) bool {
+	for _, pl := range w.players {
+		if pl.bot != nil && pl.alive && pl.bot.kind == "tank" && pl.bot.floor == f && pl.team == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 // coopPassNeeded — этаж открывает спуск пропуском (gate:"pass", §18.6), код

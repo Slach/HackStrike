@@ -192,8 +192,13 @@ func (w *world) coopUseDrain(pl *player) bool {
 // coopUseBreaker — space у рубильника (§18.4): любой класс включает
 // питание. Выключить может только хакер (ctrl) — случайно погасить шахту
 // нельзя.
+//
+// Плейтест 2026-12-31 (−5): «рубильник шлюза включи, 5 метров … почему он
+// не работает?» — молчание при промахе мимо радиуса и при повторном
+// нажатии читалось как сломанный рубильник. Теперь оба случая отвечают
+// игроку (denied → предупреждение на HUD).
 func (w *world) coopUseBreaker(pl *player) bool {
-	best, bestD := (*device)(nil), math.Inf(1)
+	best, nearBest, bestD, nearD := (*device)(nil), (*device)(nil), math.Inf(1), math.Inf(1)
 	for _, id := range w.cp.breakers {
 		d := w.cyber.devices[id]
 		if d == nil || d.disabled {
@@ -201,11 +206,20 @@ func (w *world) coopUseBreaker(pl *player) bool {
 		}
 		dp := d.pos.sub(pl.pos)
 		dp[1] = 0
-		if dist := dp.length(); dist <= coopInteractRadius && math.Abs(d.pos[1]-pl.pos[1]) <= 2 && dist < bestD {
+		dist := dp.length()
+		if dist <= coopBreakerCallRadius && dist < nearD && math.Abs(d.pos[1]-pl.pos[1]) <= 2 {
+			nearD, nearBest = dist, d
+		}
+		if dist <= coopInteractRadius && math.Abs(d.pos[1]-pl.pos[1]) <= 2 && dist < bestD {
 			best, bestD = d, dist
 		}
 	}
 	if best == nil {
+		if nearBest != nil {
+			// рубильник рядом, но не достали (указатель цели писал «5 м»)
+			w.dataDenied(pl, "too_far", "breaker", "")
+			analyticsEvent("coop_breaker", roomName(w), w.matchID(), map[string]any{"player": pl.name, "result": "too_far"})
+		}
 		return false
 	}
 	if !best.open {
@@ -213,7 +227,13 @@ func (w *world) coopUseBreaker(pl *player) bool {
 		w.coopUnlockGroup(w.cp.breakGives[best.id], "ПИТАНИЕ ПОДАНО — ШЛЮЗ ОТКРЫТ") // §18.6
 		w.coopEv("power", map[string]any{"id": best.id, "on": true, "by": pl.id})
 		log.Printf("coop: player %d switched breaker %s on", pl.id, best.id)
+		analyticsEvent("coop_breaker", roomName(w), w.matchID(), map[string]any{"player": pl.name, "breaker": best.id, "result": "on", "floor": w.coopFloorLabel(pl)})
+		return true
 	}
+	// уже включён: повторное нажатие — не тишина (дверь перед рубильником
+	// может стоять закрытой: рубильник открывает решётку ВНИЗУ лестницы)
+	w.dataDenied(pl, "on", "breaker", best.id)
+	analyticsEvent("coop_breaker", roomName(w), w.matchID(), map[string]any{"player": pl.name, "breaker": best.id, "result": "already", "floor": w.coopFloorLabel(pl)})
 	return true
 }
 

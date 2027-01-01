@@ -247,6 +247,7 @@ export interface CoopSnap {
   gate?: 'pass' | 'relay' | 'breaker'
   exit: boolean
   wave: number
+  total: number // бюджет волн этажа (§18.7); 0 — без конца
   left: number
   kills: number
   losses: number
@@ -931,6 +932,7 @@ function parseCoopSnap(v: unknown): CoopSnap | null {
     exit: c.exit === true,
     ...(str(c.gate) === 'pass' || str(c.gate) === 'relay' || str(c.gate) === 'breaker' ? { gate: str(c.gate) as CoopSnap['gate'] } : {}),
     wave: num(c.wave, 0),
+    total: num(c.total, 0),
     left: num(c.left, 0),
     kills: num(c.kills, 0),
     losses: num(c.losses, 0),

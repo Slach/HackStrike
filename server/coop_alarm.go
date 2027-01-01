@@ -30,6 +30,7 @@ func (w *world) coopAlarm(f int, pos vec3, lock, arm []string, rush bool) {
 	cp.floors[f].awake = true
 	if rush && cp.floors[f].alive < coopWaveCap(w.m.Floors[f].Wave.Base, w.coopHumans()) {
 		cp.floors[f].nextWaveAt = now // следующая волна — сразу
+		cp.floors[f].rush = true      // и сверх бюджета волн
 	}
 	for _, id := range lock {
 		if d := w.cyber.devices[id]; d != nil && d.kind == "door" && !d.locked {
@@ -45,6 +46,17 @@ func (w *world) coopAlarm(f int, pos vec3, lock, arm []string, rush bool) {
 	}
 	w.coopEv("alarm", map[string]any{"floor": w.m.Floors[f].N, "x": pos[0], "y": pos[1], "z": pos[2]})
 	log.Printf("coop: alarm on floor %s", w.m.Floors[f].Label)
+	analyticsEvent("coop_alarm", roomName(w), w.matchID(), map[string]any{
+		"floor": w.m.Floors[f].Label, "by": alarmSource(rush), "rush": rush,
+	})
+}
+
+// alarmSource — кто поднял тревогу: с rush — только лазер, иначе ИИ-защитник.
+func alarmSource(rush bool) string {
+	if rush {
+		return "laser"
+	}
+	return "ai"
 }
 
 // alarmSpot — точка тревоги: дроиды этажа идут сюда, пока не истекла.

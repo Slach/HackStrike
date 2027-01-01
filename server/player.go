@@ -97,10 +97,11 @@ type player struct {
 	items         []dataItem // MEM деки: скопированные данные (§16.1; смерть стирает)
 	nextProgID    int
 	scanned       map[string]bool
-	prevInteract  bool      // edge-детект space между тиками
-	interactPulse bool      // interact-импульс короче тика (кнопка ДЕЙСТВИЕ на таче) — защёлка нажатия до ближайшего тика
-	enterAt       time.Time // §16.7: анти-флуд кода на клавиатуре d3 (1/2 с)
-	carry         bool      // §16.6: несёт PHYSAFE (×0.5 скорость, джек-ин нельзя)
+	prevInteract  bool                 // edge-детект space между тиками
+	interactPulse bool                 // interact-импульс короче тика (кнопка ДЕЙСТВИЕ на таче) — защёлка нажатия до ближайшего тика
+	enterAt       time.Time            // §16.7: анти-флуд кода на клавиатуре d3 (1/2 с)
+	padFreeze     map[string]time.Time // §16.7/§18.6: клавиатура → до какой заморожена ЛИЧНО этому игроку
+	carry         bool                 // §16.6: несёт PHYSAFE (×0.5 скорость, джек-ин нельзя)
 
 	// §14.2 (rev 2026-11-21): отравление газом — объёмный DoT продлевает его,
 	// после выхода яд продолжает жечь gasPoisonDPS ещё gasPoisonDur.
@@ -130,4 +131,20 @@ func (pl *player) avWornNote(devID string) {
 		}
 	}
 	pl.avWorn = append(pl.avWorn, devID)
+}
+
+// padFrozenUntil — до какой заморожена клавиатура этому игроку (§18.6).
+func (pl *player) padFrozenUntil(devID string) time.Time {
+	if pl.padFreeze == nil {
+		return time.Time{}
+	}
+	return pl.padFreeze[devID]
+}
+
+// padFreeze — заморозить клавиатуру этому игроку до until.
+func (pl *player) setPadFreeze(devID string, until time.Time) {
+	if pl.padFreeze == nil {
+		pl.padFreeze = map[string]time.Time{}
+	}
+	pl.padFreeze[devID] = until
 }

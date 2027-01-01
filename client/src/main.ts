@@ -106,7 +106,12 @@ let jackChannel: { dev: string; s: number; at: number } | null = null
 let jackErrorUntil = 0
 let prevInteractUi = 0
 // §16.7: клавиатура d3 — оверлей ввода кода (space у запертой двери).
-let codePad: { dev: string; kp: string; min: boolean; expand: () => void; wrap: HTMLElement; status: HTMLElement; timer: HTMLElement; frozenUntil: number; freeze: (sec: number) => void; showResult: (ok: boolean, match?: number, mask?: boolean[], open?: boolean, freezeSec?: number) => void; minimize: () => void } | null = null
+// §16.7/§18.6 (плейтест 2026-12-31): позиции клавиатур — пад сам закрывается,
+// когда игрок с ним отошёл (пад живёт без pointer lock; унесённый пад бил
+// «слишком далеко от клавиатуры» у другой двери)
+const keypadPos = new Map<string, readonly [number, number, number]>()
+const PAD_RANGE = 2.5 // м, как на сервере: jackTerminalRadius + 0,5
+let codePad: { dev: string; kp: string; kpAt: readonly [number, number, number] | null; min: boolean; expand: () => void; wrap: HTMLElement; status: HTMLElement; timer: HTMLElement; frozenUntil: number; freeze: (sec: number) => void; showResult: (ok: boolean, match?: number, mask?: boolean[], open?: boolean, freezeSec?: number) => void; minimize: () => void } | null = null
 // закрытие пада извне (джек-ин/смерть/конец матча): локальная close()
 // внутри openCodePad регистрируется сюда — конфликт клавиатуры (§16.7:
 // пад держит window-capture keydown и глотает цифры/Enter/Esc деки)
@@ -154,6 +159,7 @@ let lastSnapAt = 0 // performance.now() последнего снапшота (�
  *  шапке идёт отсчёт — перебор не ускоряется толпой. */
 function openCodePad(dev: string, kp: string, len = 4): void {
   if (codePad !== null) return
+  const kpAt = dev === 'physafe' ? null : (keypadPos.get(kp) ?? null)
   const wrap = document.createElement('div')
   wrap.className = 'codepad'
   const title = document.createElement('div')
@@ -393,6 +399,7 @@ function openCodePad(dev: string, kp: string, len = 4): void {
   codePad = {
     dev,
     kp,
+    kpAt,
     wrap,
     status,
     timer,
@@ -592,6 +599,17 @@ function handleSnap(snap: SnapMsg): void {
       codePad?.minimize() // §16.7: под огнём пад сворачивается, прицел свободен
     }
     lastMyHp = me.hp
+    // отошёл от клавиатуры с открытым (в т.ч. свёрнутым) падом — закрываем:
+    // иначе набор «не вводится», а сервер отвечает «слишком далеко»
+    if (codePad !== null && codePad.kpAt !== null && me.hp > 0) {
+      const kpAt = codePad.kpAt
+      const dx = me.x - kpAt[0]
+      const dz = me.z - kpAt[2]
+      if (dx * dx + dz * dz > PAD_RANGE * PAD_RANGE || Math.abs(me.y - kpAt[1]) > 3) {
+        closeCodePad()
+        hud.warn(t('pad.left'))
+      }
+    }
   }
   if (me !== undefined) {
     if (me.cls !== myCls) myCls = me.cls // сервер скорректировал класс
@@ -965,6 +983,15 @@ const sock = new GameSocket({
       }
       case 'denied':
         // §16.7: отказ ввода кода (too_far и пр.) — в пад, а не в никуда.
+        // рубильник шлюза: не достал / уже включён (§18.7; молчание читалось
+        // как «рубильник не работает»)
+        if (msg.prog === 'breaker') {
+          hud.warn(t(msg.reason === 'on' ? 'main.breakerOn' : 'main.breakerCloser'))
+          break
+        }
+        if (msg.prog === 'enter' && msg.reason === 'too_far') {
+          hud.warn(t('pad.tooFar')) // пад может быть свёрнут — строку в нём не видно
+        }
         if (codePad !== null && msg.prog === 'enter') {
           // «отказ power» ничего не объяснял (ревью владельца 2026-12-19):
           // шлюз обесточен — рубильник на 1-м этаже выключен
@@ -1637,10 +1664,12 @@ async function buildWorldFor(mode: GameMode): Promise<void> {
   // Кооп (§18.2): мосты карты (switch → мост) и этажи для ярусов неткарты
   const bridges = new Map<string, { id: string; yIn: number }>()
   for (const raw of map.props) {
-    if (typeof raw !== 'object' || raw === null) continue
     const r = raw as Record<string, unknown>
     if (r.kind === 'bridge' && typeof r.id === 'string' && typeof r.to === 'string' && Array.isArray(r.pos)) {
       bridges.set(r.to, { id: r.id, yIn: Number(r.pos[1]) })
+    }
+    if (r.kind === 'keypad' && typeof r.id === 'string' && Array.isArray(r.pos) && r.pos.length === 3 && r.pos.every((v): v is number => typeof v === 'number')) {
+      keypadPos.set(r.id, r.pos as [number, number, number])
     }
   }
   hackview.setCoopMap(bridges, world.floors?.map((f) => ({ y: f.y, name: `${f.label} ${f.name}` })) ?? null, world.building ?? null)

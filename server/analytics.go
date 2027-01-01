@@ -145,6 +145,24 @@ func analyticsEvent(event, room, matchID string, props map[string]any) {
 	})
 }
 
+// matchID — идентификатор матча для событий (старт в Unix-секундах): все
+// события одного матча склеиваются по нему.
+func (w *world) matchID() string { return fmt.Sprintf("%d", w.matchStart.Unix()) }
+
+// coopFloorLabel — метка этажа игрока («−5») для событий коопа; вне коопа —
+// пусто. Без этажа смерть от «КОЛОСС-3» ничего не говорит (плейтест
+// 2026-12-31: 22 смерти за час — на каком этаже, по логам не видно).
+func (w *world) coopFloorLabel(pl *player) string {
+	if !w.coop {
+		return ""
+	}
+	f := w.coopFloorOf(pl.pos[1])
+	if f < 0 || f >= len(w.m.Floors) {
+		return ""
+	}
+	return w.m.Floors[f].Label
+}
+
 type analyticsRow struct {
 	Time      time.Time
 	Event     string

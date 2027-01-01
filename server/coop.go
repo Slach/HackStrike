@@ -26,9 +26,12 @@ const (
 	coopWaveEndlessGap = 25 * time.Second // ядро: волны без остановки
 	coopSpawnMinDist   = 12.0             // дроид-порт не ближе к игрокам
 	coopInteractRadius = 2.6
-	coopBotCleanup     = 2 * time.Second // мёртвый дроид лежит, потом удаляется
-	coopBotIDBase      = uint64(1) << 40 // не пересекается с id клиентов
-	coopShaftGroup     = "shaft"         // группа кода шахты лифта (§18.6)
+	// coopBreakerCallRadius — в этих пределах промах мимо рубильника отвечает
+	// «подойди ближе», а не молчит (§18.7)
+	coopBreakerCallRadius = 8.0
+	coopBotCleanup        = 2 * time.Second // мёртвый дроид лежит, потом удаляется
+	coopBotIDBase         = uint64(1) << 40 // не пересекается с id клиентов
+	coopShaftGroup        = "shaft"         // группа кода шахты лифта (§18.6)
 )
 
 // coopFloorState — динамика этажа: активирован, шлюз вскрыт, волны.
@@ -41,7 +44,8 @@ type coopFloorState struct {
 	awake       bool
 	open        bool // шлюз этого этажа (дверь клетки) вскрыт
 	waves       int
-	alive       int // живых враждебных дроидов на этаже
+	rush        bool // тревога требует волну сверх бюджета (следующий тик)
+	alive       int  // живых враждебных дроидов на этаже
 	nextWaveAt  time.Time
 	waveSpawnAt time.Time
 }
@@ -259,6 +263,10 @@ func (w *world) coopDescend(f int) {
 	fl := &w.m.Floors[f]
 	w.coopEv("floor", map[string]any{"n": fl.N, "label": fl.Label, "name": fl.Name, "obj": fl.Obj, "story": fl.Story})
 	log.Printf("coop: team reached floor %s (%s)", fl.Label, fl.Name)
+	analyticsEvent("coop_floor", roomName(w), w.matchID(), map[string]any{
+		"floor": fl.Label, "name": fl.Name,
+		"elapsed": int(w.now().Sub(w.matchStart).Seconds()),
+	})
 }
 
 // coopSpawnPos — точка респауна: чекпойнт последнего достигнутого этажа
@@ -403,9 +411,11 @@ func (w *world) coopTick() {
 	w.scores = [2]int{cp.kills, cp.losses}
 }
 
-// coopWaveTick — волны по этажам (§18.7): размер по числу игроков; волны
-// НЕ КОНЧАЮТСЯ, пока команда на этаже (плейтест: «где волны?»), следующая —
-// после зачисты или принудительно; потолок живых — волна + 1.
+// coopWaveTick — волны по этажам (§18.7): размер по числу игроков; на этаже
+// coopWaveBudget волн, дальше этаж затихает (ред. 2026-12-31, плейтест: «они
+// набегают и набегают … скучно»; до этого волны не кончались, пока команда
+// на этаже). Тревога (rush) и нужный носитель пропуска дают волну сверх
+// бюджета. У ядра (последний этаж) — без остановки.
 func (w *world) coopWaveTick(now time.Time) {
 	cp := w.cp
 	alive := make([]int, len(w.m.Floors))
@@ -431,14 +441,20 @@ func (w *world) coopWaveTick(now time.Time) {
 		if now.Before(fl.nextWaveAt) {
 			continue
 		}
+		last := f == len(w.m.Floors)-1
 		if fl.alive >= coopWaveCap(spec.Base, humans) {
 			fl.nextWaveAt = now.Add(coopWaveGap) // этаж насыщен — следующая позже
 			continue
 		}
-		last := f == len(w.m.Floors)-1
 		if !last && fl.alive > 0 && now.Sub(fl.waveSpawnAt) < coopWaveMaxWait {
 			continue // ждём зачисты (или 45 с)
 		}
+		if !last && fl.waves >= coopWaveBudget && !fl.rush && !w.coopPassNeeded(f) {
+			// бюджет волн этажа выбран: спокойствие до тревоги
+			fl.nextWaveAt = time.Time{}
+			continue
+		}
+		fl.rush = false
 		n := w.spawnWave(f, humans)
 		fl.waves++
 		fl.waveSpawnAt = now
@@ -446,9 +462,22 @@ func (w *world) coopWaveTick(now time.Time) {
 		if last {
 			fl.nextWaveAt = now.Add(coopWaveEndlessGap)
 		}
-		w.coopEv("wave", map[string]any{"n": fl.waves, "floor": w.m.Floors[f].N, "left": n})
+		w.coopEv("wave", map[string]any{"n": fl.waves, "floor": w.m.Floors[f].N, "left": n, "total": coopWaveBudget, "rush": last})
 	}
 }
+
+// coopWaveTotal — бюджет волн этажа для HUD («волна 2/3»); у ядра — 0.
+func (w *world) coopWaveTotal(f int) int {
+	if f == len(w.m.Floors)-1 {
+		return 0
+	}
+	return coopWaveBudget
+}
+
+// coopWaveBudget — сколько волн приходит на этаж, пока команда на нём (кроме
+// ядра). Вдвоём на −1 это 3 волны по 2 дроида; тревога лазера или ИИ
+// (coopAlarm с rush) приносит дополнительную.
+const coopWaveBudget = 3
 
 // coopWaveSize — размер волны: base × 0,4 × n (минимум 1), n — игроки
 // (1..4). Решение владельца 2026-12-04 «нужен casual»: прежде было
@@ -634,6 +663,7 @@ func (w *world) coopSnapFor(pl *player) message {
 		"exit":     next >= 0 && cp.floors[next].open,
 		"left":     cp.floors[f].alive,
 		"wave":     cp.floors[f].waves,
+		"total":    w.coopWaveTotal(f), // волн на этаж (0 — без конца, у ядра)
 		"kills":    cp.kills,
 		"losses":   cp.losses,
 		"codes":    codes,

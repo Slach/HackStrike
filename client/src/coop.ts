@@ -482,7 +482,9 @@ export class CoopUI {
     const touch = this.compact()
     set('coopFloor', touch ? `${c.label} · ${floorName}` : t('coop.hudFloor', { label: c.label, name: floorName.toUpperCase() }))
     set('coopLeft', c.left > 0 ? t(touch ? 'coop.hudDroidsShort' : 'coop.hudDroids', { n: c.left }) : '')
-    set('coopWave', c.wave > 0 ? t(touch ? 'coop.hudWaveShort' : 'coop.hudWave', { n: c.wave }) : '')
+    // «ВОЛНА: 2/3» — видно, что волны на этаже кончаются (§18.7, ред. 2026-12-31);
+    // у ядра total = 0 — без конца
+    set('coopWave', c.wave > 0 ? t(touch ? 'coop.hudWaveShort' : 'coop.hudWave', { n: c.total > 0 ? `${c.wave}/${c.total}` : String(c.wave) }) : '')
     set('coopScore', t(touch ? 'coop.hudScoreShort' : 'coop.hudScore', { kills: c.kills, losses: c.losses }))
     set('coopCodes', knownCodes(c.codes))
   }

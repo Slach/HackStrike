@@ -29,7 +29,7 @@ var eventCatalog = map[string]eventDef{
 	"player_kill": {
 		source: "game",
 		desc:   "убийство игрока игроком (combat.go; фраг/ловушка)",
-		props:  []string{"shooter", "shooter_team", "victim", "victim_team", "carry"},
+		props:  []string{"shooter", "shooter_team", "victim", "victim_team", "carry", "floor"},
 	},
 	"match_end": {
 		source: "game",
@@ -79,7 +79,27 @@ var eventCatalog = map[string]eventDef{
 	"player_death": {
 		source: "game",
 		desc:   "смерть от окружения/ловушек (envDamage; прямые киллы — в player_kill)",
-		props:  []string{"victim", "cause"},
+		props:  []string{"victim", "cause", "floor"},
+	},
+	"coop_floor": {
+		source: "game",
+		desc:   "кооп: команда впервые достигла этажа (coopDescend; прогресс спуска)",
+		props:  []string{"floor", "name", "elapsed"},
+	},
+	"coop_alarm": {
+		source: "game",
+		desc:   "кооп: тревога на этаже — лазер или ИИ-защитник (coopAlarm)",
+		props:  []string{"floor", "by", "rush"},
+	},
+	"coop_breaker": {
+		source: "game",
+		desc:   "кооп: рубильник шлюза — включён / уже включён / не достали (too_far)",
+		props:  []string{"player", "breaker", "result", "floor"},
+	},
+	"pad_denied": {
+		source: "game",
+		desc:   "кооп: отказ пада кода (too_far — ушли от клавиатуры, power, заморожена)",
+		props:  []string{"player", "reason", "device", "floor"},
 	},
 	"player_door_unlocked": {
 		source: "game",

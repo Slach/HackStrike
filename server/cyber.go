@@ -285,12 +285,11 @@ type device struct {
 	// Кооп §18.6: codeLen — длина кода (сам код сервер генерирует на матч),
 	// codeGroup — двери одной группы открываются одним кодом, heldBy — дверь
 	// держит архивная копия до пятнашек. freeze — клавиатура: заморозка
-	// панели после неверного кода (у всех игроков), freezeUntil — до когда.
-	codeLen     int
-	codeGroup   string
-	heldBy      string
-	freeze      time.Duration
-	freezeUntil time.Time
+	// панели после неверного кода (лично игроку, см. player.padFreeze).
+	codeLen   int
+	codeGroup string
+	heldBy    string
+	freeze    time.Duration
 	// needs (§18.4): рубильник, без питания которого замок/лифт не отвечают.
 	needs       string
 	keypadFor   string          // §16.7: keypad — id двери, которой управляет
@@ -2623,6 +2622,9 @@ func (w *world) handleEnter(pl *player, msg message) {
 	// код шлюза принимался стоя на середине марша этажом выше)
 	if dp.length() > jackTerminalRadius+0.5 || math.Abs(at.pos[1]-pl.pos[1]) > 3.0 {
 		w.dataDenied(pl, "too_far", "enter", "")
+		analyticsEvent("pad_denied", roomName(w), w.matchID(), map[string]any{
+			"player": pl.name, "reason": "too_far", "device": devID, "floor": w.coopFloorLabel(pl),
+		})
 		return
 	}
 	now := w.now()
@@ -2635,8 +2637,10 @@ func (w *world) handleEnter(pl *player, msg message) {
 	}
 	// Кооп §18.6: замороженная панель (после неверного кода) не принимает
 	// ввод и не даёт подсказок — перебор не ускоряется толпой.
-	if at.freeze > 0 && now.Before(at.freezeUntil) {
-		w.sendTo(pl.id, message{"t": "code", "dev": devID, "ok": false, "frozen": int(math.Ceil(at.freezeUntil.Sub(now).Seconds()))})
+	if frozen := pl.padFrozenUntil(devID); frozen.After(now) {
+		// §18.6 (ред. 2026-12-31): заморозка личная на игрока — неверный код
+		// одного не запирал панель напарнику
+		w.sendTo(pl.id, message{"t": "code", "dev": devID, "ok": false, "frozen": int(math.Ceil(frozen.Sub(now).Seconds()))})
 		return
 	}
 	code := str(msg, "code")
@@ -2690,7 +2694,7 @@ func (w *world) handleEnter(pl *player, msg message) {
 	// На флуд выше маска не отдаётся — спам не должен кормить инфой.
 	reply := message{"t": "code", "dev": devID, "ok": false, "match": match, "mask": hintMask(secret, code)}
 	if at.freeze > 0 {
-		at.freezeUntil = now.Add(at.freeze) // §18.6: панель заморожена целиком
+		pl.setPadFreeze(devID, now.Add(at.freeze)) // §18.6: панель заморожена для этого игрока
 		reply["freeze"] = int(at.freeze / time.Second)
 	}
 	w.sendTo(pl.id, reply)

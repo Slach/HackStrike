@@ -235,6 +235,7 @@ func (w *world) damage(shooter, victim *player, dmg int) bool {
 		"shooter": shooter.name, "shooter_team": shooter.team,
 		"victim": victim.name, "victim_team": victim.team,
 		"carry": victim.carry,
+		"floor": w.coopFloorLabel(victim), // кооп: где убили (§19)
 	})
 	return true
 }
