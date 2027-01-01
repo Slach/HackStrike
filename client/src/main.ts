@@ -647,6 +647,10 @@ function handleSnap(snap: SnapMsg): void {
     if (lastMyHp > me.hp) {
       hud.damageFlash()
       codePad?.minimize() // §16.7: под огнём пад сворачивается, прицел свободен
+    } else if (lastMyHp > 0 && me.hp > lastMyHp && me.alive) {
+      // §18.1: реген в коопе (+8 HP/с спустя 6 с без урона) — мигаем
+      // полоской жизни; respawn с 0 сюда не попадает
+      hud.regenPulse()
     }
     lastMyHp = me.hp
     // отошёл от клавиатуры с открытым (в т.ч. свёрнутым) падом — закрываем:

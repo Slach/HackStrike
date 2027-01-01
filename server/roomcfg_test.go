@@ -66,10 +66,11 @@ func TestRoomCfgDifficultyProfiles(t *testing.T) {
 		gap           time.Duration
 		acc, accCap   float64
 		aim           time.Duration
+		regen         float64
 	}{
-		{diffEasy, 2, 100, 4, 2, 35 * time.Second, 0.36, 0.72, 800 * time.Millisecond},
-		{diffNormal, 3, 125, 6, 3, 25 * time.Second, 0.45, 0.9, 500 * time.Millisecond},
-		{diffHard, 4, 156, 8, 4, 20 * time.Second, 0.54, 0.95, 350 * time.Millisecond},
+		{diffEasy, 2, 100, 4, 2, 35 * time.Second, 0.36, 0.72, 800 * time.Millisecond, 2},
+		{diffNormal, 3, 125, 6, 3, 25 * time.Second, 0.45, 0.9, 500 * time.Millisecond, 4},
+		{diffHard, 4, 156, 8, 4, 20 * time.Second, 0.54, 0.95, 350 * time.Millisecond, 8},
 	}
 	for _, tc := range cases {
 		w.cfg.diff = tc.diff
@@ -101,6 +102,9 @@ func TestRoomCfgDifficultyProfiles(t *testing.T) {
 		if got := w.aimDelay(); got != tc.aim {
 			t.Errorf("%s: aim delay = %s, want %s", tc.diff, got, tc.aim)
 		}
+		if got := w.regenDPS(); got != tc.regen {
+			t.Errorf("%s: regen = %g HP/s, want %g", tc.diff, got, tc.regen)
+		}
 	}
 	// размер волны не ниже одного дроида даже на лёгком соло
 	w.cfg.diff = diffEasy
@@ -109,8 +113,47 @@ func TestRoomCfgDifficultyProfiles(t *testing.T) {
 	}
 	// неизвестное слово в профиле — не паника, а обычный
 	w.cfg.diff = "nightmare"
-	if w.waveBudget() != 3 || w.droidHP(125) != 125 {
+	if w.waveBudget() != 3 || w.droidHP(125) != 125 || w.regenDPS() != 4 {
 		t.Error("unknown difficulty must fall back to normal")
+	}
+}
+
+// (3b) Реген HP вне боя по сложности (§18.1, решение владельца 2027-01-01:
+// «+2 легкий уровень - +4 средний, +8 hp/s хардкор»): после 6 с без урона
+// HP растёт с скоростью профиля, до этого — стоит.
+func TestRoomCfgRegenByDifficulty(t *testing.T) {
+	cases := []struct {
+		diff string
+		dps  float64
+	}{
+		{diffEasy, 2},
+		{diffNormal, 4},
+		{diffHard, 8},
+	}
+	for _, tc := range cases {
+		w, clock, pl := coopTestWorld(t)
+		for id, p := range w.players {
+			if p.bot != nil {
+				delete(w.players, id)
+			}
+		}
+		w.cfg.diff = tc.diff
+		pl.pos = vec3{8, 0, 8} // угловое убежище: волны не мешают
+		pl.alive = true
+		pl.hp = 50
+		pl.hurtAt = *clock
+		advance(w, clock, 30*5)
+		if pl.hp != 50 {
+			t.Fatalf("%s: regen must wait 6 s after damage, hp=%d", tc.diff, pl.hp)
+		}
+		// окно задержки прошло — за 4 с регена HP растёт ровно по профилю
+		pl.hurtAt = clock.Add(-10 * time.Second)
+		advance(w, clock, 30*4)
+		// debt копится в float с шагом тика: допускаем −1 HP от округления
+		delta, want := pl.hp-50, int(tc.dps*4)
+		if delta < want-1 || delta > want {
+			t.Fatalf("%s: hp after 4 s of regen = %d (delta %d), want ~%d", tc.diff, pl.hp, delta, want)
+		}
 	}
 }
 

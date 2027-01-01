@@ -38,12 +38,13 @@ type diffProfile struct {
 	aim    time.Duration // задержка первого выстрела по новой цели
 	budget int           // волн на этаж
 	gap    time.Duration // пауза после зачисты
+	regen  float64       // §18.1: HP/с регена вне боя
 }
 
 var diffProfiles = map[string]diffProfile{
-	diffEasy:   {count: 0.7, hp: 0.8, dmg: 0.65, acc: 0.8, aim: 800 * time.Millisecond, budget: 2, gap: 35 * time.Second},
-	diffNormal: {count: 1, hp: 1, dmg: 1, acc: 1, aim: coopDroidAim, budget: coopWaveBudget, gap: coopWaveGap},
-	diffHard:   {count: 1.4, hp: 1.25, dmg: 1.3, acc: 1.2, aim: 350 * time.Millisecond, budget: 4, gap: 20 * time.Second},
+	diffEasy:   {count: 0.7, hp: 0.8, dmg: 0.65, acc: 0.8, aim: 800 * time.Millisecond, budget: 2, gap: 35 * time.Second, regen: 2},
+	diffNormal: {count: 1, hp: 1, dmg: 1, acc: 1, aim: coopDroidAim, budget: coopWaveBudget, gap: coopWaveGap, regen: 4},
+	diffHard:   {count: 1.4, hp: 1.25, dmg: 1.3, acc: 1.2, aim: 350 * time.Millisecond, budget: 4, gap: 20 * time.Second, regen: 8},
 }
 
 // profile сложности комнаты. Арена сложность не использует, но метод
@@ -93,6 +94,10 @@ func (w *world) droidAcc(acc float64) float64 {
 }
 
 func (w *world) aimDelay() time.Duration { return w.profile().aim }
+
+// regenDPS — скорость регена HP вне боя (§18.1): +2 лёгкий, +4 обычный,
+// +8 HP/с тяжёлый (решение владельца 2027-01-01).
+func (w *world) regenDPS() float64 { return w.profile().regen }
 
 func clampHumans(n int) int {
 	return max(1, min(4, n))

@@ -18,8 +18,7 @@ import (
 const (
 	coopMatchLen       = 60 * time.Minute
 	coopRespawnDelay   = 8 * time.Second
-	coopRegenDelay     = 6 * time.Second
-	coopRegenDPS       = 8.0 // HP/с
+	coopRegenDelay     = 6 * time.Second // пауза без урона перед регеном; скорость — в diffProfile.regen (§18.1)
 	coopWaveFirst      = 4 * time.Second
 	coopWaveGap        = 25 * time.Second // после зачисты волны (реген тяжёлого — 25 с, §18.7)
 	coopWaveMaxWait    = 45 * time.Second // или принудительно после её спавна
@@ -116,6 +115,10 @@ type coopState struct {
 	ai          *aiState             // ИИ-защитник Firebird (§18.10)
 	heist       heistState           // кибер-хайст весов (§18.11)
 	navDoors    map[navKey][]*device // клетки дверей: узлы сетки под закрытой створкой дроидам закрыты
+	// stairSafe[f][i] — safe-прямоугольник этажа f накрывает лестницу
+	// (лестничная клетка): преследователям (§18.11) его можно пересекать,
+	// иначе 0↔1 и −1↔0 им непроходимы (§18.4).
+	stairSafe [][]bool
 
 	archives   []vec3
 	holdDoor   string            // дверь, которую держит копия №7 до пятнашек
@@ -150,6 +153,7 @@ func newCoopState(m *gameMap) *coopState {
 		nav:         buildWalkGrid(m),
 		traps:       newTraps(m),
 		floors:      make([]coopFloorState, len(m.Floors)),
+		stairSafe:   stairSafeRects(m),
 		relays:      map[string]*relayState{},
 		hotspot:     map[int]alarmSpot{},
 		lockedUntil: map[string]time.Time{},
@@ -292,6 +296,44 @@ func (w *world) coopInSafe(f int, x, z float64) bool {
 	return false
 }
 
+// stairSafeRects — какие safe-прямоугольники этажей накрывают лестницы
+// (лестничные клетки): совпадение по XZ-проекции с коллайдерами kind:"stair".
+// Лестницы стоят в углах и с убежищами/карманами спавна не пересекаются —
+// это именно площадки и пролёты, единственные связки этажей (§18.4).
+func stairSafeRects(m *gameMap) [][]bool {
+	out := make([][]bool, len(m.Floors))
+	for f, fl := range m.Floors {
+		out[f] = make([]bool, len(fl.Safe))
+		for i, r := range fl.Safe {
+			for _, c := range m.Colliders {
+				if c.Kind != "stair" {
+					continue
+				}
+				if c.Min[0] <= r[2] && c.Max[0] >= r[0] && c.Min[2] <= r[3] && c.Max[2] >= r[1] {
+					out[f][i] = true
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+// coopInStairSafe — точка внутри safe-прямоугольника лестничной клетки:
+// его преследователь может пересекать на любом этаже, включая 0 и 1.
+func (w *world) coopInStairSafe(f int, x, z float64) bool {
+	if f < 0 || f >= len(w.m.Floors) || f >= len(w.cp.stairSafe) {
+		return false
+	}
+	for i, r := range w.m.Floors[f].Safe {
+		if i < len(w.cp.stairSafe[f]) && w.cp.stairSafe[f][i] &&
+			x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3] {
+			return true
+		}
+	}
+	return false
+}
+
 // droidAllow — фильтр узлов навигации для дроида этажа f: только свой этаж
 // и вне безопасных зон (§18.7).
 func (w *world) droidAllow(f int) navAllow {
@@ -357,7 +399,7 @@ func (w *world) coopTick() {
 		}
 		// реген вне боя (§18.1)
 		if now.Sub(pl.hurtAt) >= coopRegenDelay && pl.hp < classes[pl.cls].hp {
-			debt := cp.regen[pl.id] + coopRegenDPS*tickDT
+			debt := cp.regen[pl.id] + w.regenDPS()*tickDT
 			if whole := int(debt); whole > 0 {
 				debt -= float64(whole)
 				pl.hp = int(math.Min(float64(classes[pl.cls].hp), float64(pl.hp+whole)))

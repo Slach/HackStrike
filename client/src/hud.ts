@@ -1735,6 +1735,21 @@ export class Hud {
     this.el.dmg.classList.add('on')
   }
 
+  private regenTimer: ReturnType<typeof setTimeout> | undefined = undefined
+
+  /** Реген HP (кооп §18.1): пока сервер прибавляет здоровье (+8 HP/с спустя
+   *  6 с без урона), блок полоски жизни мигает. Вызывается на каждый прирост
+   *  HP в снапшоте; класс снимается через полсекунды после последнего. */
+  regenPulse(): void {
+    this.el.hpFill.classList.add('regen')
+    this.el.hpNum.classList.add('regen')
+    clearTimeout(this.regenTimer)
+    this.regenTimer = setTimeout(() => {
+      this.el.hpFill.classList.remove('regen')
+      this.el.hpNum.classList.remove('regen')
+    }, 600)
+  }
+
   killfeed(killer: string, killerTeam: number, victim: string, victimTeam: number): void {
     this.pushKillfeedRow('kf', `t${killerTeam}`, killer, victim, victimTeam)
   }

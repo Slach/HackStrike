@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -316,9 +317,10 @@ func TestHeistReadyFlag(t *testing.T) {
 	}
 }
 
-// TestDroidsDoNotShootIntoSafeZone — чекпойнт в клетке лестницы — убежище на
-// любом этаже: дроид у открытого шлюза не видит стоящего там игрока целью
-// (иначе респаун превращался в смерть каждые 9 с).
+// TestDroidsDoNotShootIntoSafeZone — убежища (safe-зоны без лестниц) остаются
+// неприкосновенными: дроид не видит игрока целью внутри них. Лестничные
+// клетки с ревизии 2027-01-01 не убежище от стрельбы —
+// TestDroidsTargetPlayersOnStairwells.
 func TestDroidsDoNotShootIntoSafeZone(t *testing.T) {
 	w, _, pl := coopTestWorld(t)
 	for i := range w.players {
@@ -326,20 +328,55 @@ func TestDroidsDoNotShootIntoSafeZone(t *testing.T) {
 			delete(w.players, i) // без ИИ и патрулей: один дроид у шлюза
 		}
 	}
-	for k := -8; k <= 0; k++ {
+	for _, c := range []struct {
+		name string
+		pos  vec3
+	}{
+		{"street NW shelter", vec3{8, 0, 8}},
+		{"street SE shelter", vec3{76, 0, 76}},
+		{"core floor -8", vec3{40, -48, 40.5}},
+	} {
+		f := w.coopFloorOf(c.pos[1])
+		pl.pos = c.pos
+		pl.alive = true
+		b := w.spawnDroid("guard", f, vec3{c.pos[0], c.pos[1], 46.2})
+		if len(w.droidEnemyOf(b)) != 0 {
+			t.Fatalf("%s: droid must not target a player in a shelter safe zone", c.name)
+		}
+		// вышел из убежища — снова цель
+		pl.pos = vec3{42, c.pos[1], 44}
+		if len(w.droidEnemyOf(b)) == 0 {
+			t.Fatalf("%s: player outside the shelter safe zone must be a target", c.name)
+		}
+		delete(w.players, b.id)
+	}
+}
+
+// TestDroidsTargetPlayersOnStairwells — рев. 2027-01-01 (плейтест: «боты все
+// еще не стреляют когда я на лестничной площадке спускаюсь или поднимаюсь»):
+// лестничная клетка (safe-прямоугольник с коллайдерами stair) — не убежище:
+// дроиды и преследователи видят игрока на площадке и ступенях целью.
+// Респаун защищает coopSpawnProtect (3 с), а не safe-зона.
+func TestDroidsTargetPlayersOnStairwells(t *testing.T) {
+	w, _, pl := coopTestWorld(t)
+	for i := range w.players {
+		if i != pl.id {
+			delete(w.players, i)
+		}
+	}
+	for k := 1; k >= -8; k-- {
 		f := floorIndex(w, k)
 		spawn := vec3(w.m.Floors[f].Spawn[0])
+		if k == 0 {
+			// на 0-м этаже точка спавна — карман-убежище; лестничная
+			// площадка здесь отдельно (ЮЗ и СВ клетки)
+			spawn = vec3{21, 0, 56}
+		}
 		pl.pos = spawn
 		pl.alive = true
-		// дроид — снаружи клетки, у южной стены (за створкой шлюза)
 		b := w.spawnDroid("guard", f, vec3{spawn[0], spawn[1], 46.2})
-		if len(w.droidEnemyOf(b)) != 0 {
-			t.Fatalf("floor %d: droid must not target a player in the checkpoint safe zone", k)
-		}
-		// вышел из зоны — снова цель
-		pl.pos = vec3{42, spawn[1], 44}
 		if len(w.droidEnemyOf(b)) == 0 {
-			t.Fatalf("floor %d: player outside the safe zone must be a target", k)
+			t.Fatalf("floor %d: droid must target a player on the stairwell landing", k)
 		}
 		delete(w.players, b.id)
 	}
@@ -844,4 +881,141 @@ func TestExitCode(t *testing.T) {
 		}
 	}
 	t.Fatalf("tape_taken must come with a secret event carrying the exit code")
+}
+
+// TestChaserUsesStairWellSafeZone — рев. 2027-01-01 (§18.11, плейтест: «нет
+// попаданий в преследователя… он завис и не стреляет в ответ»): лестничные
+// клетки 1↔0 и −1↔0 лежат в safe-зонах, но это единственные связки этажей —
+// преследователь пересекает их, догоняет носителя на 0-м этаже и стреляет.
+// Раньше на 0-м этаже он вставал ровно над/под игроком и был недосягаем.
+func TestChaserUsesStairWellSafeZone(t *testing.T) {
+	cases := []struct {
+		name string
+		port string
+	}{
+		{"from floor 1", "dp1c"},
+		{"from floor -1", "dp-1c"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w, clock, pl := heistWorld(t)
+			for id, p := range w.players {
+				if p.bot != nil && !p.bot.aiDefender {
+					delete(w.players, id)
+				}
+			}
+			for _, d := range w.cyber.doors {
+				d.open, d.locked = true, false
+			}
+			pl.pos = vec3{30, 0, 64}
+			pl.alive = true
+			w.cp.heist.held, pl.carry = pl.id, true
+			w.cp.heist.tapeAt = pl.pos
+			w.cp.heist.chasing = true
+			var port vec3
+			for _, p := range w.m.props {
+				if p.ID == c.port {
+					port = vec3(p.Pos)
+				}
+			}
+			b := w.spawnDroid("guard", w.coopFloorOf(port[1]), port)
+			b.name = "ПРЕСЛЕДОВАТЕЛЬ"
+			b.bot.chaser = true
+			w.takeOut()
+			hp0 := pl.hp
+			reached, hurt := false, false
+			for i := 0; i < 30*45 && !(reached && hurt); i++ {
+				advance(w, clock, 1)
+				if math.Abs(b.pos[1]-pl.pos[1]) < 0.6 {
+					reached = true
+				}
+				if pl.hp < hp0 {
+					hurt = true
+				}
+			}
+			if !reached {
+				t.Fatalf("pursuer must reach the carrier's floor, pos=%v", b.pos)
+			}
+			if !hurt {
+				t.Fatalf("pursuer on the carrier's floor must attack, player hp=%d", pl.hp)
+			}
+		})
+	}
+}
+
+// TestChaserSafeTransitOnlyStairWells — safe-зоны: лестничные клетки
+// транзитны для преследователя (§18.11), угловые убежища закрыты, а улица
+// у южного входа (бывший карман спавна) — обычная территория.
+func TestChaserSafeTransitOnlyStairWells(t *testing.T) {
+	w, _, _ := heistWorld(t)
+	f0, f1 := floorIndex(w, 0), floorIndex(w, 1)
+	for _, c := range []struct {
+		name      string
+		floor     int
+		x, z      float64
+		stairSafe bool
+	}{
+		{"floor0 SW stairwell", f0, 21, 56, true},
+		{"floor0 NE stairwell", f0, 63, 27, true},
+		{"floor1 NE stairwell", f1, 63, 27, true},
+		{"floor0 NW shelter", f0, 8, 8, false},
+		{"floor0 NE shelter", f0, 76, 8, false},
+		{"floor0 SE shelter", f0, 76, 76, false},
+		{"floor0 entry-s street", f0, 30, 70, false},
+	} {
+		if got := w.coopInStairSafe(c.floor, c.x, c.z); got != c.stairSafe {
+			t.Fatalf("%s: stairSafe=%v, want %v", c.name, got, c.stairSafe)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		x, z float64
+		want bool
+	}{
+		{"NW shelter", 8, 8, false},
+		{"entry-s street", 30, 70, true},
+		{"SW stairwell", 21, 56, true},
+	} {
+		n, ok := w.cp.nav.nodeNear(vec3{c.x, 0, c.z})
+		if !ok {
+			t.Fatalf("%s: no nav node", c.name)
+		}
+		if got := w.droidChaseAllow(n); got != c.want {
+			t.Fatalf("%s: chaser allow=%v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// TestEntrySSpawnNoSafeZone — рев. 2027-01-01 (плейтест: «entry-S очень
+// тупо получается, боты стоят когда дверь открывается и не стреляют...
+// возможно надо зону безопасности оттуда убрать»): кармана спавна у entry-s
+// в safe-зонах больше нет — при открытой двери дроид стреляет по игроку на
+// точке спавна, а не стоит у границы зоны.
+func TestEntrySSpawnNoSafeZone(t *testing.T) {
+	w, clock, pl := heistWorld(t)
+	for id, p := range w.players {
+		if p.bot != nil {
+			delete(w.players, id)
+		}
+	}
+	f0 := floorIndex(w, 0)
+	if w.coopInSafe(f0, 30, 70) {
+		t.Fatalf("entry-s spawn point must not be in a safe zone")
+	}
+	w.cyber.devices["entry-s"].open, w.cyber.devices["entry-s"].locked = true, false
+	pl.pos = vec3{30, 0, 70}
+	pl.alive = true
+	pl.protectUntil = w.now().Add(-1)
+	hp0 := pl.hp
+	// дроид в холле у южного входа (порт dp0c)
+	b := w.spawnDroid("guard", f0, vec3{27.5, 0, 63.5})
+	w.takeOut()
+	hurt := false
+	for i := 0; i < 30*15 && !hurt; i++ {
+		advance(w, clock, 1)
+		hurt = pl.hp < hp0
+	}
+	if !hurt {
+		t.Fatalf("droid must shoot the player at entry-s spawn, droid pos=%v", b.pos)
+	}
 }

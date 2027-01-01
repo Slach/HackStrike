@@ -9,7 +9,7 @@
 import { Mesh } from '@babylonjs/core/Meshes/mesh'
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder'
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial'
-import { Color3 } from '@babylonjs/core/Maths/math.color'
+import { Color3, Color4 } from '@babylonjs/core/Maths/math.color'
 import type { Scene } from '@babylonjs/core/scene'
 
 export interface TrapProp {
@@ -37,6 +37,17 @@ interface TrapView {
   water?: Mesh // затопление — объём воды
   led?: Mesh // турель/лазер/ЭМИ — индикатор
 }
+
+// Кромки корпусов (§18.8, ред. 2027-01-01, плейтест: «чёрный блок лежащий
+// на лестнице… никакой фазы там не видно»): тело ловушки почти чёрное, в
+// темноте подвала плита дробителя не читалась — ни форма, ни фаза. Теперь у
+// корпусов грани, как у стен (map.ts), а у плиты дробителя кромка — по фазе:
+// покой — тускло-янтарная, телеграф — янтарная, удар — красная.
+const EDGE_WORLD = new Color4(0.22, 1.0, 0.6, 0.5)
+const EDGE_CRUSH_IDLE = new Color4(1.0, 0.62, 0.08, 0.4)
+const EDGE_CRUSH_WARN = new Color4(1.0, 0.62, 0.08, 0.9)
+const EDGE_CRUSH_STRIKE = new Color4(1.0, 0.16, 0.12, 0.95)
+const EDGE_OFF = new Color4(0.25, 0.25, 0.25, 0.35)
 
 const TRAP_COLOR: Record<string, [number, number, number]> = {
   body: [0.03, 0.035, 0.04],
@@ -109,7 +120,15 @@ export class TrapViews {
     const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, this.scene)
     m.material = mat
     m.isPickable = false
+    this.edges(m, EDGE_WORLD)
     return m
+  }
+
+  /** Грани, как у стен мира: без них чёрный корпус в темноте — «скрытая стена». */
+  private edges(m: Mesh, c: Color4, width = 2.2): void {
+    m.enableEdgesRendering(0.95)
+    m.edgesWidth = width
+    m.edgesColor = c
   }
 
   /** Корпуса всех ловушек карты (одна строка на тип). */
@@ -141,6 +160,7 @@ export class TrapViews {
         // плита в поднятом положении (pos — центр поднятой плиты); рельсы по бокам
         v.slab = this.box(`trap.${p.id}.slab`, w, h, d, this.mats.body)
         v.slab.position.set(x, y, z)
+        this.edges(v.slab, EDGE_CRUSH_IDLE, 3) // кромка плиты — по фазе (update)
         for (const dx of [-w / 2 - 0.1, w / 2 + 0.1]) {
           const rail = this.box(`trap.${p.id}.rail`, 0.12, 3.2, 0.12, this.mats.body)
           rail.position.set(x + dx, y + 0.6, z)
@@ -268,8 +288,12 @@ export class TrapViews {
     v.lastDead = dead
 
     if (v.slab !== undefined && p.y !== undefined) {
-      v.slab.position.y = p.y - prop.size[1] / 2
-      if (!dead) v.slab.material = strike ? this.mats.strike : this.mats.body
+      // телеграф — плита дрожит на рельсах (вибрация видна издалека, удар
+      // летит за 0,25 с — по дрожи видно, что вот-вот)
+      const jit = warn ? Math.sin(Date.now() / 40) * 0.035 : 0
+      v.slab.position.y = p.y - prop.size[1] / 2 + jit
+      if (!dead) v.slab.material = strike ? this.mats.strike : warn ? this.mats.warn : this.mats.body
+      v.slab.edgesColor = off ? EDGE_OFF : strike ? EDGE_CRUSH_STRIKE : warn ? EDGE_CRUSH_WARN : EDGE_CRUSH_IDLE
     }
     if (v.column !== undefined) {
       const top = p.y !== undefined ? p.y - prop.size[1] : prop.pos[1] - prop.size[1] / 2

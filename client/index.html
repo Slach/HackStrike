@@ -250,6 +250,21 @@
         background: #ff4d5e;
         box-shadow: 0 0 8px rgba(255, 77, 94, 0.7);
       }
+      /* рев. 2027-01-01 (плейтест: «это надо как то показать, миганием каким
+         то например блоке с полоской жизни»): реген коопа (§18.1, +8 HP/с
+         спустя 6 с без урона) — мигание полоски и числа HP, пока HP растёт */
+      #hpfill.regen,
+      #hpNum.regen {
+        animation: hp-regen 0.5s ease-in-out infinite;
+      }
+      @keyframes hp-regen {
+        0%, 100% { opacity: 1; filter: brightness(1); }
+        50% { opacity: 0.35; filter: brightness(1.8); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #hpfill.regen,
+        #hpNum.regen { animation: none; }
+      }
 
       /* crosshair dot */
       #crosshair {
