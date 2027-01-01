@@ -1,0 +1,30 @@
+# Локальные pre-commit хуки (решение владельца 2027-01-01). Установка после
+# клона: `brew install pre-commit && pre-commit install`. Обход (`--no-verify`)
+# не использовать: красный линтер и бинарник в коммите запрещены (AGENTS.md).
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      # Go-бинарник ~10 МБ; порог 1024 КБ пропускает docs/game-design.md (~700 КБ)
+      - id: check-added-large-files
+        args: [--maxkb=1024]
+      # `go build` кладёт бинарник с битом +x и без shebang
+      - id: check-executables-have-shebangs
+      - id: check-json
+        files: ^server/map/.*\.json$
+      - id: detect-private-key
+  # Правка конфига линтеров и обход — только по просьбе владельца.
+  - repo: local
+    hooks:
+      - id: gokage
+        name: gokage check (server)
+        language: system
+        entry: sh -c 'cd server && gokage check .' --
+        pass_filenames: false
+        files: ^server/
+      - id: tsuka
+        name: tsuka check (client)
+        language: system
+        entry: sh -c 'cd client && npx @pfaulabs/tsuka check .' --
+        pass_filenames: false
+        files: ^client/
