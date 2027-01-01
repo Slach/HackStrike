@@ -1,6 +1,7 @@
 # Локальные pre-commit хуки (решение владельца 2027-01-01). Установка после
 # клона: `brew install pre-commit && pre-commit install`. Обход (`--no-verify`)
 # не использовать: красный линтер и бинарник в коммите запрещены (AGENTS.md).
+# Линтеры берутся всегда последней версии (`@latest`), без локальной установки.
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
@@ -13,18 +14,20 @@ repos:
       - id: check-json
         files: ^server/map/.*\.json$
       - id: detect-private-key
+  # `@latest` каждый раз спрашивает прокси/реестр о свежей версии и собирает
+  # её в кэш (gokage — первый раз ~8 с, дальше <1 с). Нужны `go` и `bun` в PATH.
   # Правка конфига линтеров и обход — только по просьбе владельца.
   - repo: local
     hooks:
       - id: gokage
         name: gokage check (server)
         language: system
-        entry: sh -c 'cd server && gokage check .' --
+        entry: sh -c 'cd server && go run github.com/PfauLabs/gokage@latest check .' --
         pass_filenames: false
         files: ^server/
       - id: tsuka
         name: tsuka check (client)
         language: system
-        entry: sh -c 'cd client && npx @pfaulabs/tsuka check .' --
+        entry: sh -c 'cd client && bunx @pfaulabs/tsuka@latest check .' --
         pass_filenames: false
         files: ^client/

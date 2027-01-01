@@ -34,7 +34,10 @@ baseline и правки конфига линтера без просьбы в�
 Те же проверки стоят git-хуком `.pre-commit-config.yaml` (решение владельца
 2027-01-01): `check-added-large-files` (порог 1024 КБ — бинарник
 Go-сервера ~10 МБ не пройдёт), `check-executables-have-shebangs`, `check-json` для карт,
-`detect-private-key`, плюс `gokage`/`tsuka` по затронутым файлам. После клона
+`detect-private-key`, плюс `gokage`/`tsuka` по затронутым файлам. Линтеры в
+хуке всегда последней версии и без локальной установки:
+`go run github.com/PfauLabs/gokage@latest` и `bunx @pfaulabs/tsuka@latest`
+(нужны `go` и `bun` в PATH, при первом запуске скачиваются). После клона
 один раз: `brew install pre-commit && pre-commit install`. Хук не обходить
 (`--no-verify` запрещён): если хук красный — чини, а не обходи.
 
