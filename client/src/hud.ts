@@ -169,102 +169,16 @@ function selectInviteUrl(el: HTMLElement): void {
   sel?.addRange(range)
 }
 
-/** Живой netmap-SVG → канвас: сериализуем клон с инжектом минимального
- *  стиля (в DOM текст узлов красится CSS-классами, которых в файле нет).
- *  Не получилось (шрифт/сериализация) — вернём null, заставка соберётся
- *  с процедурной картой. */
-async function svgToCanvas(svg: SVGSVGElement): Promise<HTMLCanvasElement | null> {
-  try {
-    const clone = svg.cloneNode(true) as SVGSVGElement
-    const vb = svg.viewBox.baseVal
-    const W = vb.width || 480
-    const H = vb.height || 360
-    clone.setAttribute('width', String(W))
-    clone.setAttribute('height', String(H))
-    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
-    const st = document.createElementNS('http://www.w3.org/2000/svg', 'style')
-    st.textContent =
-      'text{font-family:ui-monospace,Menlo,monospace}.svg-label-plate{fill:rgba(0,24,12,0.7)}'
-    clone.prepend(st)
-    const url =
-      'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(clone))
+/** Арт-превью /og.png (§15.54): та же картинка, что уходит в OG-карточку
+ *  мессенджеров. Не загрузилась — заставка соберётся на тёмном фоне с
+ *  титулом и URL (превью-картинка не должна ронять приглашение). */
+function loadSplashArt(): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
     const img = new Image()
-    await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve()
-      img.onerror = () => reject(new Error('hud: svg raster failed'))
-      img.src = url
-    })
-    const c = document.createElement('canvas')
-    c.width = W
-    c.height = H
-    const ctx = c.getContext('2d')
-    if (ctx === null) return null
-    ctx.fillStyle = '#041008'
-    ctx.fillRect(0, 0, W, H)
-    ctx.drawImage(img, 0, 0)
-    return c
-  } catch {
-    return null
-  }
-}
-
-/** Процедурная «карта сети»: тёмный фон, сетка, цепочка узлов в цветах
- *  владельцев. Масштаб узлов/сетки привязан к размеру холста — на большой
- *  заставке узлы крупные, а не точечки. Fallback, когда дека ещё ни разу
- *  не открывалась и живого netmap-SVG не существует (join-экран). */
-function proceduralNetmap(w: number, h: number): HTMLCanvasElement {
-  const c = document.createElement('canvas')
-  c.width = w
-  c.height = h
-  const ctx = c.getContext('2d')
-  if (ctx === null) throw new Error('hud: 2d context unavailable')
-  ctx.fillStyle = '#041008'
-  ctx.fillRect(0, 0, w, h)
-  const grid = Math.max(40, Math.round(w / 20))
-  ctx.strokeStyle = 'rgba(55, 255, 155, 0.08)'
-  for (let x = 0; x < w; x += grid) {
-    ctx.beginPath()
-    ctx.moveTo(x, 0)
-    ctx.lineTo(x, h)
-    ctx.stroke()
-  }
-  for (let y = 0; y < h; y += grid) {
-    ctx.beginPath()
-    ctx.moveTo(0, y)
-    ctx.lineTo(w, y)
-    ctx.stroke()
-  }
-  const colors = ['#37ff9b', '#f2f2f2', '#37d6ff']
-  let seed = 42
-  const rnd = (): number => {
-    seed = (seed * 1103515245 + 12345) & 0x7fffffff
-    return seed / 0x7fffffff
-  }
-  const count = Math.max(10, Math.round((w * h) / 40000))
-  const radius = Math.max(9, Math.round(w / 70))
-  const pts = Array.from({ length: count }, () => ({
-    x: radius * 3 + rnd() * (w - radius * 6),
-    y: radius * 2 + rnd() * (h - radius * 4),
-  }))
-  ctx.strokeStyle = 'rgba(55, 255, 155, 0.45)'
-  ctx.lineWidth = Math.max(2, radius / 4)
-  for (let i = 1; i < pts.length; i++) {
-    ctx.beginPath()
-    ctx.moveTo(pts[i - 1].x, pts[i - 1].y)
-    ctx.lineTo(pts[i].x, pts[i].y)
-    ctx.stroke()
-  }
-  pts.forEach((p, i) => {
-    ctx.fillStyle = colors[i % colors.length]
-    ctx.beginPath()
-    ctx.arc(p.x, p.y, radius, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.strokeStyle = 'rgba(55, 255, 155, 0.8)'
-    ctx.lineWidth = 2
-    ctx.stroke()
+    img.onload = () => resolve(img)
+    img.onerror = () => resolve(null)
+    img.src = '/og.png'
   })
-  ctx.lineWidth = 1
-  return c
 }
 
 function drawCover(ctx: CanvasRenderingContext2D, img: CanvasImageSource, w: number, h: number): void {
@@ -278,15 +192,12 @@ function drawCover(ctx: CanvasRenderingContext2D, img: CanvasImageSource, w: num
 const INVITE_GREEN = '#00ff9c'
 const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, monospace'
 
-/** Заставка приглашения (генерится один раз, §15.5): крупный процедурный
- *  нетмап на весь холст как задник, поверх — скриншот meatview (если есть)
- *  и вставка hackview в рамке, титул и лозунг по центру. Ничего не дублируем:
- *  если скриншота нет — задник остаётся единственным фоном. */
-function composeSplash(
-  meat: HTMLCanvasElement | null,
-  hack: HTMLCanvasElement | null,
-  url: string,
-): HTMLCanvasElement {
+/** Заставка приглашения (генерится один раз, §15.5, §15.54): статический
+ *  арт /og.png на весь холст — фрагмент уровня (Firebird в огне, трещины),
+ *  слева вверху на тёмном небе — титул, лозунг и URL. Раньше склеивалась из
+ *  живого скриншота meatview и SVG неткарты — выходило невнятно (случайные
+ *  надписи вроде «ЭВАКУАЦИЯ»), теперь арт единый с OG-превью. */
+function composeSplash(art: HTMLImageElement | null, url: string): HTMLCanvasElement {
   const W = 960
   const H = 540
   const c = document.createElement('canvas')
@@ -294,45 +205,25 @@ function composeSplash(
   c.height = H
   const ctx = c.getContext('2d')
   if (ctx === null) throw new Error('hud: 2d context unavailable')
-  // Задник — процедурный нетмап на весь холст (узлы крупные, см. выше)
-  drawCover(ctx, proceduralNetmap(W, H), W, H)
-  // Скриншот meatview поверх — с затемнением, чтобы задник проступал
-  if (meat !== null) {
-    ctx.globalAlpha = 0.85
-    drawCover(ctx, meat, W, H)
-    ctx.globalAlpha = 1
-  }
-  // Вставка hackview (живой netmap) в рамке, справа снизу — сверху место
-  // под титульный блок
-  if (hack !== null) {
-    const pw = Math.round(W * 0.38)
-    const ph = Math.round((hack.height * pw) / hack.width)
-    const px = W - pw - 28
-    const py = H - ph - 28
-    ctx.save()
-    ctx.strokeStyle = 'rgba(55, 255, 155, 0.6)'
-    ctx.lineWidth = 2
-    ctx.shadowColor = 'rgba(55, 255, 155, 0.4)'
-    ctx.shadowBlur = 12
-    ctx.strokeRect(px - 1, py - 1, pw + 2, ph + 2)
-    ctx.restore()
-    ctx.drawImage(hack, 0, 0, hack.width, hack.height, px, py, pw, ph)
-  }
-  ctx.fillStyle = 'rgba(2, 10, 6, 0.45)'
+  ctx.fillStyle = '#041008'
   ctx.fillRect(0, 0, W, H)
-  // Титульный блок — сверху, а не по центру
-  ctx.textAlign = 'center'
+  if (art !== null) drawCover(ctx, art, W, H)
+  // Титульный блок слева сверху: у арта там тёмное небо, огонь и логотип
+  // Firebird — справа, поэтому текст с ними не пересекается.
+  const x = 34
+  ctx.textAlign = 'left'
   ctx.shadowColor = 'rgba(55, 255, 155, 0.8)'
-  ctx.shadowBlur = 28
+  ctx.shadowBlur = 22
   ctx.fillStyle = INVITE_GREEN
-  ctx.font = `bold 72px ${MONO_FONT}`
-  ctx.fillText('HACKSTRIKE', W / 2, 118)
-  ctx.font = `bold 24px ${MONO_FONT}`
-  ctx.fillText(t('hud.splash.tagline'), W / 2, 172)
+  ctx.font = `bold 56px ${MONO_FONT}`
+  ctx.fillText('HACKSTRIKE', x, 88)
   ctx.shadowBlur = 0
-  ctx.fillStyle = 'rgba(190, 255, 225, 0.9)'
-  ctx.font = `bold 18px ${MONO_FONT}`
-  ctx.fillText(url, W / 2, 214)
+  ctx.fillStyle = 'rgba(190, 255, 225, 0.92)'
+  ctx.font = `bold 17px ${MONO_FONT}`
+  ctx.fillText(t('hud.splash.tagline'), x, 122)
+  ctx.fillStyle = 'rgba(190, 255, 225, 0.85)'
+  ctx.font = `bold 16px ${MONO_FONT}`
+  ctx.fillText(url, x, 152)
   return c
 }
 
@@ -1489,17 +1380,14 @@ export class Hud {
   }
 
   /** Стадия загрузки (§15.5): pct 0..100, пока экран не погашен — иначе noop. */
-  /** Заставка приглашения: один раз на сессию. Скриншоты meatview
-   *  (renderCanvas, preserveDrawingBuffer) и hackview (живой netmap-SVG,
-   *  если дека уже открывалась — иначе процедурная карта). */
+  /** Заставка приглашения: один раз на сессию (§15.54). Основа — статический
+   *  арт /og.png (фрагмент уровня в огне), поверх него титул, лозунг и URL. */
   private ensureSplash(): Promise<void> {
     if (this.splashPromise !== null) return this.splashPromise
     this.splashPromise = (async () => {
       const url = this.el.inviteUrl.textContent || `${window.location.origin}/`
-      const meat = document.getElementById('renderCanvas') as HTMLCanvasElement | null
-      const svg = document.querySelector('.netmap-svg') as SVGSVGElement | null
-      const hack = svg !== null ? await svgToCanvas(svg) : null
-      this.splash = composeSplash(meat, hack, url)
+      const art = await loadSplashArt()
+      this.splash = composeSplash(art, url)
       this.splashText = composeSplashText(this.splash, url)
       this.el.inviteShotImg.src = this.splash.toDataURL('image/png')
     })()
