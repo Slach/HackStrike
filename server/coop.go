@@ -594,14 +594,21 @@ func (w *world) coopGenCodes() {
 			if p.Gives != "" && p.CodeLen > 0 && cp.codes[p.Gives] == "" {
 				cp.codes[p.Gives] = randomCode(p.CodeLen, cp.rnd)
 			}
+		case "keypad":
+			// §18.6: клавиатура выхода — свой код, другой цифрами, чем код входа
+			if p.CodeLen > 0 && cp.codes[codeGroupOf(p)] == "" {
+				cp.codes[codeGroupOf(p)] = randomCode(p.CodeLen, cp.rnd)
+			}
 		}
 	}
 	for _, d := range w.cyber.devices {
-		if d.kind != "door" || d.codeLen == 0 {
-			continue
+		if d.kind == "door" && d.codeLen > 0 {
+			d.code = cp.codes[d.codeGroup]
+			d.locked = true
 		}
-		d.code = cp.codes[d.codeGroup]
-		d.locked = true
+		if d.kind == "keypad" && d.codeLen > 0 {
+			d.code = cp.codes[d.codeGroup]
+		}
 	}
 }
 

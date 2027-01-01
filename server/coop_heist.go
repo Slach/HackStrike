@@ -127,6 +127,13 @@ func (w *world) coopTakeTape(pl *player) bool {
 	h.held = pl.id
 	pl.carry = true
 	w.coopEv("heist", map[string]any{"st": "tape_taken", "by": pl.id})
+	// §18.11: код выхода с 0-го этажа (клавиатуры выхода, §18.6) — сразу:
+	// вынос не должен быть перебором под пулей погони
+	for _, d := range w.cyber.devices {
+		if d.kind == "keypad" && d.codeLen > 0 && !w.cp.known[d.codeGroup] {
+			w.coopReveal(d.codeGroup, "КОД ВЫХОДА")
+		}
+	}
 	log.Printf("coop: player %d took the tape", pl.id)
 	return true
 }

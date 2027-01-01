@@ -146,7 +146,7 @@ const map = await (await fetch(`${BASE}/api/map?mode=coop`)).json()
 const FLOORS = [1, 0, -1, -2, -3, -4, -5, -6, -7, -8]
 check('GET /api/map?mode=coop → mode=coop, этажи 1, 0, −1…−8 с y=6n', map.mode === 'coop' && map.name === 'firebird_ai' && Array.isArray(map.floors) && map.floors.length === 10 && map.floors.every((f, i) => f.n === FLOORS[i] && f.y === 6 * f.n), `colliders=${map.colliders.length} props=${map.props.length}`)
 check('этажи несут точку кода и выход (кроме последнего)', map.floors.every((f, i) => (i === 9 || Array.isArray(f.key)) && Array.isArray(f.goal) && f.goal.length === 3 && Array.isArray(f.spawn)))
-check('кодов в карте нет — только длина (§18.6)', map.props.every((p) => p.code === undefined) && map.props.filter((p) => p.kind === 'door' && p.codeLen > 0).length === 15) // южный вход, шахта, 5 решёток спуска, 8 шлюзов прибытия
+check('кодов в карте нет — только длина (§18.6)', map.props.every((p) => p.code === undefined) && map.props.filter((p) => p.kind === 'door' && p.codeLen > 0).length === 16) // южный и северный входы, шахта, 5 решёток спуска, 8 шлюзов прибытия; коды выхода — на клавиатурах (codeLen у keypad)
 check('диалог — данные файла уровня', typeof map.dialogue === 'object' && map.dialogue !== null)
 check('записок в уровне нет; на каждом этаже со спуском — механизм (§18.6)', map.props.filter((p) => p.kind === 'note').length === 0 && map.floors.filter((f) => f.n === 1 || (f.n < 0 && f.n > -8)).every((f) => ['pass', 'relay', 'breaker'].includes(f.gate)) && ['pass', 'relay', 'breaker'].filter((g) => map.floors.some((f) => f.gate === g)).length === 3)
 const arena = await (await fetch(`${BASE}/api/map`)).json()

@@ -307,7 +307,7 @@ export type ServerMessage =
   | { t: 'deck'; cpuLoad: number; npuLoad: number; ramUsed: number; netLoad: number; memUsed?: number; mem?: number; data?: DataItem[]; progs: DeckProg[] } // ~2 Hz, only while jacked in
   | { t: 'scan'; devices: ScanDevice[] }
   // dev (omitempty, §13.5) — где упёрся скан: firewall_scan
-  | { t: 'code'; dev: string; ok: boolean; match?: number; mask?: boolean[]; open?: boolean; held?: boolean; frozen?: number; freeze?: number } // frozen — кооп §18.6: панель заморожена на N с // held — кооп §18.9: замок держит архивная копия // §16.7: итог ввода кода (match — N/4; mask — разряды, угаданные на своих местах, rev 2026-11-30; open — итоговое состояние створки: код-тоггл, повторный ввод ЗАКРЫВАЕТ)
+  | { t: 'code'; dev: string; ok: boolean; match?: number; mask?: boolean[]; open?: boolean; held?: boolean; frozen?: number; freeze?: number; wait?: number } // frozen — кооп §18.6: панель заморожена на N с // held — кооп §18.9: замок держит архивная копия // §16.7: итог ввода кода (match — N/4; mask — разряды, угаданные на своих местах, rev 2026-11-30; wait — секунд до следующего ввода при анти-флуде match=-1, рев. 2027-01-01; open — итоговое состояние створки: код-тоггл, повторный ввод ЗАКРЫВАЕТ)
   | { t: 'denied'; reason: string; dev?: string; prog?: string; data?: string } // §16.2: data-операции несут prog/data (красная карточка отказа)
   // M3 (GDD §13.2): trigger fired for me — src tells watcher (enemy jacked
   // into my watched device) from firewall (enemy portscan hit my filter,
@@ -787,6 +787,8 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
         ...(mask ? { mask } : {}),
         ...(Number.isFinite(num(m.frozen, Number.NaN)) ? { frozen: num(m.frozen, 0) } : {}),
         ...(Number.isFinite(num(m.freeze, Number.NaN)) ? { freeze: num(m.freeze, 0) } : {}),
+        // §16.7: остаток окна анти-флуда (сек) — пад тикает 2→1→0
+        ...(Number.isFinite(num(m.wait, Number.NaN)) ? { wait: num(m.wait, 0) } : {}),
         // §16.7 (плейтест): итоговое состояние створки — код-ТОГГЛ, повторный
         // ввод ЗАКРЫВАЕТ; без поля (старый сервер) — open undefined.
         ...(typeof m.open === 'boolean' ? { open: m.open } : {}),

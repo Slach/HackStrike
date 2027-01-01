@@ -113,7 +113,7 @@ let prevInteractUi = 0
 // «слишком далеко от клавиатуры» у другой двери)
 const keypadPos = new Map<string, readonly [number, number, number]>()
 const PAD_RANGE = 2.5 // м, как на сервере: jackTerminalRadius + 0,5
-let codePad: { dev: string; kp: string; kpAt: readonly [number, number, number] | null; min: boolean; expand: () => void; wrap: HTMLElement; status: HTMLElement; timer: HTMLElement; frozenUntil: number; freeze: (sec: number) => void; showResult: (ok: boolean, match?: number, mask?: boolean[], open?: boolean, freezeSec?: number) => void; minimize: () => void } | null = null
+let codePad: { dev: string; kp: string; kpAt: readonly [number, number, number] | null; min: boolean; expand: () => void; wrap: HTMLElement; status: HTMLElement; timer: HTMLElement; frozenUntil: number; freeze: (sec: number) => void; throttle: (sec: number) => void; showResult: (ok: boolean, match?: number, mask?: boolean[], open?: boolean, freezeSec?: number) => void; minimize: () => void } | null = null
 // закрытие пада извне (джек-ин/смерть/конец матча): локальная close()
 // внутри openCodePad регистрируется сюда — конфликт клавиатуры (§16.7:
 // пад держит window-capture keydown и глотает цифры/Enter/Esc деки)
@@ -203,6 +203,11 @@ function openCodePad(dev: string, kp: string, len = 4): void {
   let frozenUntil = 0 // performance.now(), до которого панель заморожена (§18.6)
   let countTimer = 0 // отсчёт разморозки в строке статуса
   let countBase = '' // текст перед отсчётом («НЕВЕРНО — 2/4…»)
+  // §16.7 (рев. 2027-01-01): анти-флуд «СЛИШКОМ ЧАСТО» тоже тикает
+  // остатком окна (2 → 1 → 0), ввод цифр на это время заблокирован
+  let waitUntil = 0 // performance.now(), до которого действует анти-флуд
+  let waitTimer = 0 // интервал отсчёта анти-флуда
+  let waitGen = 0 // поколение: новый отсчёт/закрытие гасит старый тик
   const filled = (): number => slots.filter((d) => d !== '').length
   const draw = (): void => {
     for (let i = 0; i < len; i++) {
@@ -219,6 +224,36 @@ function openCodePad(dev: string, kp: string, len = 4): void {
   const stopCount = (): void => {
     window.clearInterval(countTimer)
     countTimer = 0
+  }
+  const stopWait = (): void => {
+    waitGen++
+    window.clearInterval(waitTimer)
+    waitTimer = 0
+  }
+  // видимый отсчёт анти-флуда (§16.7): «СЛИШКОМ ЧАСТО — ПОДОЖДИ 2 С → 1 С»,
+  // каждые 250 мс; по нулю отдаём панель и возвращаем подсказку. Остаток окна
+  // присылает сервер (`wait`), без поля (старый сервер) считаем от 2 с.
+  const startWait = (sec: number): void => {
+    stopWait()
+    const gen = waitGen
+    const until = performance.now() + Math.max(1, sec) * 1000
+    waitUntil = until
+    const tick = (): void => {
+      if (gen !== waitGen || codePad === null || codePad.dev !== dev) return
+      const left = Math.ceil((until - performance.now()) / 1000)
+      if (left <= 0) {
+        window.clearInterval(waitTimer)
+        waitTimer = 0
+        waitUntil = 0
+        status.textContent = t(IS_TOUCH ? 'pad.hintTouch' : dev === 'physafe' ? 'pad.hintTake' : 'pad.hint')
+        status.className = 'codepad-status'
+        return
+      }
+      status.textContent = t('pad.tooOften', { s: left })
+      status.className = 'codepad-status bad'
+    }
+    tick()
+    waitTimer = window.setInterval(tick, 250)
   }
   // видимый отсчёт до разморозки: «НЕВЕРНО — 2/4 · ПАНЕЛЬ ЗАМОРОЖЕНА · 3 С»,
   // каждую секунду число уменьшается, по нулю — «ПАНЕЛЬ ГОТОВА»
@@ -266,6 +301,8 @@ function openCodePad(dev: string, kp: string, len = 4): void {
   const close = (): void => {
     window.removeEventListener('keydown', onKey, true)
     stopCount()
+    stopWait()
+    waitUntil = 0
     wrap.remove()
     codePad = null
     codePadClose = null
@@ -334,10 +371,12 @@ function openCodePad(dev: string, kp: string, len = 4): void {
       return
     }
     if (k === 'OK') {
+      if (performance.now() < waitUntil) return // анти-флуд ещё идёт (§16.7)
       submit()
       return
     }
     if (performance.now() < frozenUntil) return // панель заморожена (§18.6)
+    if (performance.now() < waitUntil) return // анти-флуд: ждём отсчёт (§16.7)
     if (filled() >= len) return
     slots[slots.findIndex((d, i) => d === '' && !locked[i])] = k
     draw()
@@ -419,12 +458,21 @@ function openCodePad(dev: string, kp: string, len = 4): void {
     },
     freeze: (sec) => {
       // ввод по замороженной панели: продолжаем показывать отсчёт
+      stopWait()
+      waitUntil = 0
       if (countTimer === 0) {
         countBase = ''
         startCountdown(sec)
       }
     },
+    throttle: (sec) => {
+      // анти-флуд (§16.7, рев. 2027-01-01): отсчёт остатка окна 2→1→0
+      stopCount()
+      startWait(sec)
+    },
     showResult: (ok, match, mask, open, freezeSec) => {
+      stopWait()
+      waitUntil = 0
       if (ok) {
         // все разряды вернулись на места и стали зелёными (просьба владельца
         // 2026-12-29: жёлтый — «угадал цифру», зелёный — «код принят»)
@@ -983,8 +1031,9 @@ const sock = new GameSocket({
             codePad.freeze(msg.frozen)
             codePad.status.textContent = t('pad.frozenWait', { s: msg.frozen })
           } else if (msg.match === -1) {
-            codePad.status.textContent = t('pad.tooOften')
-            codePad.status.className = 'codepad-status bad'
+            // §16.7: анти-флуд — тикаем «ПОДОЖДИ 2 С → 1 С → 0»; поле wait
+            // (остаток окна) шлёт сервер, без него считаем от 2 с
+            codePad.throttle(msg.wait ?? 2)
           } else {
             codePad.showResult(msg.ok, msg.match, msg.mask, msg.open, msg.freeze)
           }

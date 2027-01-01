@@ -3230,7 +3230,8 @@ func TestCodeLock(t *testing.T) {
 		t.Fatalf("mask trues (%d) must equal match (%v)", trues, hint["match"])
 	}
 	// анти-флуд 1/2 с: повтор сразу не перебирает код, но отвечает
-	// (match=-1) — молчание вешало панель на «ПРОВЕРКА…»
+	// (match=-1 + wait — остаток окна для отсчёта 2→1→0 в паде) — молчание
+	// вешало панель на «ПРОВЕРКА…»
 	w.handleMessage(h, message{"t": "enter", "dev": "d3", "code": "1111"})
 	flooded := false
 	for _, om := range w.takeOut() {
@@ -3239,6 +3240,10 @@ func TestCodeLock(t *testing.T) {
 			// на флуд маска не отдаётся: спам-перебор не должен кормить инфой
 			if _, has := om.msg["mask"]; has {
 				t.Fatalf("flood answer must not carry mask, got %+v", om.msg)
+			}
+			// сразу после enter остаток окна — 2 с (рев. 2027-01-01)
+			if wait, ok := om.msg["wait"].(int); !ok || wait != 2 {
+				t.Fatalf("flood answer must carry wait=2, got %+v", om.msg)
 			}
 		}
 	}
@@ -3256,6 +3261,29 @@ func TestCodeLock(t *testing.T) {
 	}
 	if !okMsg || d3.locked || !d3.open {
 		t.Fatalf("valid code must unlock+open d3: okMsg=%v locked=%v open=%v", okMsg, d3.locked, d3.open)
+	}
+}
+
+// TestEnterWait — §16.7 (рев. 2027-01-01): остаток 2-секундного окна
+// анти-флуда в секундах — клиент тикает 2→1→0; на границе и при странном
+// времени helper всё равно отдаёт 1..2, а не 0/отрицательное.
+func TestEnterWait(t *testing.T) {
+	at := time.Now()
+	cases := []struct {
+		elapsed time.Duration
+		want    int
+	}{
+		{0, 2},
+		{500 * time.Millisecond, 2},
+		{1100 * time.Millisecond, 1},
+		{1900 * time.Millisecond, 1},
+		{2 * time.Second, 1},
+		{-time.Second, 2},
+	}
+	for _, c := range cases {
+		if got := enterWait(at.Add(c.elapsed), at); got != c.want {
+			t.Fatalf("enterWait(elapsed=%v) = %d, want %d", c.elapsed, got, c.want)
+		}
 	}
 }
 

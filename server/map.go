@@ -378,6 +378,13 @@ func (m *gameMap) validateProps() error {
 					return fmt.Errorf("map: prop %s pos out of bounds: %v", p.ID, p.Pos)
 				}
 			}
+		case "keypad": // §18.6: клавиатура ведёт к двери; с codeLen — свой код (код выхода)
+			if kinds[p.To] != "door" {
+				return fmt.Errorf("map: keypad %s must reference a door via \"to\", got %q", p.ID, p.To)
+			}
+			if p.CodeLen < 0 || p.CodeLen > 8 {
+				return fmt.Errorf("map: keypad %s bad codeLen %d", p.ID, p.CodeLen)
+			}
 		case "pit": // §18.2: бездна — объём сброса, size обязателен
 			for ax := 0; ax < 3; ax++ {
 				if !(p.Size[ax] > 0) || math.IsNaN(p.Size[ax]) {

@@ -775,3 +775,73 @@ func TestCoreIsLocalSegment(t *testing.T) {
 		t.Fatalf("AI must keep access to its own core")
 	}
 }
+
+// TestExitCode — код выхода ≠ коду входа (§18.6, плейтест соло-хеви: вошёл
+// через юг, ИИ закрыл створку, изнутри открыть нечем). Внутренние клавиатуры
+// юга и севера принимают свой код группы exit0; код входа там не работает;
+// взявший кассету узнаёт код выхода.
+func TestExitCode(t *testing.T) {
+	w, _, pl := heistWorld(t)
+	for _, id := range []string{"pad-entry-si", "pad-entry-ni"} {
+		if d := w.cyber.devices[id]; d == nil || d.codeLen != 4 || d.keypadFor == "" {
+			t.Fatalf("%s must be an exit keypad with its own 4-digit code", id)
+		}
+	}
+	exit := w.cp.codes["exit0"]
+	if len(exit) != 4 || exit == w.cp.codes["entry-s"] || exit == w.cp.codes["entry-n"] {
+		t.Fatalf("exit code must differ from both entry codes: exit=%q s=%q n=%q", exit, w.cp.codes["entry-s"], w.cp.codes["entry-n"])
+	}
+	codeOK := func(dev, code string) *message {
+		at := w.cyber.devices[dev]
+		pl.pos = vec3(at.pos)
+		pl.pos[2] += 0.3
+		w.handleEnter(pl, message{"t": "enter", "dev": dev, "code": code})
+		var got *message
+		for _, om := range w.takeOut() {
+			if om.msg["t"] == "code" && om.msg["dev"] == dev {
+				m := om.msg
+				got = &m
+			}
+		}
+		return got
+	}
+	if r := codeOK("pad-entry-si", w.cp.codes["entry-s"]); r == nil || (*r)["ok"] == true {
+		t.Fatalf("entry code must not open the door from the inside keypad: %v", r)
+	}
+	if r := codeOK("pad-entry-si", exit); r == nil || (*r)["ok"] != true || (*r)["open"] != true || !w.cyber.devices["entry-s"].open {
+		t.Fatalf("exit code must open the south door: %v", r)
+	}
+	if r := codeOK("pad-entry-ni", exit); r == nil || (*r)["ok"] != true || !w.cyber.devices["entry-n"].open {
+		t.Fatalf("the same exit code must open the north door: %v", r)
+	}
+	if c := w.coopSnapFor(pl)["codes"].(map[string]string); c["exit0"] != exit {
+		t.Fatalf("exit code must be known to the team after a valid entry: %v", c)
+	}
+
+	// код входа снаружи северной двери — как у юга
+	w2, _, pl2 := heistWorld(t)
+	at := w2.cyber.devices["pad-entry-n"]
+	pl2.pos = vec3(at.pos)
+	w2.handleEnter(pl2, message{"t": "enter", "dev": "pad-entry-n", "code": w2.cp.codes["entry-n"]})
+	if !w2.cyber.devices["entry-n"].open {
+		t.Fatalf("the north door must open by its own code from the street keypad")
+	}
+
+	// кассета → код выхода известен команде (до этого — нет)
+	w3, clock3, pl3 := heistWorld(t)
+	if w3.cp.known["exit0"] {
+		t.Fatalf("exit code must not be known before the tape is taken")
+	}
+	pl3.pos = w3.cp.heist.tapeHome.add(vec3{0, 0, -0.8})
+	coopPress(w3, pl3)
+	out := advance(w3, clock3, 1)
+	if !w3.cp.known["exit0"] || !w3.cp.heist.chasing {
+		t.Fatalf("taking the tape must reveal the exit code")
+	}
+	for _, om := range out {
+		if om.msg["t"] == "coop" && om.msg["ev"] == "secret" && om.msg["code"] == w3.cp.codes["exit0"] {
+			return
+		}
+	}
+	t.Fatalf("tape_taken must come with a secret event carrying the exit code")
+}

@@ -220,6 +220,13 @@ describe('knownCodes — строка кодов шлюзов в HUD (§18.6)', 
     )
     expect(knownCodes({})).toBe('')
   })
+
+  it('код выхода с 0-го этажа (exit0) — отдельной подписью в конце', () => {
+    expect(knownCodes({ floor2: '1111', floor1: '2222', exit0: '4321', shaft: '471111' })).toBe(
+      'CODE −1: 2222  ·  CODE −2: 1111  ·  EXIT CODE: 4321'
+    )
+    expect(knownCodes({ floor1: '2222' })).not.toContain('EXIT')
+  })
 })
 
 describe('dlgHotkeyPick', () => {

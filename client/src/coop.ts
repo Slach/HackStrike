@@ -597,7 +597,8 @@ export class CoopUI {
 
 /** §18.6: строка известных команде кодов шлюзов («КОД −1: 4271 · КОД −2: …»).
  *  Группа floorK — шлюзы на этаже −K (носитель на этаже выше даёт код
- *  шлюза вниз); код лифта (shaft) не входит — он в HUD с «?» по разрядам. */
+ *  шлюза вниз); exit0 — код выхода с 0-го этажа (клавиатуры юга и севера
+ *  изнутри); код лифта (shaft) не входит — он в HUD с «?» по разрядам. */
 export function knownCodes(codes: Record<string, string>): string {
   const out: string[] = []
   const groups = Object.keys(codes)
@@ -606,5 +607,6 @@ export function knownCodes(codes: Record<string, string>): string {
   for (const g of groups) {
     out.push(t('coop.hudCode', { label: `−${g.slice(5)}`, code: codes[g] ?? '' }))
   }
+  if (codes.exit0) out.push(t('coop.hudExitCode', { code: codes.exit0 }))
   return out.join('  ·  ')
 }

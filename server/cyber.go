@@ -34,6 +34,11 @@ const (
 
 	jobReportEvery = tickRate // прогресс SRV-decrypt команде 1 Гц (§16.9 job)
 
+	// enterCooldown (§16.7): анти-флуд ввода кода на клавиатуре — не чаще
+	// одного enter в 2 с на игрока; остаток окна уходит клиенту полем wait,
+	// чтобы пад тикал «ПОДОЖДИ 2 С → 1 С → 0», а не показывал статику.
+	enterCooldown = 2 * time.Second
+
 	// PHYSAFE (§16.6, итерация 7): взятие — 2.5 м (плейтест «смотрю на сейф,
 	// жму space — ничего»: ховер-метка ловится лучом до ~3 м, а взятие было
 	// 1.8 м — унифицировано), зона базы — 6 м от точек спавна, канал
@@ -494,6 +499,7 @@ func buildCyber(m *gameMap) *cyberState {
 		if d.kind == "keypad" {
 			d.keypadFor = p.To                                        // §16.7: клавиатура — контроллер своей двери
 			d.freeze = time.Duration(p.Freeze * float64(time.Second)) // §18.6: заморозка панели
+			d.codeLen, d.codeGroup = p.CodeLen, codeGroupOf(p)        // §18.6: клавиатура выхода — свой код
 		}
 		if d.kind == "door" {
 			d.locked = p.Locked
@@ -2593,6 +2599,9 @@ func (w *world) handleEnter(pl *player, msg message) {
 	// КЛАВИАТУРЫ (это физический ввод; от створки она в 2.5+ м — плейтест:
 	// «подошёл к D5, 0000 → нет ответа»: too_far от двери глотался).
 	dev := at
+	// lock — чей код принимает ввод: у клавиатуры с codeLen (код выхода,
+	// §18.6) он свой, иначе — код самой двери
+	lock := at
 	if at.kind == "keypad" {
 		if at.keypadFor == "" {
 			return
@@ -2600,6 +2609,9 @@ func (w *world) handleEnter(pl *player, msg message) {
 		dev = w.cyber.devices[at.keypadFor]
 		if dev == nil || dev.kind != "door" {
 			return
+		}
+		if at.codeLen == 0 {
+			lock = dev
 		}
 	} else if at.kind != "door" {
 		return
@@ -2631,7 +2643,7 @@ func (w *world) handleEnter(pl *player, msg message) {
 	// Анти-флуд (§16.7): спам-перебор не выталкивает журнал и не шлёт
 	// alert'ы — но ОТВЕТ кодом шлём всегда: молчание вешало панель на
 	// «ПРОВЕРКА…» (плейтест 2026-11-18).
-	flood := !pl.enterAt.IsZero() && now.Sub(pl.enterAt) < 2*time.Second
+	flood := !pl.enterAt.IsZero() && now.Sub(pl.enterAt) < enterCooldown
 	if !flood {
 		pl.enterAt = now
 	}
@@ -2650,7 +2662,7 @@ func (w *world) handleEnter(pl *player, msg message) {
 		w.sendTo(pl.id, message{"t": "code", "dev": devID, "ok": false, "held": 1})
 		return
 	}
-	if w.doorCodeOK(dev, code) {
+	if w.doorCodeOK(lock, code) {
 		dev.locked = false
 		dev.open = !dev.open
 		if !dev.open {
@@ -2660,8 +2672,8 @@ func (w *world) handleEnter(pl *player, msg message) {
 		// ЗАКРЫВАЕТ и запирает дверь (плейтест: «пишет ОТКРЫТО, а дверь на
 		// самом деле закрывается — путаница»; клиент отвечает «ПРАВИЛЬНО»).
 		w.sendTo(pl.id, message{"t": "code", "dev": devID, "ok": true, "open": dev.open})
-		if w.coop && w.cp != nil && dev.codeLen > 0 {
-			w.cp.known[dev.codeGroup] = true // верный ввод = команда знает код (HUD)
+		if w.coop && w.cp != nil && lock.codeLen > 0 {
+			w.cp.known[lock.codeGroup] = true // верный ввод = команда знает код (HUD)
 		}
 		log.Printf("room: player %d entered valid code on %s (open=%v)", pl.id, devID, dev.open)
 		// §19.5: дверь кодом открыта (грубый прогресс коопа/арены)
@@ -2676,7 +2688,7 @@ func (w *world) handleEnter(pl *player, msg message) {
 		return
 	}
 	if flood {
-		w.sendTo(pl.id, message{"t": "code", "dev": devID, "ok": false, "match": -1})
+		w.sendTo(pl.id, message{"t": "code", "dev": devID, "ok": false, "match": -1, "wait": enterWait(now, pl.enterAt)})
 		return
 	}
 	// Подсказка N/4: цифра верна И на своей позиции, счёт — по ТЕКУЩЕМУ
@@ -2684,7 +2696,7 @@ func (w *world) handleEnter(pl *player, msg message) {
 	// prev-секретом («лучшее из двух») давало «1/4 на своём месте» против
 	// кода, которого игрок никогда не видел (плейтест 2026-11-26 «цифры
 	// подходят от других дверей»).
-	secret := dev.code
+	secret := lock.code
 	if secret == "" {
 		secret = w.doorKeyCode
 	}
@@ -2703,6 +2715,21 @@ func (w *world) handleEnter(pl *player, msg message) {
 	if w.coop {
 		w.aiKeypad(dev, pl.id, false) // §18.10: перебор на двери ИИ — тревога (с троттлом)
 	}
+}
+
+// enterWait — сколько секунд осталось до следующего enter после срабатывания
+// анти-флуда (§16.7): ceil остатка окна enterCooldown, в пределах 1..2 —
+// клиент тикает отсчёт 2→1→0 и не показывает «ПОДОЖДИ 0 С».
+func enterWait(now, at time.Time) int {
+	sec := int(math.Ceil((enterCooldown - now.Sub(at)).Seconds()))
+	maxSec := int(enterCooldown / time.Second)
+	if sec < 1 {
+		sec = 1
+	}
+	if sec > maxSec {
+		sec = maxSec
+	}
+	return sec
 }
 
 // doorCodeOK — верный ли код для двери: в коопе у каждой двери шлюза свой
@@ -4054,14 +4081,14 @@ func (w *world) enterPhysafe(pl *player, msg message) {
 		return
 	}
 	now := w.now()
-	flood := !pl.enterAt.IsZero() && now.Sub(pl.enterAt) < 2*time.Second
+	flood := !pl.enterAt.IsZero() && now.Sub(pl.enterAt) < enterCooldown
 	if !flood {
 		pl.enterAt = now
 	}
 	code := str(msg, "code")
 	if code != w.safeCode {
 		if flood {
-			w.sendTo(pl.id, message{"t": "code", "dev": "physafe", "ok": false, "match": -1})
+			w.sendTo(pl.id, message{"t": "code", "dev": "physafe", "ok": false, "match": -1, "wait": enterWait(now, pl.enterAt)})
 			return
 		}
 		// маска — та же механика §16.7 на обеих клавиатурах (d3 и PHYSAFE)
