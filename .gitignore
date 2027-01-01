@@ -24,7 +24,13 @@ __pycache__/
 *.log
 .zcode/
 dist/
+# Сборки Go-сервера (решение владельца 2027-01-01): `go build` без аргументов
+# в server/ кладёт бинарник `server/server` — он 6 раз попадал в историю
+# (~10 МБ каждый) и ломал git clone на деплое. Проверочная сборка — только
+# `go build -o /tmp/game-server-check .` (AGENTS.md).
 server/game-server
+server/server
+/server/server
 client/package-lock.json.tmp
 # GeoIP: GeoLite2-City.mmdb качается с mmdbcdn.posthog.net (§19.2),
 # сид кладётся вручную/скриптом — в git не попадает (50 МБ бинарник).
