@@ -56,7 +56,7 @@ export interface KeysState {
 export type RunProg = 'portscan' | 'vulnscan' | 'trojan' | 'watcher' | 'firewall' | 'antivirus' | 'cp' | 'mv' | 'rm' | 'decrypt' | 'rootkit' // GDD §12.4, §13.1-13.6, §16.2 (cp=копия, mv=перенос), §16.4 decrypt, §18.7 rootkit
 
 export type ClientMessage =
-  | { t: 'join'; name: string; cls: Cls; team: number; mode?: GameMode; ff?: boolean; diff?: Difficulty } // team: -1 авто | 0 | 1; mode — комната (§18.1); ff/diff — предпочтения «Поведения» (§15.53), применяются только первому в комнате
+  | { t: 'join'; name: string; cls: Cls; team: number; mode?: GameMode; ff?: boolean; diff?: Difficulty; host?: string } // team: -1 авто | 0 | 1; mode — комната (§18.1); ff/diff — предпочтения «Поведения» (§15.53), применяются только первому в комнате; host — location.host площадки (§19.2)
   | { t: 'input'; seq: number; keys: KeysState; yaw: number; pitch: number }
   | { t: 'fire'; yaw: number; pitch: number }
   | { t: 'respawn'; cls: Cls }
@@ -358,6 +358,7 @@ interface JoinCreds {
   mode?: GameMode
   ff?: boolean
   diff?: Difficulty
+  host?: string // §19.2: location.host площадки, с которой играет клиент
 }
 
 /** Сложность коопа (ГДД §18.7) — настройка комнаты. */
@@ -1108,9 +1109,9 @@ export class GameSocket {
 
   join(name: string, cls: Cls, team: number, mode?: GameMode, prefs?: RoomPrefs): void {
     const pp = prefs !== undefined ? { ff: prefs.ff, diff: prefs.diff } : {}
-    this.joinCreds = { name, cls, team, mode, ...pp }
+    this.joinCreds = { name, cls, team, mode, host: location.host, ...pp }
     this.inputSeq = 0
-    this.send({ t: 'join', name, cls, team, ...(mode !== undefined ? { mode } : {}), ...pp })
+    this.send({ t: 'join', name, cls, team, ...(mode !== undefined ? { mode } : {}), host: location.host, ...pp })
   }
 
   /** §15.53: предложить «Поведение» комнаты — сервер открывает голосование. */

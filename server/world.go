@@ -359,6 +359,26 @@ func (w *world) uniqueName(want string) string {
 	return name
 }
 
+// hostOfRoom — хост площадки, самый частый среди людей в комнате (§19.2):
+// для world-level событий без конкретного игрока (match_end, coop_floor,
+// coop_alarm). Пусто — людей с host нет (боты/гости без поля).
+func (w *world) hostOfRoom() string {
+	counts := make(map[string]int)
+	for _, p := range w.players {
+		if p.bot != nil || p.host == "" {
+			continue
+		}
+		counts[p.host]++
+	}
+	best, bestN := "", 0
+	for h, n := range counts {
+		if n > bestN || (n == bestN && (best == "" || h < best)) {
+			best, bestN = h, n
+		}
+	}
+	return best
+}
+
 // addPlayer — вход в игру по "join": спавн, welcome. Команда: просьба
 // игрока (wantTeam 0|1) уважается, если не создаёт перекос ≥2 (друзья,
 // зашедшие вместе, больше не окажутся в одной команде из-за тай-брейка
@@ -749,7 +769,7 @@ func (w *world) endMatch(winner int, reason string) {
 	}
 	// §19: финал матча — событие аналитики (source=game, сервер). match_id —
 	// момент старта матча (секунды): один матч — один id во всех событиях.
-	analyticsEvent("match_end", roomName(w), fmt.Sprintf("%d", w.matchStart.Unix()), map[string]any{
+	analyticsEvent("match_end", roomName(w), fmt.Sprintf("%d", w.matchStart.Unix()), w.hostOfRoom(), map[string]any{
 		"winner": winner,
 		"reason": reason,
 		"scores": w.scores,

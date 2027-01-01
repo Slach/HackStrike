@@ -1227,7 +1227,7 @@ func (w *world) deniedAt(pl *player, reason, dev string, detail ...string) {
 	if len(detail) > 1 {
 		target = detail[1]
 	}
-	analyticsEvent("hack_denied", roomName(w), w.matchID(), map[string]any{
+	analyticsEvent("hack_denied", roomName(w), w.matchID(), pl.host, map[string]any{
 		"player": pl.name, "reason": reason, "prog": prog, "target": target,
 	})
 	if len(detail) > 0 {
@@ -2652,7 +2652,7 @@ func (w *world) handleEnter(pl *player, msg message) {
 	// код шлюза принимался стоя на середине марша этажом выше)
 	if dp.length() > jackTerminalRadius+0.5 || math.Abs(at.pos[1]-pl.pos[1]) > 3.0 {
 		w.dataDenied(pl, "too_far", "enter", "")
-		analyticsEvent("pad_denied", roomName(w), w.matchID(), map[string]any{
+		analyticsEvent("pad_denied", roomName(w), w.matchID(), pl.host, map[string]any{
 			"player": pl.name, "reason": "too_far", "device": devID, "floor": w.coopFloorLabel(pl),
 		})
 		return
@@ -2695,7 +2695,7 @@ func (w *world) handleEnter(pl *player, msg message) {
 		}
 		log.Printf("room: player %d entered valid code on %s (open=%v)", pl.id, devID, dev.open)
 		// §19.5: дверь кодом открыта (грубый прогресс коопа/арены)
-		analyticsEvent("player_door_unlocked", roomName(w), fmt.Sprintf("%d", w.matchStart.Unix()), map[string]any{
+		analyticsEvent("player_door_unlocked", roomName(w), fmt.Sprintf("%d", w.matchStart.Unix()), pl.host, map[string]any{
 			"player": pl.name, "device": devID, "open": dev.open,
 		})
 		// §18.10 (ред. 2026-12-26): мясное вскрытие замка — событие для ИИ

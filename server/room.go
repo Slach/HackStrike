@@ -21,6 +21,7 @@ type client struct {
 	send  chan message // fed by the room goroutine, drained by the writer
 	email string       // подтверждённый Google email из cookie-сессии (§15.52); пусто у гостя
 	ip    string       // реальный адрес клиента (X-Forwarded-For/X-Real-IP, §19.2)
+	host  string       // площадка клиента (Host/X-Forwarded-Host запроса, §19.2)
 }
 
 type taggedMessage struct {
@@ -161,13 +162,21 @@ func (r *room) handleInput(in taggedMessage) {
 			wantTeam = 1
 		}
 		r.world.addPlayer(in.from.id, str(in.msg, "name"), str(in.msg, "cls"), wantTeam)
-		log.Printf("room: player %d joined team %d as %s (auth=%q)", in.from.id,
-			r.world.players[in.from.id].team, r.world.players[in.from.id].cls, in.from.email)
+		pl := r.world.players[in.from.id]
+		// §19.2: host площадки — явное поле join-кадра из location.host; если
+		// клиент его не прислал — Host/X-Forwarded-Host WS-запроса.
+		host := normHost(str(in.msg, "host"))
+		if host == "" {
+			host = in.from.host
+		}
+		pl.host = host
+		log.Printf("room: player %d joined team %d as %s (auth=%q host=%q)", in.from.id,
+			pl.team, pl.cls, in.from.email, pl.host)
 		// §19: игровое событие входа (source=game, генерирует сервер)
-		analyticsEvent("player_join", roomName(r.world), "", map[string]any{
-			"player": r.world.players[in.from.id].name,
-			"team":   r.world.players[in.from.id].team,
-			"cls":    r.world.players[in.from.id].cls,
+		analyticsEvent("player_join", roomName(r.world), "", host, map[string]any{
+			"player": pl.name,
+			"team":   pl.team,
+			"cls":    pl.cls,
 			"auth":   in.from.email != "",
 			"ip":     in.from.ip,
 		})
@@ -336,13 +345,13 @@ func gameWS(arena, coop *room, auth *authService) http.HandlerFunc {
 		} else if str(first, "mode") == "coop" {
 			target = coop
 		}
-		c := &client{id: nextClientID.Add(1), conn: conn, send: make(chan message, 64), email: email, ip: clientIP(req)}
+		c := &client{id: nextClientID.Add(1), conn: conn, send: make(chan message, 64), email: email, ip: clientIP(req), host: clientHost(req)}
 		target.join <- c
 		go writer(ctx, c)
 		// watch комнате не нужен: это не ввод, игрок не создаётся
 		if str(first, "t") == "watch" {
 			// §19.5: наблюдатель (грубая метрика «смотрят, а не играют»)
-			analyticsEvent("player_watch", roomName(target.world), "", map[string]any{"ip": c.ip})
+			analyticsEvent("player_watch", roomName(target.world), "", c.host, map[string]any{"ip": c.ip})
 		} else {
 			select {
 			case target.inputs <- taggedMessage{from: c, msg: first}:

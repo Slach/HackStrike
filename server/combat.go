@@ -237,7 +237,11 @@ func (w *world) damage(shooter, victim *player, dmg int) bool {
 	log.Printf("combat: kill player %d -> player %d", shooter.id, victim.id)
 	// §19: убийство — событие аналитики (source=game, сервер; клиент не может
 	// подделать: генерирует горутина комнаты)
-	analyticsEvent("player_kill", roomName(w), fmt.Sprintf("%d", w.matchStart.Unix()), map[string]any{
+	killHost := shooter.host
+	if killHost == "" {
+		killHost = victim.host
+	}
+	analyticsEvent("player_kill", roomName(w), fmt.Sprintf("%d", w.matchStart.Unix()), killHost, map[string]any{
 		"shooter": shooter.name, "shooter_team": shooter.team,
 		"victim": victim.name, "victim_team": victim.team,
 		"carry": victim.carry,
@@ -280,7 +284,7 @@ func (w *world) envDamage(victim *player, dmg int, owner uint64) bool {
 		w.coopBotDied(victim, killer)
 		w.broadcast(message{"t": "envkill", "victim": victim.id, "owner": owner})
 		// §19.5: смерть от окружения (лава) — грубое событие, киллы в player_kill
-		analyticsEvent("player_death", roomName(w), fmt.Sprintf("%d", w.matchStart.Unix()), map[string]any{
+		analyticsEvent("player_death", roomName(w), fmt.Sprintf("%d", w.matchStart.Unix()), victim.host, map[string]any{
 			"victim": victim.name, "cause": "env",
 		})
 		return true

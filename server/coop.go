@@ -267,7 +267,7 @@ func (w *world) coopDescend(f int) {
 	fl := &w.m.Floors[f]
 	w.coopEv("floor", map[string]any{"n": fl.N, "label": fl.Label, "name": fl.Name, "obj": fl.Obj, "story": fl.Story})
 	log.Printf("coop: team reached floor %s (%s)", fl.Label, fl.Name)
-	analyticsEvent("coop_floor", roomName(w), w.matchID(), map[string]any{
+	analyticsEvent("coop_floor", roomName(w), w.matchID(), w.hostOfRoom(), map[string]any{
 		"floor": fl.Label, "name": fl.Name,
 		"elapsed": int(w.now().Sub(w.matchStart).Seconds()),
 	})

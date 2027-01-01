@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS analytics.events
     room         LowCardinality(String),
     match_id     LowCardinality(String),
     source       LowCardinality(String),
+    host         LowCardinality(String) DEFAULT '', -- площадка клиента: location.host (game.hackstrike.net, 127.0.0.1:9999, …)
     ip           String DEFAULT '',
     country_code LowCardinality(String) DEFAULT '',
     city         String DEFAULT '',

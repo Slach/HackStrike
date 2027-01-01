@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS analytics_events (
     room       TEXT NOT NULL DEFAULT '',
     match_id   TEXT NOT NULL DEFAULT '',
     source     TEXT NOT NULL DEFAULT '',
+    host       TEXT NOT NULL DEFAULT '',
     ip         TEXT NOT NULL DEFAULT '',
     country    TEXT NOT NULL DEFAULT '',
     city       TEXT NOT NULL DEFAULT '',
@@ -126,7 +127,7 @@ func (c analyticsConfig) enabled() bool { return c.host != "" }
 // делает, если аналитика не поднята; потокобезопасно.
 var analytics *analyticsSink
 
-func analyticsEvent(event, room, matchID string, props map[string]any) {
+func analyticsEvent(event, room, matchID, host string, props map[string]any) {
 	if analytics == nil {
 		return
 	}
@@ -141,6 +142,7 @@ func analyticsEvent(event, room, matchID string, props map[string]any) {
 		Room:    room,
 		MatchID: matchID,
 		Source:  "game",
+		Host:    normHost(host),
 		Props:   props,
 	})
 }
@@ -171,6 +173,7 @@ type analyticsRow struct {
 	Room      string
 	MatchID   string
 	Source    string // game | ui
+	Host      string // площадка клиента: location.host (game.hackstrike.net, …)
 	IP        string
 	Props     map[string]any
 }
@@ -208,9 +211,14 @@ func newAnalyticsSink(cfg analyticsConfig) (*analyticsSink, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("analytics: sqlite schema: %w", err)
 	}
+	// Миграция существующего буфера: колонка host появилась 2027-01-01.
+	if err := migrateAnalyticsHost(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("analytics: sqlite migrate: %w", err)
+	}
 	ins, err := db.Prepare(`INSERT INTO analytics_events
-		(ts, event, session_id, player_id, room, match_id, source, ip, country, city, lat, lon, props)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+		(ts, event, session_id, player_id, room, match_id, source, host, ip, country, city, lat, lon, props)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("analytics: sqlite prepare: %w", err)
@@ -250,7 +258,7 @@ func (s *analyticsSink) add(row analyticsRow) {
 	}
 	if _, err := s.ins.Exec(
 		row.Time.Format(time.RFC3339Nano), row.Event, row.SessionID, row.PlayerID,
-		row.Room, row.MatchID, row.Source, row.IP, country, city, lat, lon, string(props),
+		row.Room, row.MatchID, row.Source, row.Host, row.IP, country, city, lat, lon, string(props),
 	); err != nil {
 		log.Printf("analytics: sqlite insert %s: %v (событие потеряно)", row.Event, err)
 	}
@@ -285,7 +293,7 @@ func (s *analyticsSink) run(ctx context.Context) {
 // flush — один батч (до analyticsFlushMaxRows строк) из буфера в ClickHouse.
 func (s *analyticsSink) flush() int {
 	rows, err := s.db.Query(`SELECT id, ts, event, session_id, player_id, room, match_id, source,
-		ip, country, city, lat, lon, props FROM analytics_events ORDER BY id LIMIT ?`, analyticsFlushMaxRows)
+		host, ip, country, city, lat, lon, props FROM analytics_events ORDER BY id LIMIT ?`, analyticsFlushMaxRows)
 	if err != nil {
 		log.Printf("analytics: sqlite select: %v", err)
 		return 0
@@ -298,10 +306,10 @@ func (s *analyticsSink) flush() int {
 	)
 	for rows.Next() {
 		var id int64
-		var ts, ev, sess, player, room, match, source, ip, country, city, props string
+		var ts, ev, sess, player, room, match, source, host, ip, country, city, props string
 		var lat, lon float64
 		if err := rows.Scan(&id, &ts, &ev, &sess, &player, &room, &match, &source,
-			&ip, &country, &city, &lat, &lon, &props); err != nil {
+			&host, &ip, &country, &city, &lat, &lon, &props); err != nil {
 			break
 		}
 		// json.Encoder сам завершает строку \n — ручные разделители не нужны.
@@ -316,6 +324,7 @@ func (s *analyticsSink) flush() int {
 			"room":         room,
 			"match_id":     match,
 			"source":       source,
+			"host":         host,
 			"ip":           ip,
 			"country_code": country,
 			"city":         city,
@@ -355,7 +364,7 @@ func (s *analyticsSink) flush() int {
 
 func (s *analyticsSink) insertCH(body []byte) error {
 	q := url.Values{}
-	q.Set("query", fmt.Sprintf("INSERT INTO %s.events (event_date, event_time, event, session_id, player_id, room, match_id, source, ip, country_code, city, latitude, longitude, properties) FORMAT JSONEachRow", s.cfg.database))
+	q.Set("query", fmt.Sprintf("INSERT INTO %s.events (event_date, event_time, event, session_id, player_id, room, match_id, source, host, ip, country_code, city, latitude, longitude, properties) FORMAT JSONEachRow", s.cfg.database))
 	q.Set("async_insert", "1")
 	q.Set("wait_for_async_insert", "0")
 	scheme := "http"
@@ -567,6 +576,9 @@ func (l *eventsRateLimiter) allow(key string) bool {
 }
 
 type clientEventsRequest struct {
+	// Host — хост страницы из location.host (§19.2): на каком домене/порте
+	// играет клиент. Пусто — берём Host/X-Forwarded-Host запроса.
+	Host string `json:"host"`
 	// Pid — снежинка-идентификатор браузера (§19.6): генерит клиент один раз
 	// и держит в localStorage, уезжает в player_id независимо от Google-входа.
 	Pid    string `json:"pid"`
@@ -605,6 +617,10 @@ func (a *authService) handleClientEvents(sink *analyticsSink, limiter *eventsRat
 		if len(pid) > 20 || (pid != "" && strings.Trim(pid, "0123456789") != "") {
 			pid = ""
 		}
+		host := normHost(req.Host)
+		if host == "" {
+			host = clientHost(r)
+		}
 		user, _ := a.userFromRequest(r)
 		ip := clientIP(r)
 		key := ip
@@ -636,12 +652,70 @@ func (a *authService) handleClientEvents(sink *analyticsSink, limiter *eventsRat
 				PlayerID:  playerID,
 				Room:      r.URL.Query().Get("mode"),
 				Source:    "ui",
+				Host:      host,
 				IP:        ip,
 				Props:     e.Props,
 			})
 		}
 		w.WriteHeader(http.StatusAccepted)
 	}
+}
+
+// normHost — нормализация host площадки (§19.2): lower-case, только
+// [a-z0-9.:-], ≤200 символов (защита от мусора в LowCardinality-колонке).
+func normHost(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if len(s) > 200 {
+		s = s[:200]
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == ':' || r == '-' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// clientHost — хост, с которого пришёл запрос: явный host из join-кадра или
+// тела /api/events приоритетнее (§19.2); если клиент его не прислал — берём
+// X-Forwarded-Host (nginx /api ставит $http_host) иначе Host заголовок.
+func clientHost(r *http.Request) string {
+	if fh := r.Header.Get("X-Forwarded-Host"); fh != "" {
+		return normHost(strings.Split(fh, ",")[0])
+	}
+	return normHost(r.Host)
+}
+
+// migrateAnalyticsHost — буфер, созданный до появления колонки host, получает
+// её через ALTER (SQLite: PRAGMA table_info — есть ли уже).
+func migrateAnalyticsHost(db *sql.DB) error {
+	rows, err := db.Query(`PRAGMA table_info(analytics_events)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	has := false
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == "host" {
+			has = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if has {
+		return nil
+	}
+	_, err = db.Exec(`ALTER TABLE analytics_events ADD COLUMN host TEXT NOT NULL DEFAULT ''`)
+	return err
 }
 
 // clientIP — реальный адрес клиента сквозь цепочку прокси (prod: TLS-балансер

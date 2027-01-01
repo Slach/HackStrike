@@ -60,6 +60,7 @@ type player struct {
 	name string
 	team int
 	cls  string
+	host string // площадка клиента (location.host из join-кадра, §19.2); пусто у бота/гостя без host
 
 	pos      vec3
 	vy       float64

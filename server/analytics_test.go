@@ -75,8 +75,8 @@ func TestAnalyticsOutboxFlush(t *testing.T) {
 	defer func() { sink.close() }()
 
 	sink.add(analyticsRow{Event: "player_kill", Room: "arena", Source: "game",
-		IP: "127.0.0.1", Props: map[string]any{"victim": "droid"}})
-	sink.add(analyticsRow{Event: "ui_lang_switch", Source: "ui", SessionID: "sess"})
+		Host: "game.hackstrike.net", IP: "127.0.0.1", Props: map[string]any{"victim": "droid"}})
+	sink.add(analyticsRow{Event: "ui_lang_switch", Source: "ui", SessionID: "sess", Host: "play.hackstrike.net"})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -108,6 +108,9 @@ func TestAnalyticsOutboxFlush(t *testing.T) {
 	first := batches[0][0]
 	if first["event"] != "player_kill" || first["source"] != "game" {
 		t.Errorf("unexpected row: %v", first)
+	}
+	if first["host"] != "game.hackstrike.net" {
+		t.Errorf("host column lost: %v", first["host"])
 	}
 
 	// После успешной вставки буфер опустел — второй тик не шлёт ничего.
@@ -161,5 +164,27 @@ func TestClientEventsRateLimitAndAuth(t *testing.T) {
 	}
 	if !l.allow("sess2") {
 		t.Fatal("other session limited")
+	}
+}
+
+// TestNormHost — нормализация host площадки (§19.2): lower-case, только
+// [a-z0-9.:-], обрезка до 200; мусор/пустота не проходят.
+func TestNormHost(t *testing.T) {
+	cases := map[string]string{
+		"Game.Hackstrike.NET":          "game.hackstrike.net",
+		"127.0.0.1:9999":               "127.0.0.1:9999",
+		"hackstrike.shares.zrok.io":    "hackstrike.shares.zrok.io",
+		"russia.hackstrike.net":        "russia.hackstrike.net",
+		"  play.hackstrike.net  ":      "play.hackstrike.net",
+		"game.hackstrike.net/<script>": "game.hackstrike.netscript",
+		"":                             "",
+	}
+	for in, want := range cases {
+		if got := normHost(in); got != want {
+			t.Errorf("normHost(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := len(normHost(strings.Repeat("a", 500))); got != 200 {
+		t.Errorf("normHost length = %d, want 200", got)
 	}
 }

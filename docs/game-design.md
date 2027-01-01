@@ -283,7 +283,7 @@ TTK ориентир: **~1.5–2 с** при полном контакте (пр
 
 Клиент → сервер:
 ```jsonc
-{"t":"join","name":"...","cls":"sniper|assault|heavy|hacker","team":-1,"mode":"coop"} // team: -1=авто; 0|1=просьба (уважается, если не создаёт перекос ≥2); name уникально в комнате (дубликат → суффикс -2, -3…); mode — комната (§18.1): "coop" или без поля (арена); ff/diff — предпочтения «Поведения» (§15.53): ff = 1|0 огонь по своим, diff = "easy"|"normal"|"hard"; применяются к комнате ТОЛЬКО если вошедший — первый в ней человек, иначе игнорируются (комната уже настроена)
+{"t":"join","name":"...","cls":"sniper|assault|heavy|hacker","team":-1,"mode":"coop","host":"game.hackstrike.net"} // team: -1=авто; 0|1=просьба (уважается, если не создаёт перекос ≥2); name уникально в комнате (дубликат → суффикс -2, -3…); mode — комната (§18.1): "coop" или без поля (арена); ff/diff — предпочтения «Поведения» (§15.53): ff = 1|0 огонь по своим, diff = "easy"|"normal"|"hard"; применяются к комнате ТОЛЬКО если вошедший — первый в ней человек, иначе игнорируются (комната уже настроена); host — текущий хост страницы из location.host (аналитика §19: колонка host, необязателен — сервер падает на Host/X-Forwarded-Host заголовка)
 {"t":"cfg","ff":0,"diff":"easy"}                                  // §15.53: ПРЕДЛОЖИТЬ «Поведение» комнаты (ff = 1|0, diff = "easy"|"normal"|"hard") — открывает голосование; невалидный diff — кадр игнорируется; пока идёт голосование и 5 с после отказа — тоже
 {"t":"vote","pick":1}                                           // §15.53: ответ на открытое голосование: pick 1 = за, 0 = против (одно «против» закрывает сразу); предложивший не голосует
 {"t":"input","seq":1,"keys":{"w":1,"a":0,"s":0,"d":1,"interact":0},"yaw":1.2,"pitch":-0.1} // ~30/с
@@ -1792,6 +1792,18 @@ Path=/, 30 суток; в SQLite — только SHA-256 хеш, таблица
   с Tab-автодополнением, ↑↓-циклом, историей сессии и выбором цели без мыши
   (§13.3). Протокол и гейты запуска не менялись — тот же `run`,
   denied-тосты как обычно.
+
+- 2027-01-01 (владелец: «несколько независимых площадок — нужен host»):
+  аналитика получила колонку `host LowCardinality(String)` — хост, с
+  которого играет клиент (`127.0.0.1:9999`, `hackstrike.shares.zrok.io`,
+  `game.hackstrike.net`, `play.hackstrike.net`, `russia.hackstrike.net`
+  появится скоро). Клиент шлёт `location.host`: полем `host` кадра join
+  (§9.2) и в теле `POST /api/events`; сервер нормализует `normHost`
+  (lower-case, `[a-z0-9.:-]`, ≤200) и при отсутствии поля берёт заголовки
+  `X-Forwarded-Host`/`Host`. WS-коннект кладёт host в `client.host`, join —
+  в `player.host`: серверные события игрока берут host игрока, world-level
+  (`match_end`/`coop_floor`/`coop_alarm`) — самый частый host людей в
+  комнате. Схема CH: колонка `host` (ALTER для существующих таблиц).
 
 ## 12. M2 «Кибер-базис» — реализационная спецификация
 
@@ -7109,10 +7121,14 @@ game/UI-события → SQLite-буфер → батчи в ClickHouse (`asyn
 ### 19.2 События и доставка
 
 - **Схема `analytics.events`** (PostHog-подобная): `event_date`,
-  `event_time DateTime64(3)`, `uuid`, `event`, `session_id`, `player_id`,
-  `room` (arena|coop), `match_id`, `source` (game|ui), `ip`, geo-колонки
-  (`country_code`, `city`, `latitude`, `longitude`), `properties` (JSON).
-  PARTITION BY день + `ttl_only_drop_parts=1`, TTL 90 дней.
+  `event_time DateTime64(3)`, `uuid` (UUIDv7), `event`, `session_id`,
+  `player_id` (LowCardinality), `room` (arena|coop), `match_id`
+  (LowCardinality), `source` (game|ui), **`host` LowCardinality**
+  (хост площадки, с которой играет клиент: `127.0.0.1:9999`,
+  `hackstrike.shares.zrok.io`, `game.hackstrike.net`, `play.hackstrike.net`,
+  `russia.hackstrike.net`), `ip`, geo-колонки (`country_code`, `city`,
+  `latitude`, `longitude`), `properties` (JSON, субколонки). PARTITION BY
+  `toYYYYMM(event_date)`, без TTL (сырые данные копим).
 - **Конвейер**: `analyticsSink` (server/analytics.go) — каждое событие
   честно пишется в SQLite-буфер (`ANALYTICS_DB_PATH`), сборщик раз в секунду
   (или каждые 100 000 строк) выгребает батч `JSONEachRow` в CH; при недоступности
@@ -7136,6 +7152,17 @@ game/UI-события → SQLite-буфер → батчи в ClickHouse (`asyn
   события ключуются по sha256-сессии. Прод-деплой аналитики — через
   `infra/projects/game/compose.yaml` (CLICKHOUSE_* из infra .env,
   obsessiondb, secure).
+- **host клиента — несколько независимых площадок** (2027-01-01): клиент
+  шлёт `location.host` — полем `host` кадра join (§9.2) и в теле
+  `POST /api/events` (`{"host":"..."}`); сервер нормализует `normHost()`
+  (lower-case, `[a-z0-9.:-]`, ≤200) и падает на заголовки
+  `X-Forwarded-Host` → `Host`, если поле не пришло. WS-коннект кладёт host в
+  `client.host`, join — в `player.host`; события игрока (`player_kill`,
+  `hack_denied`, `player_door_unlocked`, …) берут host игрока, world-level
+  (`match_end`, `coop_floor`, `coop_alarm`) — самый частый host людей в
+  комнате; `player_join`/`player_watch`/`player_login`/`player_logout` —
+  из join-кадра / запроса. События повторного подключения (реконнект) host
+  обновляют.
 - **Игра не зависит от аналитики**: аналитика выключена/упала — геймплей как
   раньше, события теряются. flusher'ом занимаемся вне горутин комнат только
   вставкой в SQLite (одна строка, миллисекунды).

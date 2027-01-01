@@ -69,7 +69,7 @@ function flush(): void {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pid: playerId(), events: batch }),
+    body: JSON.stringify({ pid: playerId(), host: location.host, events: batch }),
   }).catch(() => {
     // сеть пропала — не ретраим: потерянные UI-события не стоят очередей
   })

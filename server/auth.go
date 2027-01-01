@@ -451,7 +451,7 @@ func (a *authService) handleAuthCallback(w http.ResponseWriter, r *http.Request)
 	a.setSessionCookie(w, r, sessionToken, int(authSessionTTL.Seconds()))
 	log.Printf("auth: google sign-in %s (user %d)", user.Email, userID)
 	// §19.5: логирование входа через Google (серверное событие)
-	analyticsEvent("player_login", "", "", map[string]any{"email": user.Email})
+	analyticsEvent("player_login", "", "", clientHost(r), map[string]any{"email": user.Email})
 	redirectAuthResult(w, r, "ok")
 }
 
@@ -575,7 +575,7 @@ func (a *authService) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 			log.Printf("auth: logout delete session: %v", err)
 		} else {
 			// §19.5: выход из Google-сессии
-			analyticsEvent("player_logout", "", "", nil)
+			analyticsEvent("player_logout", "", "", clientHost(r), nil)
 		}
 	}
 	a.setSessionCookie(w, r, "", -1)

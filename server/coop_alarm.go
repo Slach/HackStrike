@@ -46,7 +46,7 @@ func (w *world) coopAlarm(f int, pos vec3, lock, arm []string, rush bool) {
 	}
 	w.coopEv("alarm", map[string]any{"floor": w.m.Floors[f].N, "x": pos[0], "y": pos[1], "z": pos[2]})
 	log.Printf("coop: alarm on floor %s", w.m.Floors[f].Label)
-	analyticsEvent("coop_alarm", roomName(w), w.matchID(), map[string]any{
+	analyticsEvent("coop_alarm", roomName(w), w.matchID(), w.hostOfRoom(), map[string]any{
 		"floor": w.m.Floors[f].Label, "by": alarmSource(rush), "rush": rush,
 	})
 }
